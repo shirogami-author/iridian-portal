@@ -120,7 +120,14 @@ The spec was updated to match.
   environment's `main`-only policy is enforced by GitHub, so a branch can't
   read the key by editing the workflow. §4.3 was updated.
 
-## Findings for future milestones
+## Proposed spec changes
+
+None open. M1's two changes (see "Where M1 differs from the spec") went into
+SPEC.md directly, before `CLAUDE.md` set up this process.
+
+## Carried forward
+
+Findings that affect later milestones, grouped by the milestone they affect.
 
 ### General
 
