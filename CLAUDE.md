@@ -48,8 +48,9 @@ on the DM's Mac and runs in GitHub Actions.
 
 ## Milestones
 
-1. **Branch.** From M2 on, each milestone (SPEC §6) is built on its own
-   branch, `mN-<name>` (for example `m2-compiler`). M1 was built on `main`.
+1. **Build on `main`.** Milestones (SPEC §6) are built directly on `main`,
+   with no milestone branches. Every push to `main` redeploys the site, so
+   push only commits that pass the tests and the build.
 2. **Review.** Before closing, have the changes reviewed by an independent
    subagent, and record the review rounds in `STATUS.md`.
 3. **Exit check.** A milestone is done when its "Done when" criteria pass
@@ -60,7 +61,11 @@ on the DM's Mac and runs in GitHub Actions.
    - mark the milestone done in `STATUS.md`;
    - fold in the proposed spec changes;
    - update README's **Status** section;
-   - fast-forward `main` onto the branch and push.
+   - commit and push `main`.
+
+Throwaway branches the spec calls for still apply, for example `off`-mode
+test runs from vault branches (SPEC §5.12) and the M6 red-team branch
+(SPEC §6).
 
 ## Commands
 
