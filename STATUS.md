@@ -12,7 +12,7 @@ milestones.
 | Milestone | Status | Completed |
 | --- | --- | --- |
 | M1: Live skeleton, hardened | **Done** | 2026-11-28 |
-| M2: Content model, compiler, and site rendering | In review | |
+| M2: Content model, compiler, and site rendering | **Done** | 2026-11-28 |
 | M3: Sanitizer, registry, and session recaps, published by hand | Not started | |
 | M4: Nightly pipeline, without Claude | Not started | |
 | M5: Claude generator, with the DM as the gate | Not started | |
@@ -233,6 +233,41 @@ The spec was updated to match.
 - **Content repo:** `docs/index.mdx` becomes `docs/index.md` (the splash
   template and hero go with it), and its README says pages are `.md` only.
   This is pushed before portal `main`, so the guard never sees the `.mdx`.
+
+### Verification (2026-11-28)
+
+Against M2's "Done when" criteria:
+
+- **CI is green:** `ci.yml` passed on `main` at the M2 commit: 50 unit tests,
+  both guard probes refused in a real build, the fixture build,
+  `check-site`, and 9 site tests. `deploy.yml` passed on the same commit.
+- **The fixture site renders correctly** (site tests on the built HTML):
+  - resolved links carry the label as their text, including links through a
+    rename, to a page published under a description, and with anchors;
+  - links to excluded and held pages are plain labels;
+  - tip, caution, and nested note asides render as Starlight asides;
+  - every internal link and anchor resolves;
+  - each session page's previous and next links stay within its campaign,
+    across acts; entity pages have none;
+  - both session indexes list their sessions in order, grouped by act;
+  - the sidebar orders sessions by number and drops empty groups.
+- **Search works:** Pagefind indexed every page (`page_count` matches the
+  built pages), and the decompressed fragments hold fixture page text and
+  URLs. Not exercised in a browser.
+- **No hidden fixture name in the built site:** a site test searches every
+  built file, with the Pagefind index decompressed, for the 11 strings in
+  `hidden-names.json` (hidden titles and aliases, a renamed title, a heading
+  that only the vault has).
+- **Failing fixtures fail:** a bare hidden link, a `[!secret]`, and a bad
+  category (plus a hidden title, a "DM Notes" heading, and an external link)
+  are each held, alone, with the expected code, and no other page is
+  affected.
+- **Live site:** after the content repo's `index.md` change and the M2 push,
+  `/`, `/sessions/main/`, and `/sessions/prison-break/` return 200 with the
+  noindex tag, and the sitemap is still 404. The public deploy log shows
+  counts only ("staged 1 page(s)", "Build passed: 4 HTML page(s)", and the
+  `check-site` pass line).
+- No campaign content or real names in either repo's diff.
 
 ### Review
 

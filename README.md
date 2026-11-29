@@ -132,7 +132,7 @@ content here.
 
 ## Status
 
-Milestone **M2** (content model, compiler, and site rendering) is built and
-reviewed; its exit check runs against CI and the live site. M1 (live
-skeleton, hardened) is done. See [`STATUS.md`](STATUS.md) for progress and
-findings, and [`SPEC.md`](SPEC.md) §6 for the plan.
+Milestones **M1** (live skeleton, hardened) and **M2** (content model,
+compiler, and site rendering) are done. Next is M3: the sanitizer, the
+registry, and session recaps published by hand. See [`STATUS.md`](STATUS.md)
+for progress and findings, and [`SPEC.md`](SPEC.md) §6 for the plan.
