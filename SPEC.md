@@ -179,7 +179,7 @@ State lives in its own repo rather than on a vault branch. On GitHub Free, a pri
 | `CONTENT_WRITE_KEY` | vault | SSH private key; its public half is a **write** deploy key on the content repo | Content repo only; doesn't expire. Pushes made with it do trigger the content repo's workflows. |
 | `PORTAL_DISPATCH_TOKEN` | content | Fine-grained PAT: **Actions: read & write** on the portal repo only | Can trigger the deploy; can't push code. Expires in one year at most. |
 | `STATE_WRITE_KEY` | vault | SSH private key; its public half is a **write** deploy key on the state repo | State repo only |
-| `CONTENT_READ_KEY` | portal | SSH private key; its public half is a **read-only** deploy key on the content repo | Reads only what is already public |
+| `CONTENT_READ_KEY` | portal (`content-read` environment, `main` only) | SSH private key; its public half is a **read-only** deploy key on the content repo | Reads only what is already public |
 | `GITHUB_TOKEN` (vault) | automatic | `contents: read`, `issues: write` | The vault repo, for the length of the job |
 | `GITHUB_TOKEN` (content) | automatic | `pull-requests: write` in the PR-opening workflow. Requires the repo setting "Allow GitHub Actions to create pull requests". | The content repo |
 
@@ -278,7 +278,7 @@ The vault's `Minor NPCs.md` becomes one page, *Minor Acquaintances*. Each entry 
   - No `robots.txt`: crawlers only read it at the host root, which this site doesn't control.
 - **Deploy workflow** (`.github/workflows/deploy.yml`):
   - **Triggers:** `workflow_dispatch` and `push` to `main`. Never `pull_request`.
-  - **Actions:** `actions/configure-pages@v5`, `actions/upload-pages-artifact@v4`, and `actions/deploy-pages@v4`, all pinned to SHAs.
+  - **Actions:** `actions/configure-pages@v6`, `actions/upload-pages-artifact@v5`, and `actions/deploy-pages@v5` (the current Node 24 majors), all pinned to SHAs.
   - **Permissions and environment:** `pages: write`, `id-token: write`, `contents: read`; the `github-pages` environment.
   - **Concurrency:** `concurrency: pages` without cancel-in-progress.
   - The Pages source is set to **GitHub Actions**.

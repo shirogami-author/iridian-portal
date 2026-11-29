@@ -1,0 +1,26 @@
+{
+  "name": "iridian-portal",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The Iridian Portal: the player-facing site for The Dueling Fates.",
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "stage": "node scripts/stage-content.mjs",
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "check:site": "node scripts/check-site.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shirogami-author/iridian-portal.git"
+  },
+  "dependencies": {
+    "@astrojs/starlight": "0.43.2",
+    "astro": "7.4.13",
+    "sharp": "0.35.6"
+  }
+}

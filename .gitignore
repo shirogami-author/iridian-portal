@@ -1,0 +1,15 @@
+# Dependencies and build output
+node_modules/
+dist/
+.astro/
+
+# Curated content is never committed here. It is staged from the private
+# content repo at build time (see scripts/stage-content.mjs).
+src/content/docs/
+_content/
+
+# Local and editor files
+.env
+.env.*
+.DS_Store
+*.log

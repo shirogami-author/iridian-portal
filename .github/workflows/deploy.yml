@@ -1,0 +1,111 @@
+name: Deploy portal
+
+# Builds the site from this repo's code plus a sparse checkout of the private
+# content repo, and deploys it to GitHub Pages (SPEC §5.2).
+#
+# Runs on pushes to main here, and on workflow_dispatch, which the content
+# repo's dispatch-deploy.yml sends on every push to its main. Never runs on
+# pull_request: the content read key must never be exposed to outside code.
+#
+# This repo is public, so its logs are public. The build stays quiet: steps
+# print only counts and pass/fail lines. Diagnostics come from the private
+# preflight build (M4) or a local build. Note that upload-pages-artifact
+# lists every built file in its (collapsed) archive step, so page slugs do
+# appear in the log; see README "Taking a page down".
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  ASTRO_TELEMETRY_DISABLED: "1"
+
+jobs:
+  build:
+    # The build job holds CONTENT_READ_KEY, so it runs only from main, even
+    # when dispatched by hand on another branch. The key is a secret of the
+    # content-read environment, whose branch policy allows only main, so
+    # GitHub enforces this even if a branch edits the `if:` away.
+    if: github.ref == 'refs/heads/main'
+    environment: content-read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - name: Check out site
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out content (docs/ and assets/ only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: shirogami-author/iridian-portal-content
+          ref: main
+          ssh-key: ${{ secrets.CONTENT_READ_KEY }}
+          persist-credentials: false
+          path: _content
+          sparse-checkout: |
+            /docs/
+            /assets/
+          sparse-checkout-cone-mode: false
+          show-progress: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund --loglevel=error
+
+      - name: Stage content
+        run: node scripts/stage-content.mjs _content
+
+      - name: Configure Pages
+        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+
+      - name: Build (quiet)
+        run: |
+          if npx astro build --silent > "$RUNNER_TEMP/astro-build.log" 2>&1; then
+            echo "Build passed: $(find dist -name '*.html' | wc -l | tr -d ' ') HTML page(s)."
+          else
+            echo "::error::Build failed. Diagnostics are kept off this public log; build locally or check the private preflight."
+            exit 1
+          fi
+
+      - name: Check privacy guards
+        run: node scripts/check-site.mjs dist
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: dist
+          retention-days: 1
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+      contents: read
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
