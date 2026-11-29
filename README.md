@@ -107,5 +107,6 @@ npm run build && npm run check:site          # production build + privacy check
 
 ## Status
 
-Milestone **M1** (live skeleton, hardened). See [`SPEC.md`](SPEC.md) §6 for
-the plan.
+Milestone **M1** (live skeleton, hardened) is done. See
+[`STATUS.md`](STATUS.md) for progress and findings, and [`SPEC.md`](SPEC.md)
+§6 for the plan.
