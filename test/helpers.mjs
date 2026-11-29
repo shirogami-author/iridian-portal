@@ -36,3 +36,53 @@ export function source(fields, body) {
 	const lines = Object.entries(fields).map(([k, v]) => `${k}: ${JSON.stringify(v)}`);
 	return `---\n${lines.join('\n')}\n---\n\n${body}\n`;
 }
+
+const fixtureVaultSource = path.join(fixtures, 'vault');
+let fixtureVaultCopy;
+
+/**
+ * The invented fixture vault, copied to a temporary folder with a
+ * `CLAUDE.md` and a `.claude/` skill added. Those two aren't committed:
+ * Claude Code would load them when it works in this repo.
+ */
+export function fixtureVault() {
+	fixtureVaultCopy ??= (async () => {
+		const { cp, mkdir, mkdtemp, writeFile } = await import('node:fs/promises');
+		const os = await import('node:os');
+		const dir = path.join(await mkdtemp(path.join(os.tmpdir(), 'portal-fixture-vault-')), 'vault');
+		await cp(fixtureVaultSource, dir, { recursive: true });
+		await writeFile(path.join(dir, 'CLAUDE.md'), '# CLAUDE.md\n\nVault notes for an agent. Mentions Silas Grimmond and the Drowned Chapel.\n');
+		await mkdir(path.join(dir, '.claude', 'skills', 'example'), { recursive: true });
+		await writeFile(path.join(dir, '.claude', 'skills', 'example', 'SKILL.md'), '---\nname: example\n---\n\nMentions Silas Grimmond, who must never be read.\n');
+		return dir;
+	})();
+	return fixtureVaultCopy;
+}
+
+/**
+ * An in-memory vault, shaped like `readVault`'s result, from
+ * `{ 'Folder/Note.md': text }`. Saves writing files for small cases.
+ */
+export async function fakeVault(filesByPath) {
+	const { classify, parseNote, sha256, stringList } = await import('../scripts/lib/vault.mjs');
+	const files = Object.keys(filesByPath).map((rel) => ({ rel, cls: classify(rel) }));
+	const notes = files
+		.filter((f) => !['dot', 'non-markdown', 'claude-md'].includes(f.cls))
+		.map(({ rel, cls }) => {
+			const text = filesByPath[rel];
+			const { frontmatter, body } = parseNote(text);
+			return {
+				rel,
+				title: rel.split('/').at(-1).slice(0, -3),
+				cls,
+				folder: rel.split('/').slice(0, -1).join('/'),
+				text,
+				frontmatter,
+				body,
+				aliases: stringList(frontmatter?.aliases),
+				hash: sha256(text),
+			};
+		});
+	const folders = [...new Set(files.flatMap((f) => f.rel.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/'))))];
+	return { files, notes, folders };
+}

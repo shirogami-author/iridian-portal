@@ -18,7 +18,7 @@ sitemap.
 | Repo | Visibility | Holds |
 | --- | --- | --- |
 | `the-dueling-fates` (**vault**) | Private | The DM's Obsidian vault. From M4 it also runs the nightly sync, which calls this repo's reusable workflow. |
-| `iridian-portal-state` (**state**) | Private | The sync's private bookkeeping: manifest, page sources, held items, audit evidence. Empty until M4. |
+| `iridian-portal-state` (**state**) | Private | The sync's private bookkeeping: manifest, page sources, held items, audit evidence. From M3 it holds the manifest and the page sources. |
 | `iridian-portal-content` (**content**) | Private | **Exactly what is public:** compiled pages in `docs/` and optimized images in `assets/`. Nothing else. |
 | `iridian-portal` (**portal**, this repo) | Public | The Astro + Starlight site, the deploy workflow, and (in later milestones) the sync tooling, Claude skills, and this spec. |
 
@@ -99,10 +99,47 @@ npm run build && npm run check:site          # production build + privacy check
 `src/content/docs/` and `_fixture/` are git-ignored. Never commit staged
 content here.
 
+## Running the sync locally
+
+From M3, `scripts/sync-local.mjs` runs the deterministic steps of the sync
+on the DM's machine (SPEC §5.13): sanitize the vault, build the known-names
+registry, write the session pages, compile, and check. The vault, content,
+and state clones sit next to this repo.
+
+```sh
+npm run sync-local -- --vault ../the-dueling-fates \
+  --content ../iridian-portal-content --state ../iridian-portal-state
+```
+
+- The vault is only read. The content and state repos are written on a
+  local `sync/local` branch, made fresh from `main` and committed. Review it
+  with `git -C <repo> diff main..sync/local`, then merge it into `main` and
+  push by hand: content first, then state.
+- It refuses to run if either repo has uncommitted changes, or if an earlier
+  `sync/local` hasn't been merged. Delete that branch to start over.
+- Private outputs go to a new temporary folder (or `--out <dir>`), printed at
+  the end: the sanitized view, the registry, the hidden-name, real-name, and
+  candidate lists, `review.md` (the names to approve as Portal Policy lines),
+  and `report.json` (every held or skipped page, and why). They name vault
+  notes, so keep them out of every public place. The script refuses an
+  output folder inside any of the four repos.
+- It prints counts only.
+
+The steps also run one at a time: `npm run sanitize`, `npm run registry`,
+`npm run sessions`, `npm run compile`, and `npm run check`. Each prints its
+flags when run without them.
+
 ## How a page gets to the site
 
+- The **sanitizer** (`scripts/sanitize.mjs`) strips DM-only material from the
+  vault: the `DM Notes/` folder, secret and other DM-only callouts, "DM
+  Notes" sections, comments, and unplayed sessions. It aborts if any DM-only
+  marker survives. The **registry** (`scripts/registry.mjs`) lists the names
+  the party has heard, and every other vault name is a hidden name.
+- **Session pages** are written by `scripts/publish-sessions.mjs`, with no
+  Claude: each played session's recap, verbatim.
 - **Page sources** are vault-style Markdown with `[[wikilinks]]`, kept in the
-  private state repo from M4. `scripts/compile.mjs` turns them into
+  private state repo. `scripts/compile.mjs` turns them into
   **compiled pages**: links resolved to site URLs (or plain text, so a hidden
   name is never printed), Obsidian callouts turned into Starlight asides, and
   embeds stripped.
@@ -133,6 +170,9 @@ content here.
 ## Status
 
 Milestones **M1** (live skeleton, hardened) and **M2** (content model,
-compiler, and site rendering) are done. Next is M3: the sanitizer, the
-registry, and session recaps published by hand. See [`STATUS.md`](STATUS.md)
+compiler, and site rendering) are done. **M3** (the sanitizer, the registry,
+and session recaps published by hand) is built and reviewed, and is waiting
+on the DM: the review of the hidden names, the first Portal Policy, a
+spot-check of the session pages, and the first push of recaps to the
+content repo. See [`STATUS.md`](STATUS.md)
 for progress and findings, and [`SPEC.md`](SPEC.md) §6 for the plan.

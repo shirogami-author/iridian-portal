@@ -13,7 +13,7 @@ milestones.
 | --- | --- | --- |
 | M1: Live skeleton, hardened | **Done** | 2026-11-28 |
 | M2: Content model, compiler, and site rendering | **Done** | 2026-11-28 |
-| M3: Sanitizer, registry, and session recaps, published by hand | Not started | |
+| M3: Sanitizer, registry, and session recaps, published by hand | **In progress**: code done and reviewed; waiting on the DM's steps | |
 | M4: Nightly pipeline, without Claude | Not started | |
 | M5: Claude generator, with the DM as the gate | Not started | |
 | M6: Auditor and automatic publishing | Not started | |
@@ -333,9 +333,270 @@ through a real `astro build`:
   script gets an empty slug and fails `schema:slug`. That holds the page,
   which is safe, but it would need a ruling or a code change.
 
+## M3: Sanitizer, registry, and session recaps, published by hand
+
+### Delivered
+
+- **Shared helpers** (`scripts/lib/`):
+  - `markdown.mjs`: line-level Markdown for vault notes (fences, ATX and
+    multi-line setext headings, blockquote depth, a looser quote reader that
+    sees through list markers, lazy continuation). Where it has to guess, it
+    guesses toward removing more.
+  - `vault.mjs`: reads a raw vault. It classifies every file from its path
+    (dot folders, `CLAUDE.md`, non-Markdown, the Policy, `DM Notes` at any
+    depth and in any case, index notes, entity and session kinds, unknown
+    folders), and parses frontmatter with the strict M2 reader. A symlink, a
+    duplicate title (case-insensitive), or frontmatter that doesn't parse
+    (including a fence that is almost `---`) aborts the run.
+  - `policy.mjs`: the Portal Policy parser for `known`, `real-names`, and
+    `sweep-allow` lines. Only top-level bullets count. Lines in callouts,
+    quotes, fences, and nested lists are ignored, and lines shaped like
+    rulings that M3 doesn't read are counted as `other`.
+  - `sessions.mjs`: recap extraction and the Session Index reader, shared
+    by the session publisher and the registry.
+- **`scripts/sanitize.mjs`** (SPEC §5.3): writes the flat sanitized view
+  with the generated frontmatter (`kind`, `region_hint`, `aliases`,
+  `session`, `act`, `campaign`, `legacy`, `encounter`). It optionally
+  writes the hidden corpus, and prints counts by kind of removal. It goes
+  beyond the spec in a few places (proposed change 1 below), and the
+  self-check aborts on any DM-only marker, removable callout, or DM heading
+  that survives anywhere: in a list item, an indented quote, a setext or
+  HTML heading, a `player:` line, or invisible characters.
+- **`scripts/publish-sessions.mjs`** (SPEC §5.4): one page source per played
+  session, from both campaigns: the H1 title, the `## Recap` section
+  verbatim with its provenance line, and the summary from the Session Index
+  row. A recap that is missing, empty, or holds anything but paragraphs and
+  lists (a callout, quote, heading, table, HTML, code, embed, or rule) is
+  skipped, because deterministic pages skip the name checks. It updates the
+  manifest (`deterministic` entries with both hashes and the vault SHA),
+  removes sessions that no longer publish, and leaves `excluded` and `held`
+  entries alone.
+- **`scripts/registry.mjs`** (SPEC §5.5):
+  - `build` reads the sanitized view only. It registers names from recap
+    text, Session Index summaries (rows of played sessions only), and
+    `known` rulings, and lists the source-3 candidates with their status
+    (`hidden` or `auditor-confirm`) in a separate private file.
+  - `finalize` reads the raw vault. It drops `DM Notes` names from the
+    registry and adds every session and index title to the structural
+    list. It writes the hidden-name list, the real-name list (`player:`
+    values plus `real-names`), the vault names and folders for the checks,
+    and `review.md`, the DM's list of names to approve, as Policy lines
+    ready to paste.
+- **`scripts/sync-local.mjs`** (SPEC §5.13): runs the deterministic steps in
+  pipeline order. It writes the content and state repos on a fresh
+  `sync/local` branch from `main` and commits them; it never writes `main`
+  itself, and never writes the vault. Private outputs go to a temporary
+  folder. It refuses to run:
+  - when either repo is dirty, or an earlier `sync/local` isn't merged
+    (both repos are checked before either is switched);
+  - when any checkout or the output folder sits inside another (real paths,
+    case-folded on macOS);
+  - when the landing page would be removed.
+
+  A page that fails a check is dropped for now; M4 adds reverting and held
+  items.
+- **`scripts/compile.mjs`**: the write step is now an exported
+  `writeContent`, used by both the CLI and `sync-local`.
+- **The fixture vault** (`test/fixtures/vault/`, 29 files, invented)
+  mimics the real vault's patterns: nested and trailing callouts with lazy
+  continuation, H2 and setext "DM Notes", "(DM only)" headings, comments,
+  unknown callout types, "Not yet encountered" status notes, original-vault
+  quotes, a location with no frontmatter, `player:` frontmatter, an index
+  note with a browse list, a Session Index with a titled row and the Prison
+  Break table, played, pending (with and without frontmatter), and
+  recap-missing sessions, a DM Notes folder, and a Policy with a secret
+  Reasons callout.
+  The tests copy it to a temporary folder and add a `CLAUDE.md` and a
+  `.claude/` skill there. Neither is committed, because Claude Code would
+  load them while working in this repo.
+- **Tests:** 91 unit tests (up from 50), adding `sanitize`, `policy`,
+  `sessions`, `registry`, and `sync-local` suites, plus a `fakeVault`
+  helper for small in-memory vaults.
+- **npm scripts:** `sanitize`, `registry`, `sessions`, `sync-local`.
+- **README:** a "Running the sync locally" section, and the sanitizer,
+  registry, and session publisher in "How a page gets to the site".
+- **State repo** (local clone at `../iridian-portal-state`, not yet
+  pushed): a first commit on `main` with a README, the §5.7 layout, and the
+  landing page's source. That source is the hand-written welcome page under
+  the manifest key `Home` (status `published`, slug `index`), so the
+  compiler, which rebuilds `docs/` in full, keeps it. M5 replaces it with
+  the generated landing page.
+
+### The run against the real vault (2026-11-29)
+
+Run privately with `sync-local` from this machine. Counts only:
+
+- **Sanitizer:** 262 notes written, and the self-check passed. Removed: 70
+  DM Notes files, 1 pending session, 143 secret callouts, 110 DM sections,
+  17 original-vault quotes, 3 "not yet" status notes, 1 spoiler banner, and
+  199 tag lines. Four `player:` fields went to the real-name list.
+- **Registry:** 178 names registered, 230 hidden names, 3 candidates, and 4
+  real names.
+- **Sessions:** 58 session pages (53 main, 5 Prison Break). One
+  recap-missing session was skipped, as it should be (queued for M5).
+- **Check:** 2 session pages held with `structure:html`. Their recaps
+  contain angle-bracket stage directions, which would render as raw HTML.
+  This is a question for the DM (see Findings).
+- **Leak check:** none of the 57 compiled pages contains any of the 118,694
+  eight-word shingles that appear only in the hidden corpus. The compiled
+  pages contain no links except session navigation (links to pages that
+  don't exist yet are plain labels).
+- **Local site build** from the `sync/local` content: the guard and
+  `check-site` pass (60 HTML pages). Both session indexes list their
+  sessions in order (51 main, 5 Prison Break). Each session page's previous
+  and next links skip the held sessions, and the unplayed and
+  recap-missing sessions have no page.
+
+### Waiting on the DM
+
+M3's remaining "Done when" criteria need the DM:
+
+- [ ] Review the hidden-name list and the candidates once (`review.md` in
+  the private output folder), and create `DM Notes/Portal Policy.md` in the
+  vault with the bulk `known` lines, the `real-names` line, and any
+  `sweep-allow` lines.
+- [ ] Decide on the two recaps held for angle-bracket stage directions.
+- [ ] Spot-check five session pages on the `sync/local` branch of the
+  content repo.
+- [ ] Merge `sync/local` into `main` and push, content first, then state.
+  Then check the live site against the exit criteria.
+
+### Review
+
+Three rounds of independent review (Opus, medium effort), with probes on
+invented vaults:
+
+1. **Round 1:** two blocking issues and eleven others, all fixed:
+   - a pending session whose banner was bold, or had two spaces after
+     `>`, was published as a verbatim page;
+   - callouts inside list items, or with extra spaces after `>`, weren't
+     recognized, and the self-check missed the non-secret ones;
+   - "DM Notes" headings indented with tabs or inside list items, and
+     multi-line setext headings, survived;
+   - spoiler banners with other wording or another type survived;
+   - the home note kept text past a setext heading;
+   - a `DM Notes` folder nested in an entity folder was published;
+   - a near-miss frontmatter fence put `player:` into the body;
+   - the registry over-registered when plural folding or a link's label
+     matched another note's name, and the hidden list ignored which note a
+     name belonged to;
+   - Session Index rows of pending sessions counted as heard;
+   - the isolation check could be fooled by case or a symlink;
+   - the git steps could throw away an unmerged earlier run, or switch one
+     repo before finding the other dirty;
+   - extra Session Index columns were kept.
+2. **Round 2:** nothing blocking, and every round 1 fix confirmed. Fixed:
+   - any "not yet" hint, such as a secret "(not yet revealed)", stopped a
+     played session from publishing; now only "not yet played" does;
+   - "not yet played" counted only at the start of a callout title;
+   - `Player:` in prose would stop the run;
+   - HTML headings and zero-width characters could hide a DM heading.
+
+   One item is carried forward to M5: the compiler and checks still decide
+   "known" by name alone.
+3. **Round 3** (on the round 2 fixes only): nothing blocking, and no error
+   line can carry vault content; every error detail is a code or a marker
+   name. Fixed:
+   - other format characters (bidi marks, invisible operators, variation
+     selectors, fillers) could still split a marker; now `\p{Cf}` and the
+     other invisible fillers are stripped, aliases included;
+   - a capitalized `Player:` key didn't reach the real-name list.
+
+   Accepted as fail-safe: one "not yet played" callout drops a whole session
+   as pending. On the real vault the pending count (1) equals the number of
+   unplayed sessions.
+
+### Findings
+
+- **The sanitizer's guesses go one way.** For removal, a callout extends
+  through anything that might be a lazy continuation, and a DM section ends
+  only at an ATX heading outside a fence. For keeping (the home note's
+  section), a setext heading ends the section too. Anything the sanitizer
+  can't place (a DM heading in a list item, a removable callout it didn't
+  remove, an HTML heading) aborts the run through the self-check, rather
+  than being guessed at.
+- **Prose pointers to DM Notes are common** ("see DM Notes"), so the
+  self-check looks for DM headings, not for the phrase. Five sanitized
+  notes mention it in prose. The generator and the compiled-page checks
+  (`structure:dm-marker`) handle those.
+- **Names often span a link and the prose after it**, such as a first name
+  as a link label followed by the surname in plain text. The registry
+  marks every word that came from a link with that link's note. A name may
+  use a link's words only if it belongs to that same note, so a label never
+  registers another note's name. Without the marks, either the spanning
+  names were lost, or labels registered unrelated notes.
+- **Cross-note name collisions:** a longer name hides a shorter one inside
+  it, an exact match beats a plural-folded one, and two notes that still tie
+  on the same words register neither. The hidden list is per note: a name
+  registered for one note doesn't unhide another note with the same name.
+- **Provenance lines:** almost every italic-only line in the vault's entity
+  notes names a non-play source ("From …", "Summarized from …"). So any
+  italic-only line marks the rest of its section as unverified for source-3
+  candidates, whatever it says.
+- **Angle brackets in recaps:** two transcribed recaps contain stage
+  directions in angle brackets. As raw HTML they would vanish from the page,
+  so the pages are held. The options are to change the notation in the
+  vault, or to have the session publisher escape `<` in recaps. Escaping
+  would need the guard to accept `\<`, which M2's review showed is a
+  bypass risk.
+- **Session titles stay as the vault writes them** ("Session 07", with the
+  zero padding), and slugs follow (`session-07`).
+- **The legacy hint comes from content, not folders.** The vault's list of
+  imported folders and notes can't be named in this public repo. So
+  `legacy: true` comes from an "Original vault note" callout or a "Raw
+  Notes" heading.
+- **SPEC.md's examples include a few names that are also real vault
+  titles.** A private sweep of this repo found no others, apart from
+  generic words and structural titles. M6's first sweep must fix or
+  allowlist them.
+- **Real names in prose reach the sanitized view** ("Written by …'s
+  player" notes, and provenance lines). SPEC §5.3 removes only the
+  `player:` field. The real-name check (M5) catches them on compiled pages.
+  Removing any line that holds a real name in the sanitizer is an idea to
+  raise with the DM.
+
 ## Proposed spec changes
 
-None open.
+From M3, to fold in when M3 closes:
+
+1. **§5.3 (sanitizer):** it removes more than the spec lists, and the
+   self-check checks more:
+   - callouts of any type the portal doesn't render, whatever their fold
+     state;
+   - callouts titled "DM only" or "DM Notes";
+   - any callout with "Spoilers" in its title;
+   - "not yet …" status callouts of any type;
+   - callouts inside list items, or after extra spaces;
+   - `DM Notes` folders at any depth and in any case;
+   - invisible characters;
+   - Session Index columns after the second.
+
+   In a session note, any callout that says "not yet played" makes it
+   pending. The Policy appears in the sanitized view as its parsed ruling
+   lines only, without `real-names`. A frontmatter fence that is almost
+   `---` aborts. `legacy` is detected from content, not folders.
+2. **§5.4 (sessions):** a recap holding anything but paragraphs, lists, and
+   its provenance line is skipped (`recap-unexpected`), like a missing or
+   empty one. The page title is the H1 as written. Session Index rows count
+   only for played sessions.
+3. **§5.5 (registry):**
+   - words from a link count only toward the linked note's names;
+   - overlapping matches across notes go to the longer, then to the exact
+     one, and ties register neither;
+   - a single capitalized word at the start of a sentence doesn't register;
+   - the hidden-name list is per note;
+   - `DM Notes` names are dropped at `finalize`;
+   - candidates go in a separate private file, not the registry;
+   - a label registers only if it has a capitalized word.
+4. **§5.11 (Policy grammar):** `- [[Note]]: known name` registers the title,
+   and `- [[Note|Alias]]: known name` registers the label. `known` alone is
+   accepted. Obsidian doesn't resolve a bare link to an alias, so the
+   labeled form names aliases. `real-names:` takes a comma- or
+   semicolon-separated list.
+5. **§5.13 (local mode):** `sync-local` takes `--state` as well. It refuses
+   an unmerged earlier `sync/local`, and output folders inside any of the
+   repos.
+
 
 ### Folded in from M2 (2026-11-28)
 
@@ -431,6 +692,8 @@ Each note below was handled in M2 (see that section).
 
 ### M3
 
+Each note below was handled in M3 (see that section).
+
 - **The sanitizer must follow CommonMark lazy continuation.** A plain line
   straight after a callout's paragraph line is part of the callout, in
   Obsidian as in the compiler. A sanitizer that ends a `[!secret]` callout at
@@ -465,6 +728,15 @@ Each note below was handled in M2 (see that section).
   than a matter of convention. That needs a caller design that passes secrets
   through to the reusable workflow while still allowing branch runs in `off`
   mode.
+- **`sync-local` drops a page that fails a check** instead of reverting it.
+  The pipeline needs `held.json`, reverting for formatting failures, and
+  `state.json`.
+- **The state repo's landing page source** is the hand-written welcome page,
+  under the key `Home`. `sync-local` refuses a run that would remove the
+  landing page. The sync should keep that guard.
+- **Session publisher manifest entries** carry `sanitized_hash`,
+  `raw_hash`, and `decided_at`. Sessions that stop publishing lose their
+  entry and their source. M4's queue reads these.
 - **GitHub Free private repos have no branch protection** (§4.1). The state
   repo's write key can push to any branch of the state repo.
 - **The `content-read` environment records a deployment** on every build job.
@@ -472,6 +744,29 @@ Each note below was handled in M2 (see that section).
 
 ### M5
 
+- **"Known" by name alone.** `check.mjs` (registry title check) and
+  `compile.mjs` (the bare-link rule) still ask `registry.has(name)`, which
+  is true when any note has that name. The hidden-name check, and those two,
+  should use the note-aware test that `finalize` uses
+  (`registry.notesFor(name).has(note)`), or the finalized hidden list.
+  Otherwise a name registered for one note hides another note's name
+  (review round 2).
+- **Source 5 (Policy global rules)** isn't built. The spec doesn't define
+  the global-rule grammar (`folder: …`, name lists). A folder rule needs the
+  raw tree, which is deleted before the generator runs. So expand it either
+  at step 1, into a private file the generator can't read, or at step 5.
+- **Generator mode and folders:** `check.mjs --mode generator` requires
+  `--vault-folders`, but folder names must never reach the generator. In
+  generator mode, pass an empty list, or a file outside the generator's
+  granted directories.
+- **Candidates:** `registry.mjs build --candidates` writes them privately.
+  `auditor-confirm` candidates pass the deterministic checks, but must go
+  into the auditor's evidence bundle (M6).
+- **The Policy parser** reads only `known`, `real-names`, and `sweep-allow`.
+  The other ruling types, handouts, and `common` lines are counted as
+  `other` until M5. The sanitized Policy is rebuilt from parsed lines, so
+  M5's new ruling types must be added to the parser before the generator
+  sees them.
 - **Leak checks and reverting:** the hidden-name and real-name checks hold
   pages for possible leaks, so like `links:bare-hidden` they must drop the
   page, not revert it (proposed change 7).
@@ -485,6 +780,8 @@ Each note below was handled in M2 (see that section).
 
 ### M7
 
+- **Images in recaps:** `extractRecap` treats an embed as unexpected and
+  skips the session. Revisit when images arrive.
 - **The landing page needs a component.** The guard refuses `template` and
   `hero`, so the M7 landing page (portraits, latest session, quick links)
   should be built in site code.
@@ -498,4 +795,4 @@ Each note below was handled in M2 (see that section).
 - Astro telemetry is disabled on the DM's machine (`astro telemetry disable`)
   and in CI (`ASTRO_TELEMETRY_DISABLED=1`).
 - The local content clone lives at `../iridian-portal-content`, next to this
-  repo.
+  repo, and the state clone at `../iridian-portal-state`.

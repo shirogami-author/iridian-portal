@@ -408,6 +408,42 @@ export async function readCompiled(contentDir) {
 	return pages;
 }
 
+/**
+ * Write compiled pages under `<contentDir>/docs/`, and remove compiled pages
+ * that aren't in `pages` (and any MDX: the compiler emits Markdown only).
+ * `previous` is what `readCompiled` returned before compiling.
+ */
+export async function writeContent(contentDir, pages, previous) {
+	const docs = path.join(contentDir, 'docs');
+	let written = 0;
+	for (const page of pages) {
+		const file = path.join(docs, ...page.slug.split('/')) + '.md';
+		if (previous.get(page.slug) === page.text) continue;
+		await mkdir(path.dirname(file), { recursive: true });
+		await writeFile(file, page.text);
+		written += 1;
+	}
+	const keep = new Set(pages.map((p) => p.slug));
+	let removed = 0;
+	for (const slug of previous.keys()) {
+		if (keep.has(slug)) continue;
+		await rm(path.join(docs, ...slug.split('/')) + '.md');
+		removed += 1;
+	}
+	const walk = async (dir) => {
+		for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+			const full = path.join(dir, entry.name);
+			if (entry.isDirectory()) await walk(full);
+			else if (entry.name.endsWith('.mdx')) {
+				await rm(full);
+				removed += 1;
+			}
+		}
+	};
+	await walk(docs);
+	return { written, removed };
+}
+
 export const readJson = async (file) => JSON.parse(await readFile(file, 'utf8'));
 
 export function todayUtc() {
@@ -462,35 +498,7 @@ async function main() {
 		today,
 	});
 
-	const docs = path.join(values.out, 'docs');
-	let written = 0;
-	for (const page of pages) {
-		const file = path.join(docs, ...page.slug.split('/')) + '.md';
-		if (previous.get(page.slug) === page.text) continue;
-		await mkdir(path.dirname(file), { recursive: true });
-		await writeFile(file, page.text);
-		written += 1;
-	}
-	// Remove compiled pages that no source produced, and any MDX: the
-	// compiler emits Markdown only.
-	const keep = new Set(pages.map((p) => p.slug));
-	let removed = 0;
-	for (const slug of previous.keys()) {
-		if (keep.has(slug)) continue;
-		await rm(path.join(docs, ...slug.split('/')) + '.md');
-		removed += 1;
-	}
-	const walk = async (dir) => {
-		for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
-			const full = path.join(dir, entry.name);
-			if (entry.isDirectory()) await walk(full);
-			else if (entry.name.endsWith('.mdx')) {
-				await rm(full);
-				removed += 1;
-			}
-		}
-	};
-	await walk(docs);
+	const { written, removed } = await writeContent(values.out, pages, previous);
 
 	if (values.report) {
 		await writeFile(values.report, `${JSON.stringify({ pages: pages.map(({ note, slug, changed }) => ({ note, slug, changed })), failures, stats }, null, 2)}\n`);
