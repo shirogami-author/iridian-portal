@@ -81,16 +81,41 @@ whole site offline, unpublish GitHub Pages in this repo's **Settings → Pages**
 
 ## Local development
 
-Requires Node 26 (see `.nvmrc`) and a local clone of the private content repo.
+Requires Node 26 (see `.nvmrc`). Building the real site also needs a local
+clone of the private content repo; the tests use an invented fixture world
+instead.
 
 ```sh
 npm ci
+npm test                                     # unit tests
+npm run build:fixture                        # build the site from the fixture world
+npm run check:site && npm run test:site      # privacy check and site tests
+
 npm run stage -- ../iridian-portal-content   # copy docs/ into src/content/docs/
 npm run dev                                  # http://localhost:4321/iridian-portal/
 npm run build && npm run check:site          # production build + privacy check
 ```
 
-`src/content/docs/` is git-ignored. Never commit staged content here.
+`src/content/docs/` and `_fixture/` are git-ignored. Never commit staged
+content here.
+
+## How a page gets to the site
+
+- **Page sources** are vault-style Markdown with `[[wikilinks]]`, kept in the
+  private state repo from M4. `scripts/compile.mjs` turns them into
+  **compiled pages**: links resolved to site URLs (or plain text, so a hidden
+  name is never printed), Obsidian callouts turned into Starlight asides, and
+  embeds stripped.
+- `scripts/check.mjs` runs the deterministic checks (SPEC §5.9) on compiled
+  pages. Any failure holds the page.
+- The **content guard** (`src/integrations/content-guard.mjs`) runs at the
+  start of every build. It fails the build if a page is MDX, has frontmatter
+  outside the portal schema, sits in the wrong folder, or contains a raw
+  `[[`, a `[!secret]`, another DM-only marker, raw HTML, or an external link.
+  It logs counts only.
+- [`ci.yml`](.github/workflows/ci.yml) runs the unit tests, proves the guard
+  fails a bad build, and builds and tests the fixture site. It holds no
+  secrets.
 
 ## Repository hardening
 
@@ -107,6 +132,7 @@ npm run build && npm run check:site          # production build + privacy check
 
 ## Status
 
-Milestone **M1** (live skeleton, hardened) is done. See
-[`STATUS.md`](STATUS.md) for progress and findings, and [`SPEC.md`](SPEC.md)
-§6 for the plan.
+Milestone **M2** (content model, compiler, and site rendering) is built and
+reviewed; its exit check runs against CI and the live site. M1 (live
+skeleton, hardened) is done. See [`STATUS.md`](STATUS.md) for progress and
+findings, and [`SPEC.md`](SPEC.md) §6 for the plan.

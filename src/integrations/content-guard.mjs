@@ -1,0 +1,84 @@
+// The build-time guard (SPEC §5.2). Before Astro builds, it checks every
+// staged page in src/content/docs/ and fails the build if any page:
+//
+// - isn't Markdown (`.mdx` is refused outright: MDX can import modules and
+//   run code at build time, in the job that holds the content key);
+// - has frontmatter outside the portal schema, or sits in the wrong folder
+//   for its category;
+// - contains an unresolved `[[`, a `[!secret]`, another DM-only marker, a
+//   leftover callout, raw HTML outside a small allowlist, or an external link.
+//
+// The rules are shared with the deterministic checks (src/lib/page-rules.mjs).
+// The guard reports counts only, because the deploy log is public. Set
+// PORTAL_GUARD_VERBOSE=1 locally to list the failing files.
+
+import { readFile, readdir } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { checkCompiledPage } from '../lib/page-rules.mjs';
+
+/** Check a docs directory. Returns `{ pages, problems: [{ code, file }] }`. */
+export async function guardContent(docsDir) {
+	const problems = [];
+	let pages = 0;
+	const walk = async (dir) => {
+		let entries;
+		try {
+			entries = await readdir(dir, { withFileTypes: true });
+		} catch (err) {
+			if (err.code === 'ENOENT' && dir === docsDir) return;
+			throw err;
+		}
+		for (const entry of entries) {
+			const full = path.join(dir, entry.name);
+			const rel = path.relative(docsDir, full).split(path.sep).join('/');
+			if (entry.isSymbolicLink()) problems.push({ code: 'structure:symlink', file: rel });
+			else if (entry.isDirectory()) await walk(full);
+			else if (entry.name === '.gitkeep') continue;
+			else if (!entry.name.endsWith('.md') || entry.name.startsWith('.')) problems.push({ code: 'structure:not-markdown', file: rel });
+			else {
+				pages += 1;
+				const { issues } = checkCompiledPage(rel, await readFile(full, 'utf8'));
+				for (const { code } of issues) problems.push({ code, file: rel });
+			}
+		}
+	};
+	await walk(docsDir);
+	return { pages, problems };
+}
+
+/** Summarize problems as `code: count` pairs, with no file names. */
+export function summarize(problems) {
+	const counts = {};
+	for (const { code } of problems) counts[code] = (counts[code] ?? 0) + 1;
+	return Object.entries(counts)
+		.map(([code, n]) => `${code}: ${n}`)
+		.join(', ');
+}
+
+/** The Astro integration. */
+export default function contentGuard() {
+	return {
+		name: 'iridian-portal:content-guard',
+		hooks: {
+			'astro:config:setup': async ({ config, command, logger }) => {
+				if (command !== 'build' && command !== 'dev') return;
+				const docs = fileURLToPath(new URL('./content/docs/', config.srcDir));
+				let result;
+				try {
+					result = await guardContent(docs);
+				} catch (err) {
+					throw new Error(`content guard: file system error (${err?.code ?? 'unknown'})`);
+				}
+				const { pages, problems } = result;
+				if (problems.length > 0) {
+					if (process.env.PORTAL_GUARD_VERBOSE === '1') {
+						for (const { code, file } of problems) logger.error(`${code}: ${file}`);
+					}
+					throw new Error(`content guard: FAIL (${summarize(problems)})`);
+				}
+				logger.info(`content guard: pass (${pages} page(s))`);
+			},
+		},
+	};
+}

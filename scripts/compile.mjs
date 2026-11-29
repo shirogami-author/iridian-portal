@@ -1,0 +1,513 @@
+#!/usr/bin/env node
+// The link and page compiler (SPEC §5.6). Turns page sources (vault-style
+// Markdown with wikilinks) into compiled pages for the content repo.
+//
+//   node scripts/compile.mjs --sources <dir> --manifest <file> \
+//     --registry <file> --out <content-dir> [--date YYYY-MM-DD] \
+//     [--report <file>] [--verbose]
+//
+// `--sources` is a flat folder of `<Note Title>.md` page sources (the state
+// repo's sources/published/). Pages are written to `<content-dir>/docs/`,
+// and compiled pages that no source produced are removed, so the whole tree
+// is rebuilt on every run.
+//
+// What it does to each source:
+//
+// - `[[Target|label]]` becomes a site link with the label as its text when
+//   Target is published, and the plain label otherwise. The target name is
+//   never emitted.
+// - Bare `[[Target]]` resolves the same way when Target is a registry name
+//   or a structural title (a session citation such as `[[Session 4]]`).
+//   Otherwise it's a failure that holds the page (`links:bare-hidden`),
+//   except on deterministic (verbatim recap) pages.
+// - `[[Target#Heading]]` gets an anchor only if the heading exists on the
+//   compiled target page.
+// - `> [!note]`, `[!tip]`, and `[!warning]` callouts become Starlight
+//   asides; `[!secret]` and unknown callout types are failures.
+// - Image and note embeds (`![[…]]`) are stripped until M7.
+// - `lastUpdated` changes only when the compiled page changes.
+//
+// Prints counts only, unless run with --verbose (for private debugging).
+
+import { lstat, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { FrontmatterError, formatPage, parsePage } from '../src/lib/frontmatter.mjs';
+import { INDEX_SLUG, PAGE_FIELDS, SOURCE_FIELDS, slugToHref } from '../src/lib/model.mjs';
+import { loadRegistry } from './lib/names.mjs';
+import { WIKILINK, createSlugger, githubSlug, headingText, parseWikilink } from './lib/wikilinks.mjs';
+
+/** Manifest statuses whose pages are compiled and can be linked to. */
+export const COMPILED_STATUSES = new Set(['published', 'deterministic']);
+
+/** Failures that let a held page keep its last compiled version. */
+const REVERTIBLE = /^(?:source:|callout:unknown-type$)/;
+
+const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)*$/;
+const CALLOUT = /^>[ \t]?\[!([^\]\n]*)\]([-+]?)[ \t]*(.*)$/;
+const ASIDE_FOR = { note: 'note', tip: 'tip', warning: 'caution', caution: 'caution', danger: 'danger' };
+const DEFAULT_TITLE = { warning: 'Warning' };
+const FENCE = /^[ \t]*(`{3,}|~{3,})/;
+// Lines that start a new block, so they can't continue a paragraph lazily.
+const BLOCK_START = /^[ \t]{0,3}(?:#{1,6}(?:[ \t]|$)|[-*+][ \t]|1[.)][ \t]|`{3,}|~{3,}|(?:[-*_][ \t]*){3,}$|:{3,}|<|\|)/;
+const isParagraphLine = (line) => line.trim() !== '' && !BLOCK_START.test(line) && !/^[ \t]*>/.test(line);
+
+const escapeLabel = (text) => text.replace(/([[\]])/g, '\\$1');
+
+function closesFence(line, fence) {
+	const match = FENCE.exec(line);
+	return Boolean(match && match[1][0] === fence[0] && match[1].length >= fence.length && line.trim() === match[1]);
+}
+
+/** Call `fn` on each line outside fenced code, replacing it with the result. */
+function mapProseLines(lines, fn) {
+	let fence = null;
+	return lines.map((line) => {
+		if (fence) {
+			if (closesFence(line, fence)) fence = null;
+			return line;
+		}
+		const open = FENCE.exec(line);
+		if (open) {
+			fence = open[1];
+			return line;
+		}
+		return fn(line);
+	});
+}
+
+/**
+ * A case-insensitive view of the manifest that follows renames
+ * (`{ "status": "renamed", "renamed_to": "New Title" }`).
+ */
+export function manifestIndex(manifest) {
+	const byLower = new Map();
+	for (const key of Object.keys(manifest)) {
+		const lower = key.toLowerCase();
+		if (!byLower.has(lower)) byLower.set(lower, key);
+	}
+	const find = (name) => (Object.hasOwn(manifest, name) ? name : byLower.get(String(name).toLowerCase()));
+	return {
+		/** The manifest key and entry for a note, after renames. */
+		resolve(name) {
+			let key = find(name);
+			const seen = new Set();
+			while (key !== undefined && manifest[key]?.status === 'renamed' && !seen.has(key)) {
+				seen.add(key);
+				key = find(manifest[key].renamed_to ?? '');
+			}
+			if (key === undefined || manifest[key]?.status === 'renamed') return null;
+			return { key, entry: manifest[key] };
+		},
+	};
+}
+
+/** The text a wikilink displays: its label, or the name it was written with. */
+function display(link) {
+	return link.label ?? (link.target || link.heading || '');
+}
+
+/** Convert Obsidian callouts in `lines` to Starlight asides, recursively. */
+function convertCallouts(lines, ctx) {
+	const out = [];
+	let fence = null;
+	let maxColons = 0;
+	for (let i = 0; i < lines.length; i += 1) {
+		const line = lines[i];
+		if (fence) {
+			out.push(line);
+			if (closesFence(line, fence)) fence = null;
+			continue;
+		}
+		const open = FENCE.exec(line);
+		if (open) {
+			fence = open[1];
+			out.push(line);
+			continue;
+		}
+		const match = CALLOUT.exec(line);
+		if (!match) {
+			out.push(line);
+			continue;
+		}
+		// The callout runs while lines start with `>`. As in CommonMark, a
+		// plain line straight after a paragraph line is a lazy continuation
+		// and stays inside.
+		const inner = [];
+		let j = i + 1;
+		let previous = match[3] || '[!]';
+		while (j < lines.length) {
+			const next = lines[j];
+			if (next.startsWith('>')) inner.push(next.replace(/^> ?/, ''));
+			else if (next.trim() !== '' && isParagraphLine(previous) && !BLOCK_START.test(next)) inner.push(next);
+			else break;
+			previous = inner.at(-1);
+			j += 1;
+		}
+		i = j - 1;
+
+		const type = match[1].trim().toLowerCase();
+		if (type === 'secret') ctx.fail('callout:secret');
+		const kind = ASIDE_FOR[type];
+		if (!kind && type !== 'secret') ctx.fail('callout:unknown-type', type);
+		const converted = convertCallouts(inner, ctx);
+		const colons = Math.max(3, converted.maxColons + 1);
+		maxColons = Math.max(maxColons, colons);
+		const title = ctx.plain(match[3].trim()) || DEFAULT_TITLE[type] || '';
+
+		if (out.length > 0 && out.at(-1).trim() !== '') out.push('');
+		out.push(`${':'.repeat(colons)}${kind ?? 'note'}${title ? `[${escapeLabel(title)}]` : ''}`);
+		out.push(...converted.lines);
+		out.push(':'.repeat(colons));
+		if (j < lines.length && lines[j].trim() !== '') out.push('');
+	}
+	return { lines: out, maxColons };
+}
+
+/** Collect a page's headings: Map from base slug to its id on the page. */
+export function collectHeadings(lines) {
+	const ids = new Map();
+	const slugger = createSlugger();
+	mapProseLines(lines, (line) => {
+		const match = /^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/.exec(line);
+		if (match) {
+			const text = headingText(match[2], display);
+			const id = slugger(text);
+			const base = githubSlug(text);
+			if (!ids.has(base)) ids.set(base, id);
+		}
+		return line;
+	});
+	return ids;
+}
+
+/**
+ * Compile page sources.
+ *
+ * @param {object} options
+ * @param {{ note: string, text: string }[]} options.sources
+ * @param {Record<string, object>} options.manifest  the §5.7 manifest
+ * @param {ReturnType<typeof loadRegistry>} options.registry
+ * @param {Map<string, string>} [options.previous]  slug → previously compiled text
+ * @param {string} options.today  YYYY-MM-DD, for `lastUpdated`
+ * @param {Set<string>} [options.exclude]  notes to leave out (held this run)
+ * @returns {{ pages: object[], failures: object[], stats: object }} `pages`
+ *   includes held pages kept at their previous version (`reverted: true`).
+ */
+export function compileSources({ sources, manifest, registry, previous = new Map(), today, exclude = new Set() }) {
+	const index = manifestIndex(manifest);
+	const drafts = [];
+	const failures = [];
+	const stats = { embedsStripped: 0, reverted: 0 };
+	const slugOwners = new Map();
+
+	// Pass 1: everything that doesn't depend on other pages.
+	for (const { note, text } of sources) {
+		if (exclude.has(note)) continue;
+		const issues = [];
+		const fail = (code, detail = '') => issues.push({ code, detail });
+		// Sources are named by their manifest key, exactly.
+		const entry = Object.hasOwn(manifest, note) ? manifest[note] : undefined;
+		const slug = entry?.slug;
+		if (!entry) fail('manifest:missing');
+		else if (!COMPILED_STATUSES.has(entry.status)) fail('manifest:status', String(entry.status));
+		if (entry && (typeof slug !== 'string' || !(slug === INDEX_SLUG || SLUG_PATTERN.test(slug)))) {
+			fail('manifest:bad-slug', String(slug));
+		}
+		const exempt = entry?.status === 'deterministic';
+
+		// Same-page heading links without a label print the heading's text;
+		// they are checked once the page's own headings are known.
+		const selfHeadings = [];
+		const checkBare = (link) => {
+			if (link.label !== null || exempt) return;
+			if (link.target === '') {
+				if (link.heading) selfHeadings.push(link.heading);
+			} else if (!registry.has(link.target) && !registry.isStructural(link.target)) {
+				fail('links:bare-hidden', link.target);
+			}
+		};
+		// Replace wikilinks with plain display text (titles of asides, and
+		// frontmatter text), applying the bare-link rule.
+		const plain = (value) =>
+			value.replace(WIKILINK, (_, bang, inner) => {
+				if (bang) {
+					stats.embedsStripped += 1;
+					return '';
+				}
+				const link = parseWikilink(inner);
+				checkBare(link);
+				return display(link);
+			});
+
+		let data = {};
+		let body = '';
+		try {
+			({ data, body } = parsePage(text));
+		} catch (err) {
+			if (!(err instanceof FrontmatterError)) throw err;
+			fail(`source:${err.code}`);
+		}
+		for (const key of Object.keys(data)) {
+			if (!SOURCE_FIELDS.includes(key)) fail('source:unknown-field', key);
+		}
+		for (const value of [data.title, ...(Array.isArray(data.aliases) ? data.aliases : [])]) {
+			if (typeof value === 'string' && /\[\[/.test(value)) fail('source:link-in-title');
+		}
+		const pageData = {};
+		for (const key of SOURCE_FIELDS) {
+			if (data[key] === undefined) continue;
+			pageData[key] = ['description', 'summary'].includes(key) && typeof data[key] === 'string' ? plain(data[key]) : data[key];
+		}
+
+		const ctx = { fail, plain };
+		let lines = mapProseLines(body.split('\n'), (line) =>
+			line.replace(/!\[\[[^[\]\n]*\]\]/g, () => {
+				stats.embedsStripped += 1;
+				return '';
+			}),
+		);
+		lines = convertCallouts(lines, ctx).lines;
+		mapProseLines(lines, (line) => {
+			for (const match of line.matchAll(WIKILINK)) if (!match[1]) checkBare(parseWikilink(match[2]));
+			return line;
+		});
+
+		if (typeof slug === 'string') {
+			if (!slugOwners.has(slug)) slugOwners.set(slug, []);
+			slugOwners.get(slug).push(note);
+		}
+		const headings = collectHeadings(lines);
+		for (const heading of selfHeadings) {
+			if (!headings.has(githubSlug(headingText(heading, display)))) fail('links:bare-hidden', `#${heading}`);
+		}
+		drafts.push({ note, slug, data: pageData, lines, headings, issues });
+	}
+
+	for (const draft of drafts) {
+		if (slugOwners.get(draft.slug)?.length > 1) draft.issues.push({ code: 'manifest:duplicate-slug', detail: draft.slug });
+	}
+	const good = new Map();
+	for (const draft of drafts) {
+		if (draft.issues.length > 0) failures.push({ note: draft.note, slug: draft.slug, issues: draft.issues });
+		else good.set(draft.note, draft);
+	}
+
+	// A held page reverts to its last compiled version, if it has one
+	// (SPEC §5.9), and stays a link target. A new held page is dropped. Only
+	// formatting failures revert: a page held for a possible leak
+	// (`links:bare-hidden`, `callout:secret`), or whose manifest entry no
+	// longer publishes it, is dropped, so a takedown or a newly hidden name
+	// can't be undone by an old copy. Reverted pages are returned with the
+	// others, so the checks run on them again.
+	const pages = [];
+	const goodSlugs = new Set([...good.values()].map((d) => d.slug));
+	const publishable = (note) => COMPILED_STATUSES.has(manifest[note]?.status);
+	const heldNotes = [
+		...failures.filter((f) => publishable(f.note) && f.issues.every((i) => REVERTIBLE.test(i.code))).map((f) => [f.note, f.slug]),
+		...[...exclude].filter(publishable).map((note) => [note, manifest[note].slug]),
+	];
+	const linkTargets = new Map(good);
+	for (const [note, slug] of heldNotes) {
+		const before = typeof slug === 'string' && !goodSlugs.has(slug) && (slugOwners.get(slug)?.length ?? 0) <= 1 ? previous.get(slug) : undefined;
+		if (before === undefined || linkTargets.has(note)) continue;
+		let parsed;
+		try {
+			parsed = parsePage(before);
+		} catch (err) {
+			if (!(err instanceof FrontmatterError)) throw err;
+			continue;
+		}
+		goodSlugs.add(slug);
+		linkTargets.set(note, { slug, headings: collectHeadings(parsed.body.split('\n')) });
+		pages.push({ note, slug, path: `docs/${slug}.md`, text: before, data: parsed.data, body: parsed.body, changed: false, reverted: true });
+		stats.reverted += 1;
+	}
+
+	// Pass 2: resolve links against the pages that compiled.
+	for (const draft of good.values()) {
+		const linkTo = (link) => {
+			let targetDraft = draft;
+			if (link.target !== '') {
+				const resolved = index.resolve(link.target);
+				targetDraft = resolved && COMPILED_STATUSES.has(resolved.entry.status) ? linkTargets.get(resolved.key) : undefined;
+			}
+			const text = display(link);
+			if (!targetDraft) return text;
+			const anchorId = link.heading ? targetDraft.headings.get(githubSlug(headingText(link.heading, display))) : undefined;
+			if (targetDraft === draft) {
+				return anchorId ? `[${escapeLabel(text)}](#${anchorId})` : text;
+			}
+			return `[${escapeLabel(text)}](${slugToHref(targetDraft.slug)}${anchorId ? `#${anchorId}` : ''})`;
+		};
+		const bodyLines = mapProseLines(draft.lines, (line) =>
+			line.replace(WIKILINK, (whole, bang, inner) => (bang ? '' : linkTo(parseWikilink(inner)))),
+		);
+		const body = `${bodyLines.join('\n').replace(/\n{3,}/g, '\n\n').trim()}\n`;
+
+		let lastUpdated = new Date(`${today}T00:00:00Z`);
+		const before = previous.get(draft.slug);
+		const candidate = formatPage(draft.data, body, PAGE_FIELDS);
+		let changed = true;
+		if (before !== undefined) {
+			try {
+				const old = parsePage(before);
+				const { lastUpdated: oldDate, ...oldData } = old.data;
+				if (formatPage(oldData, old.body, PAGE_FIELDS) === candidate && oldDate instanceof Date) {
+					lastUpdated = oldDate;
+					changed = false;
+				}
+			} catch (err) {
+				if (!(err instanceof FrontmatterError)) throw err;
+			}
+		}
+		const data = { ...draft.data, lastUpdated };
+		pages.push({
+			note: draft.note,
+			slug: draft.slug,
+			path: `docs/${draft.slug}.md`,
+			text: formatPage(data, body, PAGE_FIELDS),
+			data,
+			body,
+			changed: changed || before === undefined,
+		});
+	}
+	return { pages, failures, stats };
+}
+
+// ---------------------------------------------------------------------------
+// File helpers shared with check.mjs.
+
+/** Read a flat folder of page sources: `[{ note, text }]`. */
+export async function readSources(dir) {
+	const sources = [];
+	for (const entry of await readdir(dir, { withFileTypes: true })) {
+		if (entry.name.startsWith('.')) continue;
+		if (!entry.isFile() || !entry.name.endsWith('.md')) throw Object.assign(new Error('bad source entry'), { code: 'EBADSOURCE' });
+		sources.push({ note: entry.name.slice(0, -3), text: await readFile(path.join(dir, entry.name), 'utf8') });
+	}
+	return sources.sort((a, b) => (a.note < b.note ? -1 : a.note > b.note ? 1 : 0));
+}
+
+/** Read every compiled page under `<content>/docs/`: Map(slug → text). */
+export async function readCompiled(contentDir) {
+	const pages = new Map();
+	const docs = path.join(contentDir, 'docs');
+	const walk = async (dir) => {
+		for (const entry of await readdir(dir, { withFileTypes: true })) {
+			const full = path.join(dir, entry.name);
+			if (entry.isSymbolicLink()) throw Object.assign(new Error('symlink'), { code: 'ESYMLINK' });
+			if (entry.isDirectory()) await walk(full);
+			else if (entry.name.endsWith('.md')) {
+				pages.set(path.relative(docs, full).split(path.sep).join('/').slice(0, -3), await readFile(full, 'utf8'));
+			}
+		}
+	};
+	if ((await lstat(docs).catch(() => null))?.isDirectory()) await walk(docs);
+	return pages;
+}
+
+export const readJson = async (file) => JSON.parse(await readFile(file, 'utf8'));
+
+export function todayUtc() {
+	return new Date().toISOString().slice(0, 10);
+}
+
+/** Exit on errors with the error code only: paths would name pages. */
+export function quietErrors(tool) {
+	for (const event of ['uncaughtException', 'unhandledRejection']) {
+		process.on(event, (err) => {
+			console.error(`${tool}: error (${err?.code ?? err?.name ?? 'unknown'})`);
+			if (process.argv.includes('--verbose')) console.error(err);
+			process.exit(1);
+		});
+	}
+}
+
+// ---------------------------------------------------------------------------
+// CLI
+
+async function main() {
+	quietErrors('compile');
+	const { values } = parseArgs({
+		options: {
+			sources: { type: 'string' },
+			manifest: { type: 'string' },
+			registry: { type: 'string' },
+			out: { type: 'string' },
+			date: { type: 'string' },
+			report: { type: 'string' },
+			verbose: { type: 'boolean', default: false },
+		},
+	});
+	for (const required of ['sources', 'manifest', 'registry', 'out']) {
+		if (!values[required]) {
+			console.error('usage: compile.mjs --sources <dir> --manifest <file> --registry <file> --out <content-dir> [--date YYYY-MM-DD] [--report <file>] [--verbose]');
+			process.exit(1);
+		}
+	}
+	const today = values.date ?? todayUtc();
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(today)) {
+		console.error('compile: --date must be YYYY-MM-DD');
+		process.exit(1);
+	}
+
+	const previous = await readCompiled(values.out);
+	const { pages, failures, stats } = compileSources({
+		sources: await readSources(values.sources),
+		manifest: await readJson(values.manifest),
+		registry: loadRegistry(await readJson(values.registry)),
+		previous,
+		today,
+	});
+
+	const docs = path.join(values.out, 'docs');
+	let written = 0;
+	for (const page of pages) {
+		const file = path.join(docs, ...page.slug.split('/')) + '.md';
+		if (previous.get(page.slug) === page.text) continue;
+		await mkdir(path.dirname(file), { recursive: true });
+		await writeFile(file, page.text);
+		written += 1;
+	}
+	// Remove compiled pages that no source produced, and any MDX: the
+	// compiler emits Markdown only.
+	const keep = new Set(pages.map((p) => p.slug));
+	let removed = 0;
+	for (const slug of previous.keys()) {
+		if (keep.has(slug)) continue;
+		await rm(path.join(docs, ...slug.split('/')) + '.md');
+		removed += 1;
+	}
+	const walk = async (dir) => {
+		for (const entry of await readdir(dir, { withFileTypes: true }).catch(() => [])) {
+			const full = path.join(dir, entry.name);
+			if (entry.isDirectory()) await walk(full);
+			else if (entry.name.endsWith('.mdx')) {
+				await rm(full);
+				removed += 1;
+			}
+		}
+	};
+	await walk(docs);
+
+	if (values.report) {
+		await writeFile(values.report, `${JSON.stringify({ pages: pages.map(({ note, slug, changed }) => ({ note, slug, changed })), failures, stats }, null, 2)}\n`);
+	}
+	console.log(
+		`compile: ${pages.length} page(s), ${written} written, ${pages.length - written} unchanged, ${removed} removed, ` +
+			`${failures.length} held (${stats.reverted} kept at their last version), ${stats.embedsStripped} embed(s) stripped`,
+	);
+	if (failures.length > 0) {
+		const counts = {};
+		for (const f of failures) for (const i of f.issues) counts[i.code] = (counts[i.code] ?? 0) + 1;
+		console.error(`compile: held pages (${Object.entries(counts).map(([c, n]) => `${c}: ${n}`).join(', ')})`);
+		if (values.verbose) {
+			for (const f of failures) console.error(`  ${f.note}: ${f.issues.map((i) => (i.detail ? `${i.code} (${i.detail})` : i.code)).join('; ')}`);
+		}
+		process.exit(1);
+	}
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

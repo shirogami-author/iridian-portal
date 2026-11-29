@@ -12,7 +12,7 @@ milestones.
 | Milestone | Status | Completed |
 | --- | --- | --- |
 | M1: Live skeleton, hardened | **Done** | 2026-11-28 |
-| M2: Content model, compiler, and site rendering | Not started | |
+| M2: Content model, compiler, and site rendering | In review | |
 | M3: Sanitizer, registry, and session recaps, published by hand | Not started | |
 | M4: Nightly pipeline, without Claude | Not started | |
 | M5: Claude generator, with the DM as the gate | Not started | |
@@ -120,10 +120,224 @@ The spec was updated to match.
   environment's `main`-only policy is enforced by GitHub, so a branch can't
   read the key by editing the workflow. §4.3 was updated.
 
+## M2: Content model, compiler, and site rendering
+
+### Delivered
+
+- **The content model** (`src/lib/model.mjs`), shared by the site and the
+  sync scripts:
+  - the fixed categories, the folder for each, the two campaigns, and the
+    acts (`Act 1`, `Act 1.5`, `Act 2`, with folders `act-1`, `act-1-5`,
+    `act-2`);
+  - `portalFields(z)`, which extends Starlight's `docsSchema` in
+    `src/content.config.mjs`;
+  - `pageSchema(z)`, the strict schema for one compiled page: no field
+    outside §5.1, and the rules that tie fields to categories (only sessions
+    have `session`, `campaign`, `act`, and `summary`; only main-campaign
+    sessions have an act; only places have a region; the landing page has no
+    category);
+  - `slugify` and `expectedSlug`: a page's path must be its category's folder
+    (plus region, or act) and its slugified **title**.
+- **Frontmatter** (`src/lib/frontmatter.mjs`): a strict reader for a small
+  YAML subset (quoted and plain strings, numbers, dates, booleans, lists) and
+  a writer that emits JSON-quoted strings. Anything YAML could read another
+  way (`null`, `1e3`, `a: b`, `x # y`, nested maps, block scalars, comments)
+  is refused rather than guessed at, so the guard sees what Astro sees.
+- **Page rules** (`src/lib/page-rules.mjs`), shared by the guard and the
+  checks: schema, folder and slug, DM-only markers (`[!secret]`, "DM Notes",
+  "DM only", planning headings, `(planning)`, `%%`), raw, escaped, or
+  entity-encoded `[[`, leftover callouts, tags, `.md` paths, inline HTML
+  outside a small allowlist (`br`, `hr`, `sup`, `sub`, `kbd`, `mark`, no
+  attributes), any line that could open an HTML block, comments and other
+  `<!…>` or `<?…?>` markup, external and relative links, link titles,
+  reference-style links, unknown directives, ambiguous code
+  (`structure:code`), and Markdown images (until M7).
+- **The compiler** (`scripts/compile.mjs`, SPEC §5.6), minus images:
+  - labeled links resolve through the manifest (case-insensitively, through
+    renames) to site links, or fall back to the plain label;
+  - bare links resolve when the target is a registry name or a structural
+    title; otherwise the page is held (`links:bare-hidden`), except on
+    deterministic pages;
+  - a bare same-page `[[#Heading]]` is held unless the heading is on the page;
+  - heading anchors only when the heading exists on the compiled target page,
+    with ids computed the way github-slugger computes them;
+  - callouts to asides, nested, with titles, fold markers, and CommonMark lazy
+    continuation; `[!secret]` and unknown types are held;
+  - embeds stripped and counted; fenced code left alone;
+  - `description` and `summary` get plain labels;
+  - `lastUpdated` changes only when the compiled page changes;
+  - a page held for a formatting problem (`source:*`, an unknown callout
+    type), or passed in `exclude`, keeps its last compiled version and stays
+    a link target. A new held page is dropped, and so is any page held for a
+    possible leak (`links:bare-hidden`, `callout:secret`) or whose manifest
+    entry no longer publishes it, so an old copy can't undo a takedown.
+    Reverted pages go through the checks again. A page whose slug changed in
+    the same run is dropped, since its old slug isn't known;
+  - the CLI rebuilds `docs/` in full, removes pages no source produced (and
+    any `.mdx`), prints counts only, and exits 1 if any page was held.
+- **The checks** (`scripts/check.mjs`, SPEC §5.9): schema (including
+  duplicate titles and aliases, normalized), structure (the page rules plus
+  vault folder paths from a private list), links (bare-hidden from the
+  compiler; every internal link and anchor resolves), and registry (a title
+  may not contain a vault name that isn't a registry name; every alias must
+  be a registry name; deterministic pages are exempt). Generator mode runs
+  exactly these. Full mode adds the hidden-name and real-name checks in M5;
+  until then the two modes are the same. `--vault-names` and
+  `--vault-folders` are required, so a forgotten flag can't skip a check.
+- **Registry helpers** (`scripts/lib/names.mjs`): §5.5 normalization, and a
+  registry file loader with a `structural` list.
+- **The build-time guard** (`src/integrations/content-guard.mjs`): an Astro
+  integration that runs the page rules on every staged page at the start of
+  `astro build` and `astro dev`. It refuses `.mdx` outright, any other
+  non-Markdown file (`.gitkeep` excepted), and symlinks. It logs counts only;
+  `PORTAL_GUARD_VERBOSE=1` lists files locally.
+- **`check-site.mjs`** now also reads each page's rendered `<main>` with a
+  quote-aware tokenizer: no comment or other raw markup, no script, style,
+  frame, form, link, or meta tag (except Expressive Code's own `_astro/`
+  stylesheet and empty module script), no event handler, no URL outside the
+  site (in any URL attribute, or `url(…)`), and no `[[` or `[!secret` in the
+  text. Inside the Markdown content area it allowlists tags, attributes, and
+  inline styles (Expressive Code's colour variables, Starlight's icon size,
+  and table alignment), classes (`sr-only` only inside a heading anchor),
+  ids (heading slugs, never Starlight's own), and checkbox inputs for task
+  lists, so hidden text (`hidden`, `display:none`, `sr-only`) fails.
+- **Site:**
+  - the sidebar follows the content folders. The route middleware drops empty
+    groups, labels region folders ("saltglass-coast" becomes "Saltglass
+    Coast"), and sorts entity pages by title, ignoring a leading "The";
+  - sessions are ordered by session number (the content schema gives session
+    pages a sidebar order), under one group per act, and one group for
+    Prison Break;
+  - per-campaign session indexes at `/sessions/main/` and
+    `/sessions/prison-break/` (`src/pages/sessions/[campaign].astro`), built
+    from session frontmatter, grouped by act, with summaries;
+  - session pages link to the previous and next session of their own
+    campaign. Pagination is off on every other page.
+- **The fixture world** (`test/fixtures/world/`): 21 invented page sources
+  (landing, two heroes, the party, people, a foe published under a
+  description, places in nested regions, an organization, an item, an event,
+  lore, a deity, minor acquaintances, four main-campaign sessions over three
+  acts, and two Prison Break sessions), a manifest with excluded, held, and
+  renamed notes, a registry, vault names and folders, and a list of strings
+  that must never reach the built site. `test/fixtures/bad/` holds six
+  failing sources.
+- **Tests** (`node:test`): 50 unit tests in `test/unit/`, and 9 site tests in
+  `test/site/` that run on the built fixture site.
+  `scripts/build-fixture-site.mjs` compiles, stages, and builds the fixture
+  world.
+- **`.github/workflows/ci.yml`**, on `push` and `pull_request`, with no
+  secrets and `contents: read`: unit tests, a check that the guard fails a
+  real build with each of two bad pages (a raw wikilink, and an HTML block
+  hiding an event handler), the fixture build, `check-site`, and the site tests.
+  Actions are pinned to the same SHAs as `deploy.yml`.
+- **Content repo:** `docs/index.mdx` becomes `docs/index.md` (the splash
+  template and hero go with it), and its README says pages are `.md` only.
+  This is pushed before portal `main`, so the guard never sees the `.mdx`.
+
+### Review
+
+Three rounds of independent review (Opus, medium effort), each with probes
+through a real `astro build`:
+
+1. **Round 1:** four ways to steer the guard's code detection into hiding raw
+   HTML, comments, and external links; a bare `[[#Heading]]` printing a vault
+   heading; held pages deleted instead of reverted; the registry title check
+   off when a flag was forgotten; and smaller issues (escaped `[[`, lazy
+   continuation, heading ids with entities, NBSP trimming). All fixed.
+2. **Round 2:** HTML blocks opened by an allowed tag, comment-like markup
+   (`<?…?>`, `<!…>`, CDATA), gaps in `check-site`'s regexes, and the new
+   revert logic undoing a manifest takedown. All fixed; `check-site`
+   rewritten around a tokenizer and an allowlist.
+3. **Round 3:** nothing blocking. Inline code and task lists failed the new
+   allowlist, and a code span across table cells hid an `sr-only` span. Both
+   fixed, with fixtures and tests; content ids restricted to heading slugs.
+
+### Findings
+
+- **The guard can't be sure what Markdown treats as code or raw HTML.**
+  Review showed that a line-by-line guess could be steered into hiding raw
+  HTML, comments, and external links from the prose rules:
+  - round 1: escaped backticks, ```` ```js``` ```` on one line, and fences
+    indented four spaces or inside list items;
+  - round 2: a line holding only an allowed tag (`<hr>`, `<br>`) opens a
+    CommonMark HTML block, inside which backticks are not code, so
+    `` `<img/onerror=…>` `` reached the built page; and `<?…?>`, `<!…>`, and
+    CDATA, which browsers hide like comments, passed both layers.
+
+  The guard now errs toward checking more: fences only at column 0, exact
+  backtick runs, `structure:code` for escaped backticks, unclosed fences, and
+  `:::` inside a fence, and `structure:html` for any line that could open an
+  HTML block and for all `<!` and `<?` markup, and it strips code spans cell
+  by cell, since a span can't cross a table `|` (round 3). `check-site` was
+  rewritten from regexes to a tokenizer with an allowlist, so it no longer
+  depends on guessing attribute syntax (`<img/onerror=…>`, `>` inside
+  quotes, `xlink:href`, `ping`), and it refuses hidden text in table cells
+  (`sr-only` outside a heading anchor). Each bypass is a regression test.
+- **Wikilinks can't span lines or contain brackets** in Obsidian, and the
+  compiler doesn't recognize them. The raw `[[` survives and the page is held,
+  which is the safe outcome.
+- **Bare session citations** (`([[Session 4]])`) aren't registry names, but
+  §5.5 says session and index titles are never hidden names. The registry
+  file therefore carries a `structural` list, and bare links to those titles
+  pass. Their display text is the vault title ("Session 4").
+- **Expressive Code** puts a stylesheet and a module script inside `<main>`
+  next to the first code block. `check-site` allows exactly those two forms.
+- **Rendered output differs in small ways from plain Markdown:** inline code
+  is `<code dir="auto">`, and task lists render disabled checkbox inputs.
+  The fixture world now has both, so the `check-site` allowlist is tested
+  against them.
+- **Smart punctuation:** the Markdown pipeline turns `'` into `’` in rendered
+  text, so tests that compare rendered text must allow for it.
+- **The splash landing page is gone:** the guard refuses `template` and
+  `hero`, which aren't in the §5.1 schema. M7's landing page should be site
+  code (a custom component), not frontmatter.
+- **Branch protection status checks:** CI is not a required check, because
+  `enforce_admins` is on and milestones are pushed straight to `main`; a
+  required check would block those pushes.
+- **`slugify` keeps ASCII only.** A title written entirely in a non-Latin
+  script gets an empty slug and fails `schema:slug`. That holds the page,
+  which is safe, but it would need a ruling or a code change.
+
 ## Proposed spec changes
 
-None open. M1's two changes (see "Where M1 differs from the spec") went into
-SPEC.md directly, before `CLAUDE.md` set up this process.
+None open.
+
+### Folded in from M2 (2026-11-28)
+
+All seven went into SPEC.md (§2, §5.1, §5.2, §5.5, §5.6, §5.7, §5.9) when M2
+closed, with a dated note in §2.
+
+1. **§5.1 (landing page):** the landing page is `docs/index.md`, not
+   `index.mdx`. The compiler emits Markdown only, and the guard refuses
+   `.mdx`, because MDX can run code at build time in the job that holds the
+   content key.
+2. **§5.2 (site):** session indexes live at `/sessions/main/` and
+   `/sessions/prison-break/`. Pagination is shown on session pages only. The
+   guard also refuses raw HTML outside a small allowlist, external links, and
+   Markdown images, and `check-site` checks the rendered content (§5.9 lists
+   the rules).
+3. **§5.5 (registry):** the registry file carries a `structural` list (index
+   and session note titles). Bare links to them pass, since they are never
+   hidden names.
+4. **§5.6 (callouts):** `[!caution]` and `[!danger]` are accepted as well, and
+   `[!warning]` becomes a caution aside titled "Warning". Any other callout
+   type holds the page, not just `[!secret]`. A bare `[[#Heading]]` holds the
+   page unless the heading is on the compiled page.
+5. **§5.7 (manifest):** a `renamed` status with `renamed_to`. Links to the old
+   title follow it to the new page.
+6. **§5.9 (checks):** structure also covers raw HTML (including any line
+   that could open an HTML block), comments and other hidden markup, external
+   and relative links, link titles, reference-style links, unknown
+   directives, and ambiguous code (`structure:code`). The "Planning" marker means a heading containing the
+   word, a `[!planning]` callout, `(planning)`, or `Planning:` at the start
+   of a line; the ordinary word in prose is fine. A links check confirms that
+   every internal link and anchor resolves.
+7. **§5.9 (held pages):** "reverts to its last published version" applies
+   only to formatting failures. A page held for a possible leak (a hidden
+   bare link, a `[!secret]`, and from M5 a hidden or real name), or whose
+   manifest entry no longer publishes it, is dropped, because its last
+   version may hold the very thing that is now hidden. A reverted page is
+   checked again like any other.
 
 ## Carried forward
 
@@ -155,6 +369,8 @@ Findings that affect later milestones, grouped by the milestone they affect.
 
 ### M2
 
+Each note below was handled in M2 (see that section).
+
 - **MDX is executable.** `docs/index.mdx` is fine as a hand-written page, but
   an MDX file can import modules and run JavaScript at build time, inside the
   job that holds the content key. The compiler should emit `.md` only. If any
@@ -178,8 +394,35 @@ Findings that affect later milestones, grouped by the milestone they affect.
 - The schema extension goes in `src/content.config.mjs`, through
   `docsSchema({ extend: … })`.
 
+### M3
+
+- **The sanitizer must follow CommonMark lazy continuation.** A plain line
+  straight after a callout's paragraph line is part of the callout, in
+  Obsidian as in the compiler. A sanitizer that ends a `[!secret]` callout at
+  the first line without `>` would leave that line in the sanitized view.
+- **`registry.mjs` output** is the format `scripts/lib/names.mjs` loads:
+  `{ "names": [{ "name", "note" }], "structural": [...] }`. Session and index
+  note titles go in `structural`.
+- **The checks need two private lists:** vault note titles and aliases
+  (`--vault-names`), and vault folder paths (`--vault-folders`). In generator
+  mode the names must come from the sanitized view only.
+- **Wikilinks with brackets in their label**, or that wrap across lines, are
+  held by the structure check. Count them in the first real run.
+
 ### M4
 
+- **Use the library functions.** `compileSources` and `checkPages` return
+  per-page results; the CLIs exit 1 whenever anything is held, and print
+  note names only with `--verbose`.
+- **Reverting is narrow.** `compileSources` keeps a page's last compiled
+  version (`reverted: true`) only for formatting failures and for notes
+  passed in `exclude` that the manifest still publishes. `exclude` means
+  "held this run, keep the old copy"; to take a page down, change its
+  manifest status. A page whose slug changes in the same run that it fails is
+  dropped; keeping it at its old slug would need the old slug from state.
+  Reverted pages are in `pages`, so a failing `checkPages` result on one
+  must drop it. Never pass a note held for a possible leak in `exclude`,
+  because `exclude` reverts.
 - **Vault secrets are repo-level.** Consider moving `CONTENT_WRITE_KEY`,
   `STATE_WRITE_KEY`, and `CLAUDE_CODE_OAUTH_TOKEN` into a vault environment
   that allows `main` only, so `off`-mode runs from vault branches can't push.
@@ -191,6 +434,27 @@ Findings that affect later milestones, grouped by the milestone they affect.
   repo's write key can push to any branch of the state repo.
 - **The `content-read` environment records a deployment** on every build job.
   That's harmless, but the repo's Deployments list gets noisy.
+
+### M5
+
+- **Leak checks and reverting:** the hidden-name and real-name checks hold
+  pages for possible leaks, so like `links:bare-hidden` they must drop the
+  page, not revert it (proposed change 7).
+- **Frontmatter is a strict subset.** The generator skill must quote every
+  string (`title: "…"`), and use `aliases: ["…"]`. Plain values with `: ` or
+  ` #`, and nested maps, are refused.
+- **The generator's check command** is
+  `node scripts/check.mjs --mode generator --verbose` with the sources,
+  manifest, registry, and the two vault lists. Its verbose output names notes,
+  so it must stay in the generator's private output.
+
+### M7
+
+- **The landing page needs a component.** The guard refuses `template` and
+  `hero`, so the M7 landing page (portraits, latest session, quick links)
+  should be built in site code.
+- **Images:** the guard and the page rules refuse Markdown images
+  (`images:markdown`) until M7 adds them through the compiler.
 
 ### Tooling notes
 

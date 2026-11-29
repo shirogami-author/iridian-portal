@@ -1,0 +1,67 @@
+name: CI
+
+# Unit tests, the build-time guard, and a build of the invented fixture world
+# (SPEC §5.12, §6 M2). Holds no secrets and never reads the content repo, so
+# it is safe on pull_request. Everything it builds is invented, so its logs
+# may name fixture pages.
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  ASTRO_TELEMETRY_DISABLED: "1"
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund --loglevel=error
+
+      - name: Unit tests
+        run: npm test
+
+      - name: The guard refuses bad pages
+        run: |
+          probe() {
+            rm -rf "$RUNNER_TEMP/bad" && mkdir -p "$RUNNER_TEMP/bad/docs"
+            printf -- '---\ntitle: "Bad"\n---\n\n%b\n' "$1" > "$RUNNER_TEMP/bad/docs/index.md"
+            node scripts/stage-content.mjs "$RUNNER_TEMP/bad"
+            if npx astro build > "$RUNNER_TEMP/bad-build.log" 2>&1; then
+              echo "::error::The build-time guard let a bad page through (expected $2)."
+              exit 1
+            fi
+            grep -q "content guard: FAIL (.*$2" "$RUNNER_TEMP/bad-build.log"
+            echo "The guard failed the build with $2, as it should."
+          }
+          probe '[[A hidden name]]' 'structure:wikilink'
+          probe '<hr>\n`<img/onerror=alert(1) src=x>`' 'structure:html'
+
+      - name: Build the fixture site
+        run: npm run build:fixture
+
+      - name: Check privacy guards
+        run: npm run check:site
+
+      - name: Site tests
+        run: npm run test:site

@@ -51,6 +51,11 @@ Confirmed at the DM's review of this spec:
 - **DM rulings** for the portal live in a new vault note, `DM Notes/Portal Policy.md` ([§5.11](#511-the-sync-report-and-portal-policy)).
 - **Nightly run:** 09:17 UTC (about 4 a.m. Eastern), off the hour to avoid GitHub's top-of-hour scheduling delays.
 
+Changed while building M2 (2026-11-28):
+
+- **Markdown only.** The landing page is `index.md`, and the build refuses `.mdx`, because MDX can run code at build time in the job that holds the content key.
+- **Held pages revert only for formatting failures.** A page held for a possible leak, or taken down in the manifest, is dropped rather than reverted to an old copy ([§5.9](#59-deterministic-checks)).
+
 ## 3. Publication policy
 
 This is the heart of the project.
@@ -234,7 +239,7 @@ The **content repo** holds compiled pages only:
 ```
 iridian-portal-content/
 ├── docs/
-│   ├── index.mdx                 # landing: The Story So Far (from Where Things Stand)
+│   ├── index.md                  # landing: The Story So Far (from Where Things Stand)
 │   ├── party/                    # the heroes, the party, their disguises
 │   ├── people/                   # everyone else; category in frontmatter
 │   ├── places/<region>/          # region from the vault folder, only if party-known
@@ -244,7 +249,7 @@ iridian-portal-content/
 └── assets/images/                # optimized, hash-named images (from M7)
 ```
 
-Compiled pages are standard Markdown plus Starlight asides (`:::note`). All links are already resolved to site URLs. Frontmatter is enforced by a zod schema that extends Starlight's `docsSchema`:
+Compiled pages are standard Markdown (`.md`, never `.mdx`) plus Starlight asides (`:::note`). All links are already resolved to site URLs. Frontmatter is enforced by a zod schema that extends Starlight's `docsSchema`:
 
 ```yaml
 ---
@@ -269,8 +274,8 @@ The vault's `Minor NPCs.md` becomes one page, *Minor Acquaintances*. Each entry 
 
 - **Stack.** Astro and Starlight at the latest stable versions, pinned in `package-lock.json`, on Node LTS. `astro.config` sets `site` and `base: '/iridian-portal'`.
 - **Content loading.** Starlight's docs loader reads the sparse content checkout; the deploy step copies it into `src/content/docs/`, with no symlinks.
-- **Rendering.** No custom Markdown dialect, because the compiler (§5.6) has already produced standard Markdown. A small build-time guard fails the build if a page contains an unresolved `[[`, a `[!secret]`, or a frontmatter field outside the schema.
-- **Navigation.** The sidebar is generated from the folders. Each campaign has a session index built from session frontmatter, and each session page has previous and next links.
+- **Rendering.** No custom Markdown dialect, because the compiler (§5.6) has already produced standard Markdown. A build-time guard runs the §5.9 page rules on every staged page and fails the build if a page is MDX, has a frontmatter field outside the schema, sits in the wrong folder, or contains an unresolved `[[`, a `[!secret]` or other DM-only marker, raw HTML outside a small allowlist, hidden markup, or an external link. A post-build check (`check-site`) reads the rendered HTML and refuses comments and other hidden markup, scripts, event handlers, URLs outside the site, and, inside the Markdown content area, any tag, attribute, class, or inline style that Markdown, Starlight, and Expressive Code don't produce.
+- **Navigation.** The sidebar is generated from the folders; empty groups are hidden. Each campaign has a session index built from session frontmatter, at `/sessions/main/` and `/sessions/prison-break/`. Each session page has previous and next links within its campaign; other pages have none.
 - **Search.** Starlight's built-in Pagefind.
 - **Privacy.**
   - `<meta name="robots" content="noindex, nofollow">` on every page.
@@ -371,6 +376,8 @@ Matching is case-folded. **Registration** from prose, however, requires the name
 4. `known` rulings in `Portal Policy`.
 5. **Policy global rules.** These either list names explicitly, or name a vault folder (`folder: Characters/Deities/Prime Deities`). The registry script expands a folder from the raw tree; folder names never reach the generator.
 
+**Structural titles.** The registry file also lists the structural titles (index and session note titles), which are never hidden names. Bare links to them, such as a session citation `([[Session 27]])`, pass.
+
 **`DM Notes/` titles are never registered from any source**, so they always stay on the hidden-name list (except allowlisted handouts, under their published titles).
 
 **The hidden-name list** is every vault note title and alias, including `DM Notes/` titles, minus the registry. It leaves out structural titles (index notes such as the home note and the session index, their aliases, and session-note titles), because those are vault plumbing, not names. A labeled link's *target* never enters the registry just by appearing in a recap; only its label does.
@@ -387,7 +394,8 @@ A registered variant doesn't make other forms of the same name known. A full nam
 
 - **`[[Target|label]]` links** resolve privately through the manifest's map from vault note to slug. A link to a published page becomes a site link with the label as its text. Any other link becomes the plain label. A heading target (`[[Target#Heading]]`) becomes an anchor only if that heading exists on the compiled target page. Otherwise the anchor is dropped, so vault heading names never reach URLs.
 - **Bare `[[Target]]` links** resolve the same way when `Target` is a registry name. Otherwise they're a **check failure** that holds the page. Verbatim recap pages are exempt: they were read aloud, and a recap's bare links already put their targets in the registry.
-- **Callouts** (`> [!note]`, `[!tip]`, `[!warning]`) become Starlight asides. Any `[!secret]` is a failure.
+- **Same-page links.** A bare `[[#Heading]]` prints the heading's text, so it is a failure unless that heading is on the compiled page.
+- **Callouts** (`> [!note]`, `[!tip]`, `[!warning]`, and Starlight's `[!caution]` and `[!danger]`) become Starlight asides; `[!warning]` becomes a caution aside titled "Warning". A callout runs while lines start with `>`, plus CommonMark lazy-continuation lines. Any `[!secret]`, and any other callout type, is a failure.
 - **Image embeds** (`![[file.png]]`): until M7, they're stripped. From M7, an embed whose page is published and whose image the Policy hasn't held is copied to `assets/images/<content-hash>.<ext>`, so no original file name reaches the public. Alt text comes from the page title, never the file name. Astro optimizes the image at build time. Battle maps are held by default.
 
 Because compiling is repeated in full every run from `sources/published/`, publishing, renaming, or removing a page updates every link to it **without any Claude work**. Renamed and deleted vault notes are handled the same way: the page is moved or removed, and links are recompiled.
@@ -415,13 +423,15 @@ Each manifest entry looks like this:
   "Example Note": {
     "sanitized_hash": "sha256:…",
     "raw_hash": "sha256:…",
-    "status": "published | excluded | held | deterministic",
+    "status": "published | excluded | held | deterministic | renamed",
     "slug": "people/example",
     "decided_at": "<vault sha>",
     "reason": "short private note"
   }
 }
 ```
+
+A `renamed` entry carries `"renamed_to": "<new note title>"` instead of a slug. Links to the old title follow it to the new page.
 
 **What goes on the queue:**
 
@@ -484,19 +494,20 @@ The skill lives at `.claude/skills/sync-portal/SKILL.md`; the full policy (§3) 
 
 ### 5.9 Deterministic checks
 
-`scripts/check.mjs` runs on compiled pages after step 6. Any failure **holds the page**: it reverts to its last published version, or is dropped if new, and a held item is recorded.
+`scripts/check.mjs` runs on compiled pages after step 6. Any failure **holds the page**, and a held item is recorded. A page held for a formatting problem reverts to its last published version, or is dropped if new. A page held for a possible leak (a hidden bare link, a `[!secret]`, a hidden or real name), or whose manifest entry no longer publishes it, is always dropped, because its last version may hold the very thing that is now hidden. A reverted page is checked again like any other.
 
 | Check | Fails when |
 | --- | --- |
 | Schema | Frontmatter doesn't match; a category is unknown; two pages share a title or an alias |
-| Structure | A `[!secret]`, "DM Only", "DM Notes", "Planning", or "(DM only)" marker appears; a raw `[[` survives; a vault path or tag appears |
+| Structure | A `[!secret]`, "DM Only", "DM Notes", "Planning" (a heading containing the word, a `[!planning]` callout, `(planning)`, or `Planning:` at the start of a line), or "(DM only)" marker appears; a raw, escaped, or entity-encoded `[[` survives; a callout survives; a vault path or tag appears; raw HTML outside a small inline allowlist, any line that could open an HTML block, or comment-like markup (`<!…>`, `<?…?>`) appears; code is ambiguous (an escaped backtick, an unclosed fence, `:::` inside a fence); an unknown directive or a Markdown image (until M7) appears |
+| Links | A bare link targets a non-registry name; an internal link or anchor doesn't resolve; a link is external or relative, has a title, or is reference-style |
 | Registry | A title or alias isn't a registry name and looks like a name (capitalized words matching any vault note title or alias); a bare link targets a non-registry name |
 | Proper nouns (*warning*) | A capitalized proper-noun phrase in a generated page is neither a registry name nor inside a cited clause. These are usually district, ship, or event names that aren't note titles. Warnings don't hold the page by themselves; they go into the auditor's evidence bundle, and the auditor must rule on each one. |
 | **Hidden names** | A hidden-name-list entry appears as a whole word anywhere in a non-recap page |
 | **Real names** | An entry from the real-name list appears anywhere. The list is built from the vault's `player:` values plus a private Policy list (the DM, co-authors, and guest players). |
 | Images | An embedded image is missing, held, or not published |
 
-**Generator mode** runs only the schema, structure, links, and registry checks.
+**Generator mode** runs only the schema, structure, links, and registry checks. The schema check also requires each page's path to be its category's folder (plus region or act) and its slugified title.
 
 **Leak sweep** (step 9, private): searches the **public portal repo**, including file contents, commit messages, and branch names (not commit author fields), for hidden names and real names. It matches with the registry's normalization, which is case-folded. It also searches the portal repo and the compiled content for 8-word shingles that appear only in the hidden corpus.
 

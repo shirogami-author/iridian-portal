@@ -4,7 +4,16 @@
 // - every HTML page carries exactly one robots meta tag, and it is
 //   <meta name="robots" content="noindex, nofollow">;
 // - no page links to a sitemap, and no sitemap file was generated;
-// - no robots.txt was generated (the site doesn't control the host root).
+// - no robots.txt was generated (the site doesn't control the host root);
+// - each page's <main>, as rendered, has no comment or other raw markup, no
+//   script, style, frame, or form tag (Expressive Code's own assets aside),
+//   no event-handler attribute, no URL outside the site, and no raw `[[` or
+//   `[!secret` in its text;
+// - inside the Markdown content area, only the tags, attributes, and inline
+//   styles that Markdown, Starlight, and Expressive Code produce.
+//
+// This backs up the build-time guard, which reads Markdown source and can
+// only guess what the parser will treat as code or raw HTML (SPEC §5.2).
 //
 //   node scripts/check-site.mjs [dist-dir]
 //
@@ -14,6 +23,7 @@
 import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { BASE } from '../src/lib/model.mjs';
 
 const args = process.argv.slice(2);
 const verbose = args.includes('--verbose');
@@ -49,6 +59,152 @@ const files = await walk(dist).catch(() => {
 const robotsMetaAny = /<meta\b[^>]*\bname\s*=\s*["']?robots\b[^>]*>/gi;
 const robotsMetaNoindex = /^<meta\s+name="robots"\s+content="noindex, nofollow"\s*\/?>$/i;
 const sitemapLink = /<link[^>]+rel="sitemap"/i;
+
+/** Decode the entities a page's text may use. */
+function decodeEntities(text) {
+	return text.replace(/&(?:#(\d+)|#x([0-9a-f]+)|([a-z]+));/gi, (whole, dec, hex, name) => {
+		if (dec) return String.fromCodePoint(Number(dec));
+		if (hex) return String.fromCodePoint(parseInt(hex, 16));
+		const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", lsqb: '[', lbrack: '[', rsqb: ']', rbrack: ']', nbsp: ' ' };
+		return named[name.toLowerCase()] ?? whole;
+	});
+}
+
+/**
+ * Split HTML into tags and text, respecting quoted attribute values. A `<`
+ * that doesn't start a tag (comments, `<?…?>`, `<!…>`, CDATA) comes back as
+ * `{ type: 'markup' }`.
+ */
+function tokenize(html) {
+	const tokens = [];
+	const tag = /<(\/?)([A-Za-z][^\s/>]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/y;
+	let i = 0;
+	let text = '';
+	while (i < html.length) {
+		if (html[i] !== '<') {
+			text += html[i];
+			i += 1;
+			continue;
+		}
+		tag.lastIndex = i;
+		const match = tag.exec(html);
+		if (text) tokens.push({ type: 'text', text });
+		text = '';
+		if (!match) {
+			tokens.push({ type: 'markup' });
+			i += 1;
+			continue;
+		}
+		const attrs = [];
+		for (const a of match[3].matchAll(/([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g)) {
+			attrs.push([a[1].toLowerCase(), decodeEntities(a[2] ?? a[3] ?? a[4] ?? '')]);
+		}
+		tokens.push({ type: match[1] ? 'close' : 'open', name: match[2].toLowerCase(), attrs, raw: match[0] });
+		i = tag.lastIndex;
+	}
+	if (text) tokens.push({ type: 'text', text });
+	return tokens;
+}
+
+// Expressive Code adds its own stylesheet and module script, loaded from the
+// site's _astro/ folder, next to the first code block. Those exact forms are
+// allowed; any other script, style, or link tag is not.
+const ownAsset = new RegExp(`^(?:<link rel="stylesheet" href="${BASE}/_astro/[\\w.-]+\\.css">|<script type="module" src="${BASE}/_astro/[\\w.-]+\\.js">)$`);
+const unsafeTags = new Set(['script', 'style', 'iframe', 'frame', 'frameset', 'object', 'embed', 'form', 'link', 'meta', 'base', 'template', 'noscript']);
+const urlAttrs = new Set(['href', 'src', 'srcset', 'xlink:href', 'ping', 'action', 'formaction', 'poster', 'data', 'background', 'cite', 'longdesc', 'usemap', 'manifest']);
+
+// Inside the Markdown content area, only what Markdown, Starlight asides and
+// heading links, and Expressive Code produce is allowed.
+const contentTags = new Set([
+	'div', 'p', 'a', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'span', 'em', 'strong', 'del', 's', 'code', 'pre', 'blockquote',
+	'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'hr', 'br', 'sup', 'sub', 'kbd', 'mark',
+	'aside', 'svg', 'path', 'figure', 'figcaption', 'button', 'link', 'script', 'input',
+]);
+const contentAttrs = new Set([
+	'class', 'id', 'href', 'value', 'd', 'fill', 'fill-rule', 'clip-rule', 'viewbox', 'width', 'height', 'style',
+	'data-pagefind-ignore', 'data-language', 'data-code', 'data-copied', 'rel', 'src', 'type', 'dir', 'checked', 'disabled',
+]);
+// Classes Markdown, Starlight, and Expressive Code use. Anything else, such
+// as `sl-hidden`, fails; `sr-only` is allowed only inside a heading anchor.
+const contentClasses = new Set([
+	'sl-markdown-content', 'sl-heading-wrapper', 'level-h1', 'level-h2', 'level-h3', 'level-h4', 'level-h5', 'level-h6',
+	'sl-anchor-link', 'sl-anchor-icon', 'starlight-aside', 'starlight-aside--note', 'starlight-aside--tip',
+	'starlight-aside--caution', 'starlight-aside--danger', 'starlight-aside__title', 'starlight-aside__icon',
+	'starlight-aside__content', 'contains-task-list', 'task-list-item', 'session-index',
+	'expressive-code', 'frame', 'not-content', 'is-terminal', 'has-title', 'header', 'title', 'copy', 'feedback',
+	'code', 'ec-line', 'gutter', 'ln', 'indent', 'highlight', 'mark', 'ins', 'del', 'tm',
+]);
+const voidTags = new Set(['br', 'hr', 'input', 'img', 'link', 'meta', 'path', 'wbr', 'col', 'area', 'source']);
+// Ids in content are heading slugs; Starlight's own ids are off limits.
+const contentId = /^(?!starlight__|_)[\p{Ll}\p{Lo}\p{Lm}\p{M}\p{N}_-]+$/u;
+// Inline styles: Expressive Code's colour variables, Starlight's icon size,
+// and table alignment. Nothing else (no `display`, no `url()`).
+const allowedStyle = /^(?:(?:--\d+:#[0-9a-f]{3}(?:[0-9a-f]{3})?|--sl-icon-size:\s*[\d.]+em|text-align:\s*(?:left|right|center))\s*(?:;\s*|$))+$/i;
+
+/** Problems in a page's rendered <main> content. */
+function contentProblems(html) {
+	const start = html.indexOf('<main');
+	const end = html.lastIndexOf('</main>');
+	if (start === -1 || end === -1) return ['no main content'];
+	const found = new Set();
+	let depth = 0; // depth inside the Markdown content area, 0 when outside
+	let text = '';
+	let ownScriptOpen = false; // an allowed script must close straight away, empty
+	const stack = []; // open elements inside the content area: { name, classes }
+	for (const token of tokenize(html.slice(start, end))) {
+		if (ownScriptOpen && !(token.type === 'close' && token.name === 'script')) found.add('unsafe tag');
+		ownScriptOpen = false;
+		if (token.type === 'markup') {
+			found.add('raw markup');
+			continue;
+		}
+		if (token.type === 'text') {
+			text += decodeEntities(token.text);
+			continue;
+		}
+		const inContent = depth > 0;
+		if (token.name === 'div' && token.type === 'open' && (inContent || token.attrs.some(([n, v]) => n === 'class' && v.split(/\s+/).includes('sl-markdown-content')))) depth += 1;
+		else if (token.name === 'div' && token.type === 'close' && depth > 0) depth -= 1;
+		if (token.type === 'close') {
+			const at = stack.findLastIndex((e) => e.name === token.name);
+			if (at !== -1) stack.length = at;
+			continue;
+		}
+		const isOwnAsset = ownAsset.test(token.raw);
+		if (isOwnAsset && token.name === 'script') ownScriptOpen = true;
+		if (unsafeTags.has(token.name) && !isOwnAsset) found.add('unsafe tag');
+		for (const [name, value] of token.attrs) {
+			if (name.startsWith('on')) found.add('event handler');
+			if (urlAttrs.has(name) && !(value.trim().startsWith(`${BASE}/`) || value.trim().startsWith('#'))) found.add('outside link');
+			if (/url\s*\(|expression\s*\(|@import/i.test(value)) found.add('outside link');
+		}
+		if (inContent || depth > 0) {
+			if (!contentTags.has(token.name)) found.add('content tag');
+			const classes = (token.attrs.find(([n]) => n === 'class')?.[1] ?? '').split(/\s+/).filter(Boolean);
+			const inAnchor = stack.some((e) => e.name === 'a' && e.classes.includes('sl-anchor-link'));
+			for (const c of classes) {
+				if (!(contentClasses.has(c) || (c === 'sr-only' && inAnchor))) found.add('content class');
+			}
+			if (token.name === 'input') {
+				const ok = token.attrs.every(([n, v]) => (n === 'type' && v === 'checkbox') || n === 'checked' || n === 'disabled');
+				if (!ok || !token.attrs.some(([n]) => n === 'disabled')) found.add('content attribute');
+			}
+			if (!voidTags.has(token.name) && !token.raw.endsWith('/>')) stack.push({ name: token.name, classes });
+			for (const [name, value] of token.attrs) {
+				if (name === 'dir' && !['auto', 'ltr', 'rtl'].includes(value)) found.add('content attribute');
+				if (name === 'id' && !contentId.test(value)) found.add('content attribute');
+				if (name === 'type' && token.name === 'input' && value !== 'checkbox') found.add('content attribute');
+				if (name.startsWith('aria-') && name !== 'aria-hidden' && name !== 'aria-label' && name !== 'aria-live') found.add('content attribute');
+				else if (!name.startsWith('aria-') && !contentAttrs.has(name) && !(name === 'title' && token.name === 'button')) found.add('content attribute');
+				else if (name === 'style' && !allowedStyle.test(value.trim())) found.add('content style');
+			}
+		}
+	}
+	if (text.includes('[[')) found.add('raw wikilink');
+	if (/\[!\s*secret/i.test(text)) found.add('secret marker');
+	return [...found];
+}
+
 const problems = [];
 let pages = 0;
 
@@ -65,6 +221,7 @@ for (const file of files) {
 	else if (robots.length > 1) problems.push(['multiple robots tags', rel]);
 	else if (!robotsMetaNoindex.test(robots[0])) problems.push(['wrong robots tag', rel]);
 	if (sitemapLink.test(html)) problems.push(['sitemap link', rel]);
+	for (const kind of contentProblems(html)) problems.push([kind, rel]);
 }
 
 if (pages === 0) problems.push(['no HTML pages', '.']);
@@ -81,4 +238,4 @@ if (problems.length > 0) {
 	process.exit(1);
 }
 
-console.log(`check-site: pass (${pages} page(s), all noindex, no sitemap)`);
+console.log(`check-site: pass (${pages} page(s), all noindex, no sitemap, content clean)`);

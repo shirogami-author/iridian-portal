@@ -1,0 +1,49 @@
+---
+// The session index for each campaign (SPEC §5.2), built from session page
+// frontmatter: one list per act for the main campaign, one list for Prison
+// Break. Served at /sessions/main/ and /sessions/prison-break/.
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { getCollection } from 'astro:content';
+import { ACTS, CAMPAIGNS, slugToHref } from '../../lib/model.mjs';
+
+export function getStaticPaths() {
+	return CAMPAIGNS.map((campaign) => ({ params: { campaign: campaign.id }, props: { campaign } }));
+}
+
+const { campaign } = Astro.props;
+const sessions = (await getCollection('docs', (e) => e.data.category === 'session' && e.data.campaign === campaign.id)).sort(
+	(a, b) => a.data.session - b.data.session || a.id.localeCompare(b.id),
+);
+
+const groups =
+	campaign.id === 'main'
+		? ACTS.map((act) => ({ heading: act.label, id: act.folder.split('/').at(-1), sessions: sessions.filter((s) => s.data.act === act.label) })).filter(
+				(g) => g.sessions.length > 0,
+			)
+		: [{ heading: null, id: null, sessions }].filter((g) => g.sessions.length > 0);
+const headings = groups
+	.filter((g) => g.heading)
+	.map((g) => ({ depth: 2, slug: g.id, text: g.heading }));
+---
+
+<StarlightPage
+	frontmatter={{ title: `${campaign.label}: sessions`, description: `Every played session of ${campaign.label}, in order.` }}
+	headings={headings}
+>
+	{sessions.length === 0 && <p>No sessions have been published yet.</p>}
+	{
+		groups.map((group) => (
+			<>
+				{group.heading && <h2 id={group.id}>{group.heading}</h2>}
+				<ol class="session-index">
+					{group.sessions.map((s) => (
+						<li value={s.data.session}>
+							<a href={slugToHref(s.id)}>{s.data.title}</a>
+							{s.data.summary && <p>{s.data.summary}</p>}
+						</li>
+					))}
+				</ol>
+			</>
+		))
+	}
+</StarlightPage>

@@ -1,6 +1,8 @@
 // @ts-check
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
+import contentGuard from './src/integrations/content-guard.mjs';
+import { ACTS, BASE, CAMPAIGNS } from './src/lib/model.mjs';
 
 /**
  * Starlight adds `@astrojs/sitemap` unless an integration with that name is
@@ -13,11 +15,46 @@ const noSitemap = {
 	hooks: {},
 };
 
+const folderGroup = (label, directory) => ({ label, collapsed: true, items: [{ autogenerate: { directory, collapsed: true } }] });
+const [main, prisonBreak] = CAMPAIGNS;
+
+/**
+ * The sidebar follows the content folders (SPEC §5.1). Empty groups are
+ * removed per page by the route middleware, so a folder can stay empty until
+ * the party learns of something that belongs in it.
+ */
+const sidebar = [
+	{ label: 'Home', link: '/' },
+	{ label: 'The Party', items: [{ autogenerate: { directory: 'party' } }] },
+	folderGroup('People', 'people'),
+	folderGroup('Places', 'places'),
+	folderGroup('Organizations', 'organizations'),
+	folderGroup('Items', 'items'),
+	folderGroup('History', 'history'),
+	folderGroup('Lore', 'lore'),
+	folderGroup('Handouts', 'handouts'),
+	{
+		label: main.label,
+		items: [
+			{ label: 'All sessions', link: `/sessions/${main.id}/` },
+			...ACTS.map((act) => ({ label: act.label, collapsed: true, items: [{ autogenerate: { directory: act.folder } }] })),
+		],
+	},
+	{
+		label: prisonBreak.label,
+		items: [
+			{ label: 'All sessions', link: `/sessions/${prisonBreak.id}/` },
+			{ label: 'Sessions', collapsed: true, items: [{ autogenerate: { directory: prisonBreak.folder } }] },
+		],
+	},
+];
+
 export default defineConfig({
 	site: 'https://shirogami-author.github.io',
-	base: '/iridian-portal',
+	base: BASE,
 	trailingSlash: 'ignore',
 	integrations: [
+		contentGuard(),
 		noSitemap,
 		starlight({
 			title: 'The Iridian Portal',
@@ -28,6 +65,8 @@ export default defineConfig({
 					attrs: { name: 'robots', content: 'noindex, nofollow' },
 				},
 			],
+			sidebar,
+			pagination: false,
 			routeMiddleware: './src/route-middleware.mjs',
 		}),
 	],

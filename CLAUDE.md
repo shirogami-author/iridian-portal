@@ -71,11 +71,18 @@ test runs from vault branches (SPEC §5.12) and the M6 red-team branch
 
 ```
 npm ci
+npm test                                     # unit tests (test/unit/)
+npm run build:fixture                        # compile the fixture world, stage it, build
+npm run check:site && npm run test:site      # privacy check and site tests on dist/
 npm run stage -- ../iridian-portal-content   # copy content docs/ into src/content/docs/
 npm run build && npm run check:site          # build, then the privacy check on dist/
 npm run dev                                  # http://localhost:4321/iridian-portal/
-node --test                                  # unit tests, from M2
 ```
+
+`npm run compile` and `npm run check` run `scripts/compile.mjs` and
+`scripts/check.mjs`; each prints its flags when run without them. The build
+runs the content guard first (`src/integrations/content-guard.mjs`); set
+`PORTAL_GUARD_VERBOSE=1` to list failing files locally.
 
 Node 26 LTS (`.nvmrc`). The private content repo is cloned next to this one,
 at `../iridian-portal-content`.
@@ -87,8 +94,11 @@ at `../iridian-portal-content`.
   only in the private sync job, and report counts (SPEC §4.5). Before every
   commit, read the diff and the commit message with that in mind. From M6,
   the leak sweep (SPEC §5.9) checks it mechanically as well.
-- **Never commit staged content.** `src/content/docs/`, `dist/`, and
-  `_content/` are git-ignored. Test fixtures are invented.
+- **Never commit staged content.** `src/content/docs/`, `dist/`,
+  `_content/`, and `_fixture/` are git-ignored. Test fixtures are invented.
+- **Shared code:** `src/lib/` (the content model, frontmatter, and page
+  rules) is used by both the site and the sync scripts. Keep it free of
+  campaign content and of dependencies beyond Astro's own `astro/zod`.
 - **Logs are public here.** Workflows and scripts that run in this repo print
   counts and pass/fail lines only, never page names, paths, or content. Report
   file-system errors by error code (see `scripts/stage-content.mjs`).

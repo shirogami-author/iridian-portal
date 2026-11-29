@@ -13,3 +13,6 @@ _content/
 .env.*
 .DS_Store
 *.log
+
+# The compiled fixture world (scripts/build-fixture-site.mjs).
+_fixture/

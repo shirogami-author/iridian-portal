@@ -12,7 +12,12 @@
     "dev": "astro dev",
     "build": "astro build",
     "preview": "astro preview",
-    "check:site": "node scripts/check-site.mjs"
+    "check:site": "node scripts/check-site.mjs",
+    "compile": "node scripts/compile.mjs",
+    "check": "node scripts/check.mjs",
+    "test": "node --test test/unit/",
+    "build:fixture": "node scripts/build-fixture-site.mjs",
+    "test:site": "node --test test/site/"
   },
   "repository": {
     "type": "git",

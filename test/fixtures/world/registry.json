@@ -1,0 +1,32 @@
+{
+  "names": [
+    { "name": "Wren Ashdown", "note": "Wren Ashdown" },
+    { "name": "Wren", "note": "Wren Ashdown" },
+    { "name": "Tamsin Reed", "note": "Tamsin Reed" },
+    { "name": "Tamsin", "note": "Tamsin Reed" },
+    { "name": "The Lantern Company", "note": "The Lantern Company" },
+    { "name": "Captain Orla Venn", "note": "Orla Venn" },
+    { "name": "Orla Venn", "note": "Orla Venn" },
+    { "name": "Orla", "note": "Orla Venn" },
+    { "name": "Harrowgate", "note": "Harrowgate" },
+    { "name": "The Brass Lantern", "note": "The Brass Lantern" },
+    { "name": "Harrowgate Lighthouse", "note": "Harrowgate Lighthouse" },
+    { "name": "The Gilded Hand", "note": "The Gilded Hand" },
+    { "name": "Sunstone Amulet", "note": "Sunstone Amulet" },
+    { "name": "The Siege of Harrowgate", "note": "The Siege of Harrowgate" },
+    { "name": "The Tide Mother", "note": "The Tide Mother" },
+    { "name": "Mother of Tides", "note": "The Tide Mother" },
+    { "name": "The Saltglass Compact", "note": "The Saltglass Compact" }
+  ],
+  "structural": [
+    "Home",
+    "Session Index",
+    "Session 1",
+    "Session 2",
+    "Session 3",
+    "Session 4",
+    "Session 5",
+    "Prison Break 1",
+    "Prison Break 2"
+  ]
+}

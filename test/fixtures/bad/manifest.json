@@ -1,0 +1,9 @@
+{
+  "_comment": "Each source here is added, alone, to the fixture world and must be held with the listed code.",
+  "Bare Hidden Link": { "status": "published", "slug": "organizations/harbor-watch", "expect": "links:bare-hidden" },
+  "Secret Callout": { "status": "published", "slug": "places/saltglass-coast/harrowgate/fish-market", "expect": "callout:secret" },
+  "Bad Category": { "status": "published", "slug": "people/dockmaster-hale", "expect": "schema:category" },
+  "Hidden Title": { "status": "published", "slug": "people/maelis-corrow", "expect": "registry:title" },
+  "DM Notes Heading": { "status": "published", "slug": "places/saltglass-coast/harrowgate/customs-house", "expect": "structure:dm-marker" },
+  "External Link": { "status": "published", "slug": "items/harbor-charts", "expect": "links:external" }
+}
