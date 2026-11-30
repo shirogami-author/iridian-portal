@@ -210,12 +210,23 @@ test('structure: code the parser might not treat as code is still checked', () =
 		cdata: ['structure:html', 'Text <![CDATA[X]]> end.'],
 		'code span across table cells': ['structure:html', '| a`b | <span class="x">X</span> | c`d |'],
 		'link title': ['links:title', 'A [link](/iridian-portal/people/a/ "hover text").'],
+		'escaped backslash, then a real tag': ['structure:html', 'Text \\\\<span class="x">X</span> end.'],
+		'four backslashes, then a real tag': ['structure:html', 'Text \\\\\\\\<img src=x onerror=alert(1)> end.'],
+		'escaped and unescaped on one line': ['structure:html', 'A \\<note> and <span hidden>X</span>.'],
+		'escaped line start opening an html block': ['structure:html', '<hr>\n\\<img src=x onerror=alert(1)>'],
 	};
 	const pages = Object.values(cases).map(([, body], i) => ally(`people/code-${i}`, `Code ${i}`, body));
 	const results = check(pages);
 	Object.entries(cases).forEach(([name, [code]], i) => {
 		assert.ok(codesOf(results, `people/code-${i}`).includes(code), `${name}: expected ${code}, got ${codesOf(results, `people/code-${i}`)}`);
 	});
+});
+
+test('structure: a backslash-escaped < is literal text, not HTML', () => {
+	const bodies = ['Find it here \\<pass them the printed item> now.', '\\<Eventually> next.', 'Three: \\\\\\<b>bold?</b>'.replace('</b>', ''), 'Escaped comment \\<!-- shown -->.'];
+	const pages = bodies.map((body, i) => ally(`people/esc-${i}`, `Esc ${i}`, body));
+	const results = check(pages);
+	bodies.forEach((body, i) => assert.deepEqual(codesOf(results, `people/esc-${i}`), [], body));
 });
 
 test('the vault lists are required, so no check is skipped silently', () => {

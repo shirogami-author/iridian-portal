@@ -95,17 +95,27 @@ function markerIssues(text) {
 	return found;
 }
 
+/**
+ * Prose with backslash-escaped `<` removed. In CommonMark, `\<` is a literal
+ * `<` that can't open a tag, but only after an odd number of backslashes:
+ * `\\<b>` is an escaped backslash followed by a real tag. (Inside an HTML
+ * block backslashes don't escape, but any line that could open one is
+ * already an issue; see stripCode.)
+ */
+const withoutEscapedLt = (prose) => prose.replace(/(?<!\\)((?:\\\\)*)\\</g, '$1');
+
 /** Rules on the body with code removed. */
 function proseIssues(prose) {
 	const found = [];
-	for (const match of prose.matchAll(/<(\/?)([A-Za-z][A-Za-z0-9-]*)([^>]*)>/g)) {
+	const markup = withoutEscapedLt(prose);
+	for (const match of markup.matchAll(/<(\/?)([A-Za-z][A-Za-z0-9-]*)([^>]*)>/g)) {
 		const [, , tag, attrs] = match;
 		if (!ALLOWED_TAGS.has(tag.toLowerCase()) || !/^\s*\/?\s*$/.test(attrs)) {
 			found.push(issue('structure:html', tag));
 		}
 	}
 	// Comments, processing instructions, declarations, and CDATA all hide text.
-	if (/<[!?]/.test(prose)) found.push(issue('structure:html', 'comment'));
+	if (/<[!?]/.test(markup)) found.push(issue('structure:html', 'comment'));
 	if (/\]\(\s*<?[^)\s>]*>?\s+["'(]/.test(prose)) found.push(issue('links:title'));
 	const withoutHrefs = prose.replace(/\]\([^)\n]*\)/g, ']()');
 	if (/(^|\s)#[\p{L}_][\p{L}\p{N}_/-]*/mu.test(withoutHrefs)) found.push(issue('structure:tag'));
