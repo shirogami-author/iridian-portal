@@ -1,0 +1,101 @@
+// The sync report (SPEC §5.11): a Markdown comment on the private vault
+// repo's pinned "Portal sync report" issue. It names pages and vault notes,
+// which is fine because the issue is private. It is never printed to a log.
+
+import { INDEX_SLUG } from '../../src/lib/model.mjs';
+
+export const SITE_URL = 'https://shirogami-author.github.io/iridian-portal';
+export const REPORT_TITLE = 'Portal sync report';
+/** GitHub's comment limit is 65,536 characters; stay well under it. */
+export const COMMENT_LIMIT = 60_000;
+/** Warn this many days before `tokens_expire_on`. */
+export const EXPIRY_WARNING_DAYS = 30;
+
+export const pageUrl = (slug) => (slug === INDEX_SLUG ? `${SITE_URL}/` : `${SITE_URL}/${slug}/`);
+
+/** Days from `today` to `date` (both YYYY-MM-DD), or null. */
+export function daysUntil(date, today) {
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date ?? '')) || !/^\d{4}-\d{2}-\d{2}$/.test(today)) return null;
+	return Math.round((Date.parse(`${date}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86_400_000);
+}
+
+/** The token-expiry warning line, or null. */
+export function expiryWarning(tokensExpireOn, today) {
+	const days = daysUntil(tokensExpireOn, today);
+	if (tokensExpireOn && days === null) return '`tokens_expire_on` is not a YYYY-MM-DD date.';
+	if (days === null || days > EXPIRY_WARNING_DAYS) return null;
+	if (days < 0) return `Tokens expired on ${tokensExpireOn} (${-days} day(s) ago). Rotate them (SPEC §7).`;
+	return `Tokens expire on ${tokensExpireOn}, in ${days} day(s). Rotate them (SPEC §7).`;
+}
+
+const esc = (text) => String(text).replace(/\s*[|\r\n]+\s*/g, ' ').replace(/([\\`*_[\]<>])/g, '\\$1');
+const list = (items, render, empty = 'None.') => (items.length === 0 ? [empty] : items.map(render));
+const codes = (issues) => [...new Set(issues.map((i) => i.code))].join(', ');
+
+/**
+ * Render a run's report as Markdown.
+ *
+ * @param {object} r  the run summary built by scripts/sync.mjs
+ */
+export function renderReport(r) {
+	const out = [];
+	const short = (sha) => (sha ? String(sha).slice(0, 7) : 'n/a');
+	out.push(`## Portal sync, ${r.date} (${r.mode})`, '');
+	out.push(`Run ${r.runUrl ? `[${r.runId}](${r.runUrl})` : r.runId}. Vault \`${short(r.vaultSha)}\`, tooling \`${short(r.toolingSha)}\`.`);
+	if (r.mode === 'off') out.push('', '**Off mode:** nothing was pushed and no state was written.');
+	out.push('', `**Outcome:** ${r.outcome}`);
+	if (r.error) out.push('', `**Error:** \`${r.error}\``);
+	for (const warning of r.warnings ?? []) out.push('', `> [!warning]\n> ${warning}`);
+
+	const c = r.content ?? { added: [], updated: [], removed: [] };
+	out.push('', '### Pages', '');
+	out.push(`Added ${c.added.length}, updated ${c.updated.length}, removed ${c.removed.length}.${r.pushed?.content ? ' Content pushed.' : ''}`, '');
+	for (const [label, slugs] of [['Added', c.added], ['Updated', c.updated]]) {
+		if (slugs.length) out.push(`- ${label}: ${slugs.map((s) => `[${esc(s)}](${pageUrl(s)})`).join(', ')}`);
+	}
+	if (c.removed.length) out.push(`- Removed: ${c.removed.map((s) => `\`${esc(s)}\``).join(', ')}`);
+
+	const notes = r.notes ?? {};
+	const moved = [
+		...(notes.renamed ?? []).map(([a, b]) => `- Renamed: ${esc(a)} → ${esc(b)}`),
+		...(notes.removed ?? []).map((n) => `- Removed from the vault: ${esc(n)}`),
+		...(notes.handDeleted ?? []).map((n) => `- Deleted from content \`main\` by hand, now excluded: ${esc(n)}. Add an \`exclude\` ruling to keep it down.`),
+		...(notes.excluded ?? []).map((n) => `- Excluded on first sight: ${esc(n)}`),
+	];
+	if (moved.length) out.push('', '### Notes', '', ...moved);
+
+	out.push('', '### Held items', '');
+	out.push(...list(r.held ?? [], (h) => `- **${esc(h.note)}** (${h.source}${h.codes?.length ? `: ${h.codes.join(', ')}` : ''}): ${esc(h.question)}${h.proposed_ruling ? `\n  - Proposed ruling: \`${esc(h.proposed_ruling)}\`` : ''}`));
+
+	if ((r.checkFailures ?? []).length) {
+		out.push('', '### Check failures', '');
+		out.push(...r.checkFailures.map((f) => `- ${esc(f.note)}: ${codes(f.issues)}; ${f.outcome}`));
+	}
+
+	const q = r.queue ?? {};
+	out.push('', '### Queue and budget', '');
+	out.push(`- Queue: ${q.actionable ?? 0} for the generator, ${q.waiting ?? 0} waiting (the ${r.generator ?? 'stub'} generator can't take them yet).`);
+	out.push(`- Generated ${r.generated ?? 0}, audited ${r.audited ?? 0} (${r.auditedCarried ?? 0} carried over), pending ${r.pendingLeft ?? 0}.`);
+	if (r.budget) out.push(`- Budget: ${r.budget.total} tokens; generator ${r.budget.generatorSpent}/${r.budget.generator}, auditor ${r.budget.auditorSpent}/${r.budget.auditor}.`);
+	if (r.stopped) out.push(`- Stopped early: ${r.stopped}.`);
+	if (r.preflight) out.push(`- Preflight build: ${r.preflight}.`);
+	if (r.deploy) out.push(`- Portal deploy: ${r.deploy}.`);
+	out.push('');
+	return out.join('\n');
+}
+
+/** Split a report into comments under the limit, at line boundaries. */
+export function splitReport(text, limit = COMMENT_LIMIT) {
+	const parts = [];
+	let current = '';
+	for (const line of text.split('\n')) {
+		const piece = line.length > limit ? `${line.slice(0, limit - 20)} …(truncated)` : line;
+		if (current.length + piece.length + 1 > limit) {
+			parts.push(current);
+			current = '';
+		}
+		current += `${piece}\n`;
+	}
+	if (current.trim()) parts.push(current);
+	return parts.map((p, i) => (parts.length > 1 ? `${p}\n*Part ${i + 1} of ${parts.length}.*\n` : p));
+}

@@ -128,13 +128,16 @@ export function applySessions(manifest, { pages }, { vaultSha, rawHashes = new M
 			continue;
 		}
 		produced.add(page.note);
-		manifest[page.note] = {
+		const entry = {
 			sanitized_hash: page.hash,
 			...(rawHashes.has(page.note) ? { raw_hash: rawHashes.get(page.note) } : {}),
 			status: 'deterministic',
 			slug: page.slug,
-			...(vaultSha ? { decided_at: vaultSha } : {}),
 		};
+		// `decided_at` moves only when the decision's inputs change.
+		const same = existing && ['sanitized_hash', 'raw_hash', 'status', 'slug'].every((k) => existing[k] === entry[k]);
+		const decidedAt = same && existing.decided_at ? existing.decided_at : vaultSha;
+		manifest[page.note] = { ...entry, ...(decidedAt ? { decided_at: decidedAt } : {}) };
 		write.push({ note: page.note, text: page.text });
 	}
 	for (const [note, entry] of Object.entries(manifest)) {

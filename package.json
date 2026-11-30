@@ -18,6 +18,7 @@
     "sanitize": "node scripts/sanitize.mjs",
     "registry": "node scripts/registry.mjs",
     "sessions": "node scripts/publish-sessions.mjs",
+    "sync": "node scripts/sync.mjs",
     "sync-local": "node scripts/sync-local.mjs",
     "test": "node --test test/unit/",
     "build:fixture": "node scripts/build-fixture-site.mjs",

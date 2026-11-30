@@ -1,22 +1,24 @@
 #!/usr/bin/env node
-// Local mode (SPEC §5.13): the sync pipeline on the DM's machine. In M3 it
-// runs the deterministic steps only: sanitize, registry, session pages,
-// compile, and check. Claude joins in M5.
+// Local mode (SPEC §5.13): the sync pipeline on the DM's machine, the same
+// phases as the nightly workflow (scripts/sync.mjs), in one process. The
+// generator and auditor are still the M4 stubs; Claude joins in M5.
 //
 //   node scripts/sync-local.mjs --vault <vault> --content <content> \
 //     --state <state> [--out <private-dir>] [--date YYYY-MM-DD] \
-//     [--branch sync/local] [--no-git]
+//     [--requeue <value>] [--preflight] [--branch sync/local] [--no-git]
 //
 // - The vault is read, never written. It is sanitized into `<out>/sanitized`.
-// - The state repo gets the manifest and the page sources
-//   (`sources/published/`); the content repo gets the compiled pages.
+// - The state repo gets the manifest, state, held items, and page sources;
+//   the content repo gets the compiled pages.
 // - Both are written on a local branch (`sync/local` by default), created
 //   fresh from `main` and committed, never on `main` itself. Review the result
 //   with `git diff main..sync/local`, then merge and push by hand.
 // - `<out>` (a new temporary folder unless given) receives the private
 //   outputs: the sanitized view, the registry, the hidden-name, real-name,
-//   and candidate lists, the hidden corpus, `review.md` for the DM, and
-//   `report.json` with every held or skipped page and why.
+//   and candidate lists, the hidden corpus, `review.md` for the DM,
+//   `report.md` (the sync report), and `run.json`.
+// - `--preflight` also runs the private preflight build. It stages the
+//   compiled pages into this checkout's git-ignored `src/content/docs/`.
 //
 // Isolation: the four checkouts (portal, vault, content, state) and `<out>`
 // must be separate, none inside another, so nothing private can land in this
@@ -26,21 +28,16 @@
 // Prints counts only. The private outputs name vault notes; keep them out of
 // every public place.
 
-import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { INDEX_SLUG } from '../src/lib/model.mjs';
-import { checkPages, countIssues } from './check.mjs';
-import { compileSources, readCompiled, readSources, todayUtc, writeContent } from './compile.mjs';
-import { loadRegistry } from './lib/names.mjs';
-import { parsePolicy } from './lib/policy.mjs';
-import { VaultError, readVault } from './lib/vault.mjs';
-import { applySessions, countReasons, publishSessions, readSanitized, updateSources } from './publish-sessions.mjs';
-import { buildRegistry, finalizeRegistry, reviewMarkdown } from './registry.mjs';
-import { SanitizeError, formatCounts, sanitizeVault, writeSanitized } from './sanitize.mjs';
+import { todayUtc } from './compile.mjs';
+import { commitAll, dirty, git, hasRef } from './lib/git.mjs';
+import { VaultError } from './lib/vault.mjs';
+import { SanitizeError, formatCounts } from './sanitize.mjs';
+import { countsLine, finish, generate, prepare } from './sync.mjs';
 
 const portalRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -90,114 +87,30 @@ export function checkIsolation(paths) {
 	}
 }
 
-const git = (repo, args, options = {}) =>
-	execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], ...options }).trim();
-
-const hasRef = (repo, ref) => {
-	try {
-		git(repo, ['rev-parse', '--verify', '--quiet', ref]);
-		return true;
-	} catch {
-		return false;
-	}
-};
-
 /**
  * Check that a repo can take a fresh local branch from main: it is clean, has
  * a main branch, and any earlier run's branch has been merged (or deleted),
  * so its work isn't thrown away.
  */
 function checkRepo(repo, branch, label) {
-	if (git(repo, ['status', '--porcelain']) !== '') throw new LocalError(`${label} has uncommitted changes`);
+	if (dirty(repo)) throw new LocalError(`${label} has uncommitted changes`);
 	if (!hasRef(repo, 'refs/heads/main')) throw new LocalError(`${label} has no main branch`);
 	if (hasRef(repo, `refs/heads/${branch}`)) {
-		try {
-			git(repo, ['merge-base', '--is-ancestor', `refs/heads/${branch}`, 'refs/heads/main']);
-		} catch {
+		if (git(repo, ['merge-base', '--is-ancestor', `refs/heads/${branch}`, 'refs/heads/main'], { allowFail: true }) === null) {
 			throw new LocalError(`${label}: ${branch} has commits that aren't on main; merge or delete it first`);
 		}
 	}
 }
 
-/** Commit everything on the current branch; returns true if anything changed. */
-function commitAll(repo, message) {
-	git(repo, ['add', '--all']);
-	if (git(repo, ['status', '--porcelain']) === '') return false;
-	git(repo, ['commit', '--quiet', '-m', message]);
-	return true;
-}
-
 /**
- * Run the deterministic pipeline. Returns the counts that are printed, and
- * writes everything private to `out`.
+ * Run the pipeline: prepare, generate, and finish, in local mode. Returns
+ * the run (see scripts/sync.mjs). Everything private goes to `out`.
  */
-export async function syncLocal({ vault: vaultDir, content, state, out, today = todayUtc(), vaultSha = null }) {
-	const sanitizedDir = path.join(out, 'sanitized');
-	const writeJson = (name, value) => writeFile(path.join(out, name), `${JSON.stringify(value, null, 2)}\n`);
-
-	// 1. Sanitize.
-	const vault = await readVault(vaultDir);
-	const sanitized = sanitizeVault(vault);
-	await writeSanitized(sanitizedDir, sanitized.notes);
-
-	// 3. Registry and deterministic session pages, from the sanitized view.
-	const notes = await readSanitized(sanitizedDir);
-	const policyNote = notes.find((n) => n.data.kind === 'policy');
-	const built = buildRegistry({ notes, policy: policyNote ? parsePolicy(policyNote.body) : null });
-	const sessions = publishSessions(notes);
-	const manifestFile = path.join(state, 'manifest.json');
-	const manifest = JSON.parse(await readFile(manifestFile, 'utf8').catch(() => '{}'));
-	const rawHashes = new Map(sanitized.notes.map((n) => [n.title, n.rawHash]));
-	const changes = applySessions(manifest, sessions, { vaultSha: vaultSha ?? undefined, rawHashes });
-	const publishedDir = path.join(state, 'sources', 'published');
-	await mkdir(publishedDir, { recursive: true });
-	const sourceChanges = await updateSources(publishedDir, changes);
-	await writeFile(manifestFile, `${JSON.stringify(manifest, null, 2)}\n`);
-
-	// 5. The raw vault again: finalize the registry, build the private lists.
-	const done = finalizeRegistry({ registry: built, vault });
-	await writeJson('registry.json', done.registry);
-	await writeJson('candidates.json', built.candidates);
-	await writeJson('hidden-names.json', { names: done.hidden });
-	await writeJson('real-names.json', { names: done.realNames });
-	await writeJson('vault-names.json', { names: done.vaultNames });
-	await writeJson('vault-folders.json', { folders: done.vaultFolders });
-	await writeJson('corpus.json', sanitized.corpus);
-	await writeFile(path.join(out, 'review.md'), reviewMarkdown({ hidden: done.hidden, candidates: built.candidates, counts: done.counts }));
-
-	// 6–7. Compile every published source, then check the compiled pages. A
-	// page that fails is dropped (M4 adds reverting and held items).
-	const registry = loadRegistry(done.registry);
-	const previous = await readCompiled(content);
-	const compiled = compileSources({ sources: await readSources(publishedDir), manifest, registry, previous, today });
-	const results = checkPages({
-		pages: compiled.pages,
-		manifest,
-		registry,
-		vaultNames: done.vaultNames,
-		vaultFolders: done.vaultFolders,
-		mode: 'full',
-	});
-	const passing = compiled.pages.filter((p) => results.get(p.note).length === 0);
-	const checkFailures = [...results].filter(([, issues]) => issues.length > 0).map(([note, issues]) => ({ note, issues }));
-	if (previous.has(INDEX_SLUG) && !passing.some((p) => p.slug === INDEX_SLUG)) throw new LocalError('the landing page would be removed');
-	const written = await writeContent(content, passing, previous);
-
-	await writeJson('report.json', {
-		sanitize: sanitized.counts,
-		registry: { ...built.counts, ...done.counts },
-		sessions: { pages: sessions.pages.length, skipped: sessions.skipped },
-		compile: { failures: compiled.failures, stats: compiled.stats },
-		check: { failures: checkFailures, counts: countIssues(results) },
-	});
-	return {
-		sanitize: { notes: sanitized.notes.length, counts: sanitized.counts },
-		registry: { names: done.counts.names, hidden: done.counts.hidden, candidates: built.candidates.length, realNames: done.counts.realNames },
-		sessions: { pages: sessions.pages.length, skipped: sessions.skipped, ...sourceChanges, kept: changes.kept },
-		compile: { pages: compiled.pages.length, held: compiled.failures.length, reverted: compiled.stats.reverted },
-		check: { passed: passing.length, held: checkFailures.length, counts: countIssues(results) },
-		content: written,
-	};
+export async function syncLocal({ vault, content, state, out, today = todayUtc(), vaultSha = null, requeue = 'none', preflight = false }) {
+	const run = await prepare({ raw: vault, state, content, work: out, toolingSha: 'local', mode: 'local', requeue, today, vaultSha, force: true });
+	await generate(run);
+	await finish(run, { raw: vault, state, content, work: out, preflight, privateOutputs: true });
+	return run;
 }
 
 async function main() {
@@ -218,6 +131,8 @@ async function main() {
 			date: { type: 'string' },
 			branch: { type: 'string', default: 'sync/local' },
 			'no-git': { type: 'boolean', default: false },
+			requeue: { type: 'string', default: 'none' },
+			preflight: { type: 'boolean', default: false },
 		},
 	});
 	if (!values.vault || !values.content || !values.state) {
@@ -247,22 +162,29 @@ async function main() {
 		checkRepo(paths.state, values.branch, 'state repo');
 		for (const repo of [paths.content, paths.state]) git(repo, ['switch', '--quiet', '-C', values.branch, 'main']);
 	}
-	const result = await syncLocal({ vault: paths.vault, content: paths.content, state: paths.state, out, today: values.date ?? todayUtc(), vaultSha });
+	const run = await syncLocal({
+		vault: paths.vault,
+		content: paths.content,
+		state: paths.state,
+		out,
+		today: values.date ?? todayUtc(),
+		vaultSha,
+		requeue: values.requeue,
+		preflight: values.preflight,
+	});
 
-	const s = result.sessions;
-	console.log(`sanitize: ${result.sanitize.notes} note(s); self-check passed; removed (${formatCounts(result.sanitize.counts)})`);
-	console.log(`registry: ${result.registry.names} name(s), ${result.registry.hidden} hidden, ${result.registry.candidates} candidate(s), ${result.registry.realNames} real name(s)`);
-	console.log(`sessions: ${s.pages} page(s), ${s.written} source(s) written, ${s.removed} removed, ${s.kept} left as ruled, ${s.skipped.length} skipped${s.skipped.length ? ` (${countReasons(s.skipped)})` : ''}`);
-	console.log(`compile: ${result.compile.pages} page(s), ${result.compile.held} held, ${result.compile.reverted} kept at their last version`);
-	const checkCounts = Object.entries(result.check.counts).map(([c, n]) => `${c}: ${n}`).join(', ');
-	console.log(`check (full mode): ${result.check.passed} passed, ${result.check.held} held${checkCounts ? ` (${checkCounts})` : ''}`);
-	console.log(`content: ${result.content.written} page(s) written, ${result.content.removed} removed`);
+	const s = run.sessions;
+	console.log(`sanitize: ${Object.keys(run.noteInfo).length} note(s); self-check passed; removed (${formatCounts(run.sanitizeCounts)})`);
+	console.log(`registry: ${run.registryCounts.names} name(s), ${run.registryCounts.hidden} hidden, ${run.registryCounts.candidates} candidate(s), ${run.registryCounts.realNames} real name(s)`);
+	console.log(`sessions: ${s.pages} page(s), ${s.written} source(s) changed, ${s.removed} removed, ${s.kept} left as ruled, ${s.skipped.length} skipped`);
+	for (const line of countsLine(run).filter((l) => !l.startsWith('pushed:'))) console.log(line);
+	if (run.preflight) console.log(`preflight build: ${run.preflight}`);
 	if (vaultDirty) console.log('note: the vault has uncommitted changes; they were included');
 
 	if (!values['no-git']) {
 		const message = `sync-local: ${s.pages} session page(s)`;
-		const contentChanged = commitAll(paths.content, message);
-		const stateChanged = commitAll(paths.state, `${message}\n\nVault ${vaultSha}${vaultDirty ? ' (with uncommitted changes)' : ''}.`);
+		const contentChanged = commitAll(paths.content, message, { runId: run.id, asSync: false });
+		const stateChanged = commitAll(paths.state, `${message}\n\nVault ${vaultSha}${vaultDirty ? ' (with uncommitted changes)' : ''}.`, { runId: run.id, asSync: false });
 		console.log(`git: content ${contentChanged ? 'committed' : 'unchanged'}, state ${stateChanged ? 'committed' : 'unchanged'}, on ${values.branch}`);
 		console.log(`review: git -C <repo> diff main..${values.branch}`);
 	}

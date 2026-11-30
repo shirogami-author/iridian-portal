@@ -5,7 +5,8 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { parsePage } from '../../src/lib/frontmatter.mjs';
 import { readCompiled } from '../../scripts/compile.mjs';
-import { LocalError, canonicalPath, checkIsolation, syncLocal } from '../../scripts/sync-local.mjs';
+import { canonicalPath, checkIsolation, syncLocal } from '../../scripts/sync-local.mjs';
+import { SyncError } from '../../scripts/sync.mjs';
 import { fixtureVault, root } from '../helpers.mjs';
 
 const WELCOME = '---\ntitle: "Welcome"\ndescription: "A landing page."\n---\n\nHello.\n';
@@ -30,8 +31,7 @@ test('sync-local publishes every verbatim recap, and nothing hidden', async () =
 	const result = await run(s, 'out1');
 	assert.equal(result.sessions.pages, 5);
 	assert.deepEqual(result.sessions.skipped, [{ note: 'Session 05', reason: 'recap-missing' }]);
-	assert.equal(result.check.held, 0);
-	assert.equal(result.compile.held, 0);
+	assert.deepEqual(result.checkFailures, []);
 
 	const pages = await readCompiled(s.content);
 	assert.deepEqual([...pages.keys()].sort(), [
@@ -59,8 +59,8 @@ test('sync-local publishes every verbatim recap, and nothing hidden', async () =
 	assert.equal(manifest['Session 05'], undefined);
 	const outputs = (await readdir(s.out('out1'))).sort();
 	assert.deepEqual(outputs, [
-		'candidates.json', 'corpus.json', 'hidden-names.json', 'real-names.json', 'registry.json', 'report.json', 'review.md',
-		'sanitized', 'vault-folders.json', 'vault-names.json',
+		'candidates.json', 'corpus.json', 'hidden-names.json', 'real-names.json', 'registry.json', 'report.md', 'review.md',
+		'run.json', 'sanitized', 'vault-folders.json', 'vault-names.json',
 	]);
 });
 
@@ -69,7 +69,7 @@ test('a second run changes nothing, and keeps lastUpdated', async () => {
 	await run(s, 'out1', '2026-11-29');
 	const before = await readCompiled(s.content);
 	const again = await run(s, 'out2', '2026-12-05');
-	assert.deepEqual(again.content, { written: 0, removed: 0 });
+	assert.deepEqual(again.content, { added: [], updated: [], removed: [] });
 	assert.equal(again.sessions.written, 0);
 	assert.deepEqual(await readCompiled(s.content), before);
 	assert.equal(parsePage(before.get('sessions/act-1/session-02')).data.lastUpdated.toISOString().slice(0, 10), '2026-11-29');
@@ -94,8 +94,9 @@ test('a session that stops being verbatim is removed from the site', async () =>
 
 test('the landing page is never removed by accident', async () => {
 	const s = await setup();
-	await writeFile(path.join(s.state, 'manifest.json'), '{}');
-	await assert.rejects(run(s, 'out1'), (err) => err instanceof LocalError && /landing page/.test(err.code));
+	// A landing page source that now fails a leak check would be dropped.
+	await writeFile(path.join(s.state, 'sources', 'published', 'Home.md'), `${WELCOME}\n> [!secret] Planted\n> x\n`);
+	await assert.rejects(run(s, 'out1'), (err) => err instanceof SyncError && err.code === 'landing-page-removed');
 });
 
 test('isolation sees through symlinks and case', async () => {

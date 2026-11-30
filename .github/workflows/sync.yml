@@ -1,0 +1,219 @@
+name: Portal sync (reusable)
+
+# The nightly sync (SPEC §4.2, §5.12). The private vault repo calls this
+# workflow from its `portal-sync.yml`, pinned to a commit SHA of this repo,
+# and passes the same SHA as `portal_ref`. A called workflow runs in the
+# caller's context: on the vault's private runner minutes, with private logs
+# and the vault's secrets. It never runs from this repo.
+#
+# Checkouts are sibling folders of the workspace, none inside another:
+# portal/ (this repo, at portal_ref), raw/ (the vault), state/, content/.
+# The raw vault is deleted right after it is sanitized, and checked out
+# again, at the same commit, only after the generator has finished. Private
+# working files go to $RUNNER_TEMP/work.
+#
+# Logs stay quiet even though they are private: every step prints counts and
+# pass/fail lines only. Never enable ACTIONS_STEP_DEBUG for this workflow.
+
+on:
+  workflow_call:
+    inputs:
+      portal_ref:
+        description: The full commit SHA of this repo that the caller pins.
+        type: string
+        required: true
+      publish_mode:
+        description: "direct | pr | off. pr arrives in M5. Runs from branches other than main must use off."
+        type: string
+        default: direct
+      budget:
+        description: Per-run Claude budget, in tokens (SPEC §5.8). Empty for the default.
+        type: string
+        default: ""
+      generator_model:
+        type: string
+        default: sonnet
+      auditor_model:
+        type: string
+        default: sonnet
+      requeue:
+        description: "none | all | sessions | <category> | kind:<kind>"
+        type: string
+        default: none
+      tokens_expire_on:
+        description: Date of the next token rotation (YYYY-MM-DD). The report warns 30 days ahead.
+        type: string
+        default: ""
+      simulate:
+        description: "M4 test hook: none | usage-limit-generator | usage-limit-auditor"
+        type: string
+        default: none
+      cli_spike:
+        description: "M4: run the Claude CLI auth spike (a no-op call)."
+        type: boolean
+        default: false
+    secrets:
+      CONTENT_WRITE_KEY:
+        required: true
+      STATE_WRITE_KEY:
+        required: true
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      issues: write
+    env:
+      ASTRO_TELEMETRY_DISABLED: "1"
+      DISABLE_AUTOUPDATER: "1"
+      MODE: ${{ inputs.publish_mode }}
+    steps:
+      - name: Check inputs
+        env:
+          PORTAL_REF: ${{ inputs.portal_ref }}
+          REF: ${{ github.ref }}
+        run: |
+          case "$MODE" in
+            direct|off) ;;
+            pr) echo "::error::publish_mode pr arrives in M5."; exit 1 ;;
+            *) echo "::error::publish_mode must be direct, pr, or off."; exit 1 ;;
+          esac
+          if [ "$MODE" != off ] && [ "$REF" != refs/heads/main ]; then
+            echo "::error::Runs from a branch other than main must use publish_mode: off."
+            exit 1
+          fi
+          if ! [[ "$PORTAL_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::portal_ref must be a full commit SHA."
+            exit 1
+          fi
+          echo "WORK=$RUNNER_TEMP/work" >> "$GITHUB_ENV"
+          echo "Inputs OK (mode $MODE)."
+
+      - name: Check out portal tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: shirogami-author/iridian-portal
+          ref: ${{ inputs.portal_ref }}
+          path: portal
+          persist-credentials: false
+          show-progress: false
+
+      - name: Check out the vault (raw)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: raw
+          persist-credentials: false
+          show-progress: false
+
+      - name: Check out state
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: shirogami-author/iridian-portal-state
+          ref: main
+          ssh-key: ${{ secrets.STATE_WRITE_KEY }}
+          path: state
+          show-progress: false
+
+      - name: Check out content
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: shirogami-author/iridian-portal-content
+          ref: main
+          ssh-key: ${{ secrets.CONTENT_WRITE_KEY }}
+          path: content
+          # Full history: a page deleted by hand is told apart from one the
+          # sync removed by the commit that deleted it.
+          fetch-depth: 0
+          show-progress: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: portal/.nvmrc
+          cache: npm
+          cache-dependency-path: portal/package-lock.json
+
+      - name: Install dependencies
+        working-directory: portal
+        run: npm ci --no-audit --no-fund --loglevel=error
+
+      - name: Sanitize, reconcile, and plan (steps 1-3)
+        id: prepare
+        working-directory: portal
+        env:
+          PORTAL_REF: ${{ inputs.portal_ref }}
+          REQUEUE: ${{ inputs.requeue }}
+          BUDGET: ${{ inputs.budget }}
+          SIMULATE: ${{ inputs.simulate }}
+          EXPIRES: ${{ inputs.tokens_expire_on }}
+        run: |
+          node scripts/sync.mjs prepare --raw "$GITHUB_WORKSPACE/raw" --state "$GITHUB_WORKSPACE/state" \
+            --content "$GITHUB_WORKSPACE/content" --work "$WORK" --portal-ref "$PORTAL_REF" --mode "$MODE" \
+            --requeue "$REQUEUE" --budget "$BUDGET" --simulate "$SIMULATE" --tokens-expire-on "$EXPIRES" \
+            --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+
+      - name: Delete the raw vault
+        if: always()
+        run: |
+          rm -rf "$GITHUB_WORKSPACE/raw"
+          test ! -e "$GITHUB_WORKSPACE/raw"
+          echo "Raw vault deleted."
+
+      - name: Install the Claude Code CLI
+        if: inputs.cli_spike
+        run: |
+          npm install --global --no-audit --no-fund --loglevel=error @anthropic-ai/claude-code@2.1.326 > "$RUNNER_TEMP/claude-install.log" 2>&1
+          echo "Claude Code CLI installed ($(claude --version 2>/dev/null | head -c 40))."
+
+      - name: CLI auth spike
+        if: inputs.cli_spike
+        working-directory: portal
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          MODEL: ${{ inputs.generator_model }}
+        run: |
+          if [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+            echo "::error::CLAUDE_CODE_OAUTH_TOKEN is not set on the vault repo."
+            exit 1
+          fi
+          unset ANTHROPIC_API_KEY
+          node scripts/sync.mjs spike --work "$WORK" --model "$MODEL"
+
+      - name: Generate (step 4)
+        if: steps.prepare.outputs.continue == 'true'
+        working-directory: portal
+        run: node scripts/sync.mjs generate --work "$WORK" --state "$GITHUB_WORKSPACE/state" --raw "$GITHUB_WORKSPACE/raw"
+
+      - name: Check out the vault again (raw)
+        if: steps.prepare.outputs.continue == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: raw
+          persist-credentials: false
+          show-progress: false
+
+      - name: Compile, check, audit, and publish (steps 5-10)
+        if: steps.prepare.outputs.continue == 'true'
+        working-directory: portal
+        run: node scripts/sync.mjs finish --raw "$GITHUB_WORKSPACE/raw" --state "$GITHUB_WORKSPACE/state" --content "$GITHUB_WORKSPACE/content" --work "$WORK" --preflight
+
+      - name: Delete the raw vault again
+        if: always()
+        run: rm -rf "$GITHUB_WORKSPACE/raw"
+
+      - name: Post the sync report (step 11)
+        if: always() && env.WORK != ''
+        working-directory: portal
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/post-report.mjs --work "$WORK" --repo "$GITHUB_REPOSITORY" --wait-deploy
