@@ -74,12 +74,21 @@ export function slugsAt(repo, sha) {
 
 /**
  * True if the newest commit in `since..HEAD` that deleted `file` carries the
- * sync trailer. Merge commits are split (`-m`), so a deletion brought in by a
- * merge is seen on the commit that made it. Only the newest deletion counts:
- * a page the sync removed, re-created, and the DM then deleted is the DM's.
+ * sync trailer. Merge commits are split (`-m`), and a merge's own entry is
+ * newer than the commit that made the deletion, so ordinary (one-parent)
+ * commits are read first; a merge counts only when no ordinary commit
+ * deleted the file. Only the newest deletion counts: a page the sync
+ * removed, re-created, and the DM then deleted is the DM's.
  */
 export function deletedBySync(repo, since, file) {
-	const out = git(repo, ['log', '-m', '--diff-filter=D', `--format=%x1e%(trailers:key=${SYNC_TRAILER},valueonly,separator=%x2c)`, `${since}..HEAD`, '--', file]);
-	const newest = out.split('\x1e').slice(1)[0];
-	return newest !== undefined && newest.trim() !== '';
+	const out = git(repo, ['log', '-m', '--diff-filter=D', `--format=%x1e%P%x1f%(trailers:key=${SYNC_TRAILER},valueonly,separator=%x2c)`, `${since}..HEAD`, '--', file]);
+	const entries = out
+		.split('\x1e')
+		.slice(1)
+		.map((record) => {
+			const [parents = '', trailer = ''] = record.split('\x1f');
+			return { merge: parents.trim().split(/\s+/).length > 1, sync: trailer.trim() !== '' };
+		});
+	const newest = entries.find((e) => !e.merge) ?? entries[0];
+	return Boolean(newest?.sync);
 }

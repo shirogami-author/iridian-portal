@@ -176,8 +176,14 @@ npm run sync-local -- --vault ../the-dueling-fates \
   local `sync/local` branch, made fresh from `main` and committed. Review it
   with `git -C <repo> diff main..sync/local`, then merge it into `main` and
   push by hand: content first, then state.
-- It refuses to run if either repo has uncommitted changes, or if an earlier
+- It refuses to run if either repo has uncommitted changes, if its `main`
+  isn't the same as `origin/main` (pull first), or if an earlier
   `sync/local` hasn't been merged. Delete that branch to start over.
+- Merge `sync/local` into `main` with a fast-forward or a plain merge, never
+  a squash or a rebase: the state records the branch's content commit, and
+  later runs compare content `main` with it. If a run stops with
+  `content-behind-last-run`, content `main` doesn't contain that commit:
+  pull content `main`, or let one nightly run record a new one.
 - Private outputs go to a new temporary folder (or `--out <dir>`), printed at
   the end: the sanitized view, the registry, the hidden-name, real-name, and
   candidate lists, `review.md` (the names to approve as Portal Policy lines),

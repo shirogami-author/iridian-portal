@@ -417,4 +417,20 @@ test('only the newest deletion of a file decides who deleted it', async () => {
 	git(dir, 'rm', '--quiet', 'docs/x.md');
 	git(dir, 'commit', '--quiet', '-m', 'Take it down');
 	assert.equal(deletedBySync(dir, since, 'docs/x.md'), false);
+
+	// A sync deletion that reaches main through a merge commit is still the sync's.
+	await mkdir(path.dirname(file), { recursive: true });
+	await writeFile(file, 'c\n');
+	git(dir, 'add', '--all');
+	git(dir, 'commit', '--quiet', '-m', 'back');
+	const base = git(dir, 'rev-parse', 'HEAD');
+	git(dir, 'switch', '--quiet', '-c', 'sync/local');
+	await rm(file);
+	commitAll(dir, 'sync: removed', { runId: 'r3' });
+	git(dir, 'switch', '--quiet', 'main');
+	await writeFile(path.join(dir, 'other.md'), 'x\n');
+	git(dir, 'add', '--all');
+	git(dir, 'commit', '--quiet', '-m', 'main moved');
+	git(dir, 'merge', '--quiet', '--no-ff', '--no-edit', 'sync/local');
+	assert.equal(deletedBySync(dir, base, 'docs/x.md'), true);
 });

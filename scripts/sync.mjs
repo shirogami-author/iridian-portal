@@ -204,6 +204,8 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 			delete entry.held_hash;
 			const keep = held.filter((h) => !(h.note === note.title && h.source !== 'check'));
 			held.splice(0, held.length, ...keep);
+			// A 'changed' left by a run that stopped early is moot too.
+			if (persisted[note.title]?.reasons.every((r) => r === 'new' || r === 'changed')) delete persisted[note.title];
 		}
 	}
 
