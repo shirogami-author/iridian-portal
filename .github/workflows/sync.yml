@@ -10,7 +10,13 @@ name: Portal sync (reusable)
 # portal/ (this repo, at portal_ref), raw/ (the vault), state/, content/.
 # The raw vault is deleted right after it is sanitized, and checked out
 # again, at the same commit, only after the generator has finished. Private
-# working files go to $RUNNER_TEMP/work.
+# working files go to $RUNNER_TEMP/work, and the sanitized view (which the
+# generator is granted from M5) to $RUNNER_TEMP/sanitized, next to it.
+#
+# The write keys are on disk from the state and content checkouts on. The
+# vault's secrets are repo-level, so the main-only rule for runs that
+# publish is this workflow's own check, not a GitHub environment (a caller
+# job that uses a reusable workflow can't name one). See STATUS.md, M4.
 #
 # Logs stay quiet even though they are private: every step prints counts and
 # pass/fail lines only. Never enable ACTIONS_STEP_DEBUG for this workflow.
@@ -95,6 +101,7 @@ jobs:
             exit 1
           fi
           echo "WORK=$RUNNER_TEMP/work" >> "$GITHUB_ENV"
+          echo "SANITIZED=$RUNNER_TEMP/sanitized" >> "$GITHUB_ENV"
           echo "Inputs OK (mode $MODE)."
 
       - name: Check out portal tooling
@@ -105,6 +112,19 @@ jobs:
           path: portal
           persist-credentials: false
           show-progress: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: portal/.nvmrc
+          cache: npm
+          cache-dependency-path: portal/package-lock.json
+
+      # Before any write key is on disk, and with install scripts off: the
+      # site's dependencies use prebuilt binaries and need none.
+      - name: Install dependencies
+        working-directory: portal
+        run: npm ci --ignore-scripts --no-audit --no-fund --loglevel=error
 
       - name: Check out the vault (raw)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -135,17 +155,6 @@ jobs:
           fetch-depth: 0
           show-progress: false
 
-      - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: portal/.nvmrc
-          cache: npm
-          cache-dependency-path: portal/package-lock.json
-
-      - name: Install dependencies
-        working-directory: portal
-        run: npm ci --no-audit --no-fund --loglevel=error
-
       - name: Sanitize, reconcile, and plan (steps 1-3)
         id: prepare
         working-directory: portal
@@ -157,7 +166,7 @@ jobs:
           EXPIRES: ${{ inputs.tokens_expire_on }}
         run: |
           node scripts/sync.mjs prepare --raw "$GITHUB_WORKSPACE/raw" --state "$GITHUB_WORKSPACE/state" \
-            --content "$GITHUB_WORKSPACE/content" --work "$WORK" --portal-ref "$PORTAL_REF" --mode "$MODE" \
+            --content "$GITHUB_WORKSPACE/content" --work "$WORK" --sanitized "$SANITIZED" --portal-ref "$PORTAL_REF" --mode "$MODE" \
             --requeue "$REQUEUE" --budget "$BUDGET" --simulate "$SIMULATE" --tokens-expire-on "$EXPIRES" \
             --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
@@ -191,7 +200,7 @@ jobs:
       - name: Generate (step 4)
         if: steps.prepare.outputs.continue == 'true'
         working-directory: portal
-        run: node scripts/sync.mjs generate --work "$WORK" --state "$GITHUB_WORKSPACE/state" --raw "$GITHUB_WORKSPACE/raw"
+        run: node scripts/sync.mjs generate --work "$WORK" --state "$GITHUB_WORKSPACE/state" --raw "$GITHUB_WORKSPACE/raw" --mode "$MODE"
 
       - name: Check out the vault again (raw)
         if: steps.prepare.outputs.continue == 'true'
@@ -205,7 +214,7 @@ jobs:
       - name: Compile, check, audit, and publish (steps 5-10)
         if: steps.prepare.outputs.continue == 'true'
         working-directory: portal
-        run: node scripts/sync.mjs finish --raw "$GITHUB_WORKSPACE/raw" --state "$GITHUB_WORKSPACE/state" --content "$GITHUB_WORKSPACE/content" --work "$WORK" --preflight
+        run: node scripts/sync.mjs finish --raw "$GITHUB_WORKSPACE/raw" --state "$GITHUB_WORKSPACE/state" --content "$GITHUB_WORKSPACE/content" --work "$WORK" --mode "$MODE" --preflight
 
       - name: Delete the raw vault again
         if: always()

@@ -4,11 +4,12 @@
 // out again after:
 //
 //   node scripts/sync.mjs prepare  --raw <vault> --state <state> --content <content> --work <dir> \
-//        --portal-ref <sha> [--mode direct|off] [--requeue <value>] [--budget <tokens>] \
-//        [--simulate <value>] [--tokens-expire-on YYYY-MM-DD] [--run-id <id>] [--run-url <url>]
-//   node scripts/sync.mjs generate --work <dir> --state <state> [--raw <vault>]
+//        --portal-ref <sha> --mode direct|off [--sanitized <dir>] [--requeue <value>] \
+//        [--budget <tokens>] [--simulate <value>] [--tokens-expire-on YYYY-MM-DD] \
+//        [--run-id <id>] [--run-url <url>]
+//   node scripts/sync.mjs generate --work <dir> --state <state> --raw <vault> --mode direct|off
 //   node scripts/sync.mjs finish   --raw <vault> --state <state> --content <content> --work <dir> \
-//        [--preflight]
+//        --mode direct|off [--preflight]
 //   node scripts/sync.mjs spike    --work <dir> [--model sonnet]
 //
 // - prepare (steps 1–3): sanitize the raw vault into `<work>/sanitized`;
@@ -21,6 +22,8 @@
 //   budget. In M4 it's a stub (scripts/lib/claude.mjs). Each finished batch's
 //   pending sources are pushed to the state repo straight away (direct mode).
 //   It refuses to run while the raw vault is on disk (`--raw` must not exist).
+//   `generate` and `finish` take `--mode` again and refuse a run.json that
+//   disagrees.
 // - finish (steps 5–11, without the M6 sweep): finalize the registry against
 //   the raw vault; check the pending sources; audit them (carried-over ones
 //   first; a stub in M4); compile and check every published source, reverting
@@ -42,10 +45,10 @@ import { parseArgs } from 'node:util';
 import { parsePage } from '../src/lib/frontmatter.mjs';
 import { INDEX_SLUG, expectedSlug } from '../src/lib/model.mjs';
 import { checkPages, countIssues } from './check.mjs';
-import { COMPILED_STATUSES, compileSources, readCompiled, todayUtc, writeContent } from './compile.mjs';
+import { COMPILED_STATUSES, REVERTIBLE, compileSources, readCompiled, todayUtc, writeContent } from './compile.mjs';
 import { AUDITOR_MINUTES, Meter, TIME_CAP_MINUTES, estimate, parseBudget, planBudget, recordUsage } from './lib/budget.mjs';
 import { SIMULATE, UsageLimitError, authSpike, stubAuditor, stubGenerator } from './lib/claude.mjs';
-import { commitAll, deletedBy, head, isRepo, push } from './lib/git.mjs';
+import { commitAll, deletedBySync, head, isAncestor, isRepo, push, slugsAt } from './lib/git.mjs';
 import { loadRegistry } from './lib/names.mjs';
 import { parsePolicy } from './lib/policy.mjs';
 import { applyRenames, batchItems, buildQueue, findHandDeletions, isEligible, linkTargets, parseRequeue, policyChanges } from './lib/queue.mjs';
@@ -69,12 +72,6 @@ export class SyncError extends Error {
 	}
 }
 
-/**
- * Check codes that mean a formatting problem: a page held for one keeps its
- * last published version (SPEC §5.9). Anything else may be a leak, so the
- * page is dropped.
- */
-const REVERTIBLE = /^(?:schema:|structure:(?:code|directive|callout|not-markdown|index-page)$|links:(?:broken|anchor|external|title|reference-definition)$|images:|source:|callout:unknown-type$)/;
 export const revertible = (issues) => issues.length > 0 && issues.every((i) => REVERTIBLE.test(i.code));
 
 /** Raw frontmatter that marks a hero or party note (priority 3). */
@@ -106,9 +103,12 @@ const exists = async (p) => Boolean(await lstat(p).catch(() => null));
  * @param {string} o.state  the state checkout
  * @param {string} o.content  the content checkout
  * @param {string} o.work  a private, empty-or-missing folder
+ * @param {string} [o.sanitized]  where the sanitized view goes (default
+ *   `<work>/sanitized`). In CI it is a sibling of `work`, because the
+ *   generator is granted the sanitized view and must not see `work`.
  * @returns {Promise<object>} the run, also written to `<work>/run.json`
  */
-export async function prepare({ raw, state: stateDir, content, work, toolingSha, mode = 'direct', requeue = 'none', budget, simulate = 'none', today = todayUtc(), vaultSha = null, runId = null, runUrl = null, tokensExpireOn = null, force = false, now = Date.now() }) {
+export async function prepare({ raw, state: stateDir, content, work, sanitized: sanitizedDir = path.join(work, 'sanitized'), toolingSha, mode = 'direct', requeue = 'none', budget, simulate = 'none', today = todayUtc(), vaultSha = null, runId = null, runUrl = null, tokensExpireOn = null, force = false, now = Date.now() }) {
 	if (!MODES.includes(mode)) throw new SyncError('bad-mode');
 	if (!SIMULATE.includes(simulate)) throw new SyncError('bad-simulate');
 	const requeueSpec = parseRequeue(requeue);
@@ -118,7 +118,7 @@ export async function prepare({ raw, state: stateDir, content, work, toolingSha,
 	// 1. Sanitize.
 	const vault = await readVault(raw);
 	const sanitized = sanitizeVault(vault);
-	await writeSanitized(path.join(work, 'sanitized'), sanitized.notes);
+	await writeSanitized(sanitizedDir, sanitized.notes);
 	const notes = sanitized.notes.map((n) => {
 		const { data, body } = parsePage(n.text);
 		return { title: n.title, data, body, hash: n.sanitizedHash, rawHash: n.rawHash };
@@ -142,10 +142,24 @@ export async function prepare({ raw, state: stateDir, content, work, toolingSha,
 	// Renamed and removed notes, then pages deleted from content main by hand.
 	const { renamed, removed } = applyRenames({ manifest, notes, previousRaw: state.raw_hashes, published, pending, queue: persisted, held });
 	const hashOf = new Map(notes.map((n) => [n.title, n]));
+	// Pages deleted by hand since the last run's content commit. On a first
+	// run there is nothing to compare with. If that commit is gone (content
+	// main was force-pushed), every missing page counts, to fail closed.
+	const live = new Set(previous.keys());
+	const prepWarnings = [];
+	let baseline = live;
+	if (contentSha && state.content_sha) {
+		if (isAncestor(content, state.content_sha)) baseline = slugsAt(content, state.content_sha);
+		else {
+			baseline = null;
+			prepWarnings.push('Content main’s history was rewritten since the last run, so every page missing from it was treated as taken down by hand.');
+		}
+	}
 	const handDeleted = findHandDeletions({
 		manifest,
-		live: new Set(previous.keys()),
-		deletedBy: (slug) => (contentSha ? deletedBy(content, `docs/${slug}.md`) : null),
+		live,
+		baseline,
+		deletedBySync: (slug) => deletedBySync(content, state.content_sha, `docs/${slug}.md`),
 	});
 	for (const note of handDeleted) {
 		manifest[note] = {
@@ -190,7 +204,7 @@ export async function prepare({ raw, state: stateDir, content, work, toolingSha,
 	const { queue, items, discardPending } = buildQueue({ notes, manifest, persisted, pending, deterministic, recapLinks, policyNotes, requeue: requeueSpec, published, heroes });
 	for (const note of discardPending) delete pending[note];
 	const generator = stubGenerator({ published });
-	const actionable = items.filter((i) => generator.accepts(i));
+	const actionable = items.filter((i) => !i.waitsOnPending && generator.accepts(i));
 
 	// 2. The gate.
 	const reasons = [];
@@ -243,7 +257,8 @@ export async function prepare({ raw, state: stateDir, content, work, toolingSha,
 		usage: { generator: 0, auditor: 0 },
 		stopped: null,
 		usageLimit: null,
-		warnings: [],
+		warnings: prepWarnings,
+		problems: [],
 		pendingPushes: 0,
 	};
 	await writeJson(path.join(work, 'run.json'), run);
@@ -275,9 +290,13 @@ function hold(run, note, source, { question, proposed_ruling = null, codes = [] 
 	run.held = run.held.filter((h) => !(h.note === note && h.source === source));
 	run.held.push({ note, source, ...(codes.length ? { codes } : {}), question, proposed_ruling, since: run.date, run: run.id });
 	delete run.pending[note];
+	const info = run.noteInfo[note] ?? {};
 	if (!COMPILED_STATUSES.has(run.manifest[note]?.status)) {
-		const info = run.noteInfo[note] ?? {};
 		run.manifest[note] = { sanitized_hash: info.hash, raw_hash: info.rawHash, status: 'held', reason: source, ...(run.vaultSha ? { decided_at: run.vaultSha } : {}) };
+	} else if (source !== 'check' && info.hash) {
+		// The page stays at its last published version. Remember which
+		// version of the note was held, so it isn't queued again every night.
+		run.manifest[note] = { ...run.manifest[note], held_hash: info.hash };
 	}
 }
 
@@ -291,7 +310,7 @@ export function pendingPersister({ stateDir, mode }) {
 		await writePending(stateDir, run.pending);
 		if (!commitAll(stateDir, 'sync: pending sources', { runId: run.id, paths: PENDING_PATHS })) return;
 		if (push(stateDir)) run.pendingPushes += 1;
-		else run.warnings.push('A mid-run push of pending sources failed. The final state push retries it.');
+		else run.warnings.push('A mid-run push of pending sources failed. The final state push retried it.');
 	};
 }
 
@@ -542,7 +561,7 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 	if (run.mode === 'direct') {
 		if (!preflightOk) {
 			contentOk = false;
-			run.warnings.push('The preflight build failed, so content was not pushed.');
+			run.problems.push('The preflight build failed, so content was not pushed.');
 			execFileSync('git', ['-C', content, 'checkout', '--quiet', '--', '.'], { stdio: 'ignore' });
 			execFileSync('git', ['-C', content, 'clean', '--quiet', '-fd', '--', 'docs'], { stdio: 'ignore' });
 		} else {
@@ -551,13 +570,17 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 				run.pushed.content = push(content);
 				if (!run.pushed.content) {
 					contentOk = false;
-					run.warnings.push('The content push failed (content main moved during the run?). The next run retries.');
+					run.problems.push('The content push failed (content main moved during the run?). The next run retries.');
 				}
 			}
 		}
 	}
 
-	const usage = recordUsage(recordUsage(state.usage, 'generator', run.usageMeter?.generator), 'auditor', run.usageMeter?.auditor);
+	// The stubs' token counts are made up; recording them would skew the
+	// real generator's and auditor's estimates (M5).
+	let usage = state.usage;
+	if (run.generator !== 'stub') usage = recordUsage(usage, 'generator', run.usageMeter?.generator);
+	if (run.auditor !== 'stub') usage = recordUsage(usage, 'auditor', run.usageMeter?.auditor);
 	const nextState = {
 		...state,
 		vault_sha: run.vaultSha,
@@ -578,7 +601,7 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 	if (run.mode === 'direct') {
 		if (commitAll(stateDir, 'sync: state', { runId: run.id })) {
 			run.pushed.state = push(stateDir);
-			if (!run.pushed.state) run.warnings.push('The state push failed. The next run redoes this run’s work.');
+			if (!run.pushed.state) run.problems.push('The state push failed. The next run redoes this run’s work.');
 		}
 	}
 
@@ -609,14 +632,14 @@ function summaryLine(run) {
 }
 
 function outcomeOf(run) {
-	if (run.warnings.some((w) => /failed/.test(w))) return 'finished with problems (see the warnings)';
+	if (run.problems.length > 0) return 'finished with problems (see the warnings)';
 	if (run.usageLimit) return `stopped at the usage limit (${run.usageLimit}); pending sources are carried over`;
 	return 'finished';
 }
 
 /** The data the report renders. */
 export function reportData(run) {
-	const warnings = [...run.warnings];
+	const warnings = [...run.problems, ...run.warnings];
 	const expiry = expiryWarning(run.tokensExpireOn, run.date);
 	if (expiry) warnings.push(expiry);
 	return {
@@ -691,11 +714,12 @@ async function main() {
 		args: rest,
 		options: {
 			raw: { type: 'string' },
+			sanitized: { type: 'string' },
 			state: { type: 'string' },
 			content: { type: 'string' },
 			work: { type: 'string' },
 			'portal-ref': { type: 'string' },
-			mode: { type: 'string', default: 'direct' },
+			mode: { type: 'string' },
 			requeue: { type: 'string', default: 'none' },
 			budget: { type: 'string' },
 			simulate: { type: 'string', default: 'none' },
@@ -717,7 +741,7 @@ async function main() {
 	work = values.work ? path.resolve(values.work) : null;
 
 	if (command === 'prepare') {
-		need('raw', 'state', 'content', 'work', 'portal-ref');
+		need('raw', 'state', 'content', 'work', 'portal-ref', 'mode');
 		if (values.mode === 'local') throw new SyncError('bad-mode');
 		if (values.mode === 'pr') throw new SyncError('pr-mode-arrives-in-m5');
 		const run = await prepare({
@@ -725,6 +749,7 @@ async function main() {
 			state: values.state,
 			content: values.content,
 			work,
+			...(values.sanitized ? { sanitized: path.resolve(values.sanitized) } : {}),
 			toolingSha: values['portal-ref'],
 			mode: values.mode,
 			requeue: values.requeue,
@@ -741,21 +766,25 @@ async function main() {
 		console.log(`gate: ${run.gate.proceed ? `continue (${run.gate.reasons.join(', ')})` : 'nothing to do; exiting'}`);
 		await githubOutput({ continue: String(run.gate.proceed) });
 	} else if (command === 'generate') {
-		need('work', 'state');
-		if (values.raw && (await exists(values.raw))) throw new SyncError('raw-vault-present');
+		need('work', 'state', 'raw', 'mode');
+		if (await exists(values.raw)) throw new SyncError('raw-vault-present');
 		const run = await loadRun(work);
+		// run.json lives in a private folder, but the mode that decides
+		// whether anything is pushed comes from the workflow, not from it.
+		if (run.mode !== values.mode) throw new SyncError('mode-mismatch');
 		await generate(run, { persist: pendingPersister({ stateDir: values.state, mode: run.mode }) });
 		await writeJson(path.join(work, 'run.json'), run);
 		console.log(`generate (${run.generator}): ${run.generated.length} generated, ${run.pendingPushes} pending push(es)${run.stopped ? `; stopped: ${run.stopped}` : ''}`);
 	} else if (command === 'finish') {
-		need('raw', 'state', 'content', 'work');
+		need('raw', 'state', 'content', 'work', 'mode');
 		const run = await loadRun(work);
+		if (run.mode !== values.mode) throw new SyncError('mode-mismatch');
 		await finish(run, { raw: values.raw, state: values.state, content: values.content, work, preflight: values.preflight });
 		for (const line of countsLine(run)) console.log(line);
 		if (run.preflight) console.log(`preflight build: ${run.preflight.replace(/ \(.*\)$/, '')}`);
 		console.log(`outcome: ${run.outcome}`);
 		await githubOutput({ pushed_content: String(run.pushed.content), pushed_at: run.pushedAt });
-		if (run.warnings.some((w) => /failed/.test(w))) process.exitCode = 1;
+		if (run.problems.length > 0) process.exitCode = 1;
 	} else if (command === 'spike') {
 		need('work');
 		const result = await authSpike({ cwd: portalRoot, scratch: path.join(work, 'scratch-spike'), model: values.model });

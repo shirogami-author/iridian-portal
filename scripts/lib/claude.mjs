@@ -25,12 +25,22 @@ export class ClaudeError extends Error {
 	}
 }
 
-const USAGE_LIMIT = /usage limit|rate limit|limit reached|too many requests|\b429\b/i;
+const USAGE_LIMIT = /usage limit|rate limit|limit reached|too many requests/i;
 
-/** True if a CLI result (parsed JSON, or stderr text) reports a usage limit. */
-export function isUsageLimit(result, stderr = '') {
-	const text = [result?.result, result?.subtype, result?.api_error_status, stderr].filter((v) => v !== undefined && v !== null).join('\n');
-	return Boolean(result?.is_error || stderr) && USAGE_LIMIT.test(text);
+/**
+ * True if a failed CLI call reports a usage limit. Only the structured
+ * fields and stderr count, never the model's own reply text, and only when
+ * the call failed.
+ */
+export function isUsageLimit(result, stderr = '', exitCode = 0) {
+	const failed = Boolean(result?.is_error) || (exitCode !== 0 && exitCode !== null);
+	if (!failed) return false;
+	if (result?.api_error_status === 429) return true;
+	if (USAGE_LIMIT.test(String(result?.subtype ?? ''))) return true;
+	if (USAGE_LIMIT.test(stderr)) return true;
+	// The CLI reports a subscription limit as an error result whose text
+	// starts with the limit message.
+	return Boolean(result?.is_error) && /^\s*Claude AI usage limit reached/i.test(String(result?.result ?? ''));
 }
 
 /** Tokens a result used: input, output, and cache creation (cache reads are cheap). */
@@ -57,11 +67,16 @@ export async function runClaude({ prompt, cwd, scratch, name, args = [], role = 
 	const full = ['-p', '--output-format', 'json', '--setting-sources', 'project', '--strict-mcp-config', '--no-session-persistence', ...args, prompt];
 	const code = await new Promise((resolve) => {
 		const child = spawn(bin, full, { cwd, env, stdio: ['ignore', out.fd, err.fd] });
-		const timer = setTimeout(() => child.kill('SIGTERM'), timeoutMs);
+		let kill;
+		const timer = setTimeout(() => {
+			child.kill('SIGTERM');
+			kill = setTimeout(() => child.kill('SIGKILL'), 10_000);
+		}, timeoutMs);
 		child.on('error', () => resolve('spawn'));
 		child.on('exit', (status) => {
 			clearTimeout(timer);
-			resolve(status);
+			clearTimeout(kill);
+			resolve(status ?? 'killed');
 		});
 	});
 	await out.close();
@@ -73,7 +88,7 @@ export async function runClaude({ prompt, cwd, scratch, name, args = [], role = 
 	} catch {
 		result = null;
 	}
-	if (isUsageLimit(result, stderr)) throw new UsageLimitError(role);
+	if (isUsageLimit(result, stderr, code === 'spawn' ? 0 : code)) throw new UsageLimitError(role);
 	if (code === 'spawn') throw new ClaudeError('claude-not-found');
 	if (!result) throw new ClaudeError(`claude-no-json (exit ${code})`);
 	if (result.is_error || code !== 0) throw new ClaudeError(`claude-error (${String(result.subtype ?? 'unknown').replace(/[^\w-]/g, '')})`);

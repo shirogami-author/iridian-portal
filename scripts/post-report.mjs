@@ -43,13 +43,16 @@ async function api(method, url, body) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** The portal deploy started at or after `since`, once it finishes, or null. */
+/**
+ * The first portal deploy created at or after `since` (the one the content
+ * push started), once it finishes. Null if none finished in time.
+ */
 export async function waitForDeploy(since, { wait = DEPLOY_WAIT_MS, poll = POLL_MS } = {}) {
 	const deadline = Date.now() + wait;
 	for (;;) {
-		const runs = await api('GET', `/repos/${PORTAL}/actions/workflows/deploy.yml/runs?per_page=10&created=${encodeURIComponent(`>=${since}`)}`);
-		const done = (runs.workflow_runs ?? []).filter((r) => r.status === 'completed').sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
-		if (done.length > 0) return done[0];
+		const runs = await api('GET', `/repos/${PORTAL}/actions/workflows/deploy.yml/runs?per_page=20&event=workflow_dispatch&created=${encodeURIComponent(`>=${since}`)}`);
+		const first = (runs.workflow_runs ?? []).sort((a, b) => (a.created_at < b.created_at ? -1 : 1))[0];
+		if (first?.status === 'completed') return first;
 		if (Date.now() >= deadline) return null;
 		await sleep(poll);
 	}
@@ -98,9 +101,15 @@ async function main() {
 	if (values['wait-deploy']) {
 		const run = JSON.parse((await read('run.json')) ?? '{}');
 		if (run.pushed?.content && run.pushedAt) {
-			const deploy = await waitForDeploy(run.pushedAt);
-			report += deploy ? `\n- Portal deploy: **${deploy.conclusion}** ([run](${deploy.html_url})).\n` : '\n- Portal deploy: not finished after 10 minutes; check the portal repo’s Actions tab.\n';
-			console.log(`deploy: ${deploy ? deploy.conclusion : 'not finished in time'}`);
+			// The report is posted even if the deploy can't be looked up.
+			try {
+				const deploy = await waitForDeploy(run.pushedAt);
+				report += deploy ? `\n- Portal deploy: **${deploy.conclusion}** ([run](${deploy.html_url})).\n` : '\n- Portal deploy: not finished after 10 minutes; check the portal repo’s Actions tab.\n';
+				console.log(`deploy: ${deploy ? deploy.conclusion : 'not finished in time'}`);
+			} catch (err) {
+				report += `\n- Portal deploy: couldn’t be looked up (\`${err?.code ?? 'unknown'}\`); check the portal repo’s Actions tab.\n`;
+				console.log(`deploy: lookup failed (${err?.code ?? 'unknown'})`);
+			}
 		}
 	}
 	const issue = await reportIssue(values.repo);

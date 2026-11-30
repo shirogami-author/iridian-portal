@@ -41,8 +41,16 @@ import { WIKILINK, createSlugger, githubSlug, headingText, parseWikilink } from 
 /** Manifest statuses whose pages are compiled and can be linked to. */
 export const COMPILED_STATUSES = new Set(['published', 'deterministic']);
 
-/** Failures that let a held page keep its last compiled version. */
-const REVERTIBLE = /^(?:source:|callout:unknown-type$)/;
+/**
+ * Issue codes that mean a formatting problem, shared by the compiler and the
+ * sync (SPEC §5.9). A page held only for these keeps its last compiled
+ * version, which is checked again. Anything else may be a leak (a hidden
+ * name, a DM marker, raw HTML, a tag, a vault path), so the page is dropped.
+ * All of `schema:` is safe to revert: a duplicate name or a broken rule in
+ * the new version says nothing about the old one, and the old one is checked
+ * again on its own.
+ */
+export const REVERTIBLE = /^(?:schema:|structure:(?:code|directive|callout|not-markdown|index-page)$|links:(?:broken|anchor|external|title|reference-definition)$|images:|source:|callout:unknown-type$)/;
 
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)*$/;
 const CALLOUT = /^>[ \t]?\[!([^\]\n]*)\]([-+]?)[ \t]*(.*)$/;

@@ -79,15 +79,19 @@ test('the queue keeps last run’s reasons, and requeues by category or kind', (
 	assert.deepEqual(buildQueue({ ...base, requeue: parseRequeue('all') }).items.map((i) => i.note), ['Ada', 'Cove']);
 });
 
-test('a carried-over pending source covers its note until the note changes', () => {
+test('a carried-over pending source is kept unless its note changed or a ruling names it', () => {
 	const notes = [note('Ada', 'character'), note('Bram', 'character')];
 	const pending = { Ada: { sanitized_hash: 'h-Ada' }, Bram: { sanitized_hash: 'stale' } };
 	const { items, discardPending } = buildQueue({ notes, manifest: {}, pending, deterministic: new Set() });
 	assert.deepEqual(items.map((i) => i.note), ['Bram']);
 	assert.deepEqual(discardPending, ['Bram']);
-	// A new reason (a policy change) makes the carried source stale too.
-	const again = buildQueue({ notes, manifest: {}, pending: { Ada: { sanitized_hash: 'h-Ada' } }, deterministic: new Set(), policyNotes: new Set(['Ada']) });
-	assert.deepEqual(again.discardPending, ['Ada']);
+	// A ruling discards it: what may be published has changed.
+	const ruled = buildQueue({ notes, manifest: {}, pending: { Ada: { sanitized_hash: 'h-Ada' } }, deterministic: new Set(), policyNotes: new Set(['Ada']) });
+	assert.deepEqual(ruled.discardPending, ['Ada']);
+	// A new recap link keeps it, and the item waits until it has been audited.
+	const linked = buildQueue({ notes, manifest: {}, pending: { Ada: { sanitized_hash: 'h-Ada' } }, deterministic: new Set(), recapLinks: new Set(['Ada']) });
+	assert.deepEqual(linked.discardPending, []);
+	assert.deepEqual(linked.items.find((i) => i.note === 'Ada'), { note: 'Ada', reasons: ['recap-link'], priority: 2, citations: 0, kind: 'character', waitsOnPending: true });
 });
 
 test('renames keep the page; removals drop it; ambiguous matches are removals', () => {
@@ -120,13 +124,17 @@ test('renames keep the page; removals drop it; ambiguous matches are removals', 
 	assert.equal(manifest.Earlier, undefined);
 });
 
-test('renames use last run’s raw hashes when the manifest’s are older', () => {
+test('renames use last run’s raw hashes when the manifest’s are older, then the sanitized text', () => {
 	const manifest = { A: { status: 'published', slug: 'items/a', raw_hash: 'decided' } };
 	const result = applyRenames({ manifest, notes: [{ title: 'B', rawHash: 'latest' }], previousRaw: { A: 'latest' }, published: {}, pending: {}, queue: {}, held: [] });
 	assert.deepEqual(result.renamed, [['A', 'B']]);
+	// Raw hashes stale (a DM-only edit on a night the gate closed): the sanitized text still matches.
+	const m2 = { A: { status: 'published', slug: 'items/a', raw_hash: 'old', sanitized_hash: 's1' } };
+	const r2 = applyRenames({ manifest: m2, notes: [{ title: 'B', rawHash: 'new', hash: 's1' }], previousRaw: { A: 'older' }, published: {}, pending: {}, queue: {}, held: [] });
+	assert.deepEqual(r2.renamed, [['A', 'B']]);
 });
 
-test('hand deletions: only pages the manifest publishes, deleted outside the sync', () => {
+test('hand deletions: pages that were live at the last run, deleted outside the sync', () => {
 	const manifest = {
 		A: { status: 'published', slug: 'people/a' },
 		B: { status: 'published', slug: 'people/b' },
@@ -135,9 +143,28 @@ test('hand deletions: only pages the manifest publishes, deleted outside the syn
 		E: { status: 'excluded' },
 		Home: { status: 'published', slug: 'index' },
 	};
-	const who = { 'people/a': 'other', 'people/b': 'sync', 'people/c': null, 'sessions/act-1/d': 'other', index: 'other' };
-	assert.deepEqual(findHandDeletions({ manifest, live: new Set(), deletedBy: (s) => who[s] }), ['A', 'D']);
-	assert.deepEqual(findHandDeletions({ manifest, live: new Set(['people/a', 'sessions/act-1/d']), deletedBy: (s) => who[s] }), []);
+	const baseline = new Set(['people/a', 'people/b', 'sessions/act-1/d', 'index']);
+	const bySync = (s) => s === 'people/b';
+	// C was never live (a page whose push failed, or a PR not yet merged).
+	assert.deepEqual(findHandDeletions({ manifest, live: new Set(), baseline, deletedBySync: bySync }), ['A', 'D']);
+	assert.deepEqual(findHandDeletions({ manifest, live: new Set(['people/a', 'sessions/act-1/d']), baseline, deletedBySync: bySync }), []);
+	// No baseline (history rewritten): every missing page counts, to fail closed.
+	assert.deepEqual(findHandDeletions({ manifest, live: new Set(), baseline: null, deletedBySync: bySync }), ['A', 'B', 'C', 'D']);
+});
+
+test('a page taken down by hand stays off the queue until a ruling names it', () => {
+	const notes = [note('Ada', 'character', '', 'new-hash')];
+	const manifest = { Ada: { status: 'excluded', hand_deleted: true, sanitized_hash: 'old' } };
+	const base = { notes, manifest, deterministic: new Set(), recapLinks: new Set(['Ada']), persisted: { Ada: { reasons: ['recap-link'] } } };
+	assert.deepEqual(buildQueue(base).items, []);
+	assert.deepEqual(buildQueue({ ...base, requeue: parseRequeue('all') }).items, []);
+	assert.deepEqual(buildQueue({ ...base, policyNotes: new Set(['Ada']) }).items.map((i) => i.reasons), [['changed', 'policy']]);
+});
+
+test('a held version of a published note isn’t queued again', () => {
+	const manifest = { Ada: { status: 'published', slug: 'people/ada', sanitized_hash: 'v1', held_hash: 'v2' } };
+	assert.deepEqual(buildQueue({ notes: [note('Ada', 'character', '', 'v2')], manifest, deterministic: new Set() }).items, []);
+	assert.deepEqual(buildQueue({ notes: [note('Ada', 'character', '', 'v3')], manifest, deterministic: new Set() }).items.map((i) => i.note), ['Ada']);
 });
 
 test('policy changes name the notes in new and removed rulings', () => {
@@ -170,10 +197,12 @@ test('budget: the auditor’s share grows to cover carry-overs', () => {
 	assert.deepEqual(recordUsage({}, 'auditor', meter), { auditor: { items: 1, tokens: 6 } });
 });
 
-test('usage-limit detection', () => {
+test('usage-limit detection reads only structured fields and stderr of a failed call', () => {
 	assert.ok(isUsageLimit({ is_error: true, result: 'Claude AI usage limit reached|1767225600' }));
-	assert.ok(isUsageLimit(null, 'Error: 429 Too Many Requests'));
-	assert.ok(!isUsageLimit({ is_error: false, result: 'The usage limit of the river is…' }));
+	assert.ok(isUsageLimit({ is_error: true, api_error_status: 429, result: 'x' }));
+	assert.ok(isUsageLimit(null, 'Error: 429 Too Many Requests', 1));
+	assert.ok(!isUsageLimit({ is_error: false, result: 'In the year 429 a rate limit…' }, 'some warning'));
+	assert.ok(!isUsageLimit({ is_error: true, subtype: 'error_max_turns', result: 'Hit the rate limit of the mill.' }));
 	assert.ok(!isUsageLimit({ is_error: true, result: 'Some other error' }));
 });
 

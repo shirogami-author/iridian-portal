@@ -23,7 +23,10 @@ export function git(repo, args, { allowFail = false } = {}) {
 		return execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).replace(/\n$/, '');
 	} catch (err) {
 		if (allowFail) return null;
-		throw new GitError(`git-${args.find((a) => !a.startsWith('-')) ?? 'command'}`);
+		// The subcommand, skipping `-c key=value` and `-C dir` pairs.
+		let i = 0;
+		while (i < args.length && args[i].startsWith('-')) i += args[i] === '-c' || args[i] === '-C' ? 2 : 1;
+		throw new GitError(`git-${args[i] ?? 'command'}`);
 	}
 }
 
@@ -57,14 +60,24 @@ export function push(repo, branch = 'main') {
 	return git(repo, ['push', '--quiet', 'origin', `HEAD:refs/heads/${branch}`], { allowFail: true }) !== null;
 }
 
+/** True if `ancestor` is an ancestor of (or equal to) HEAD. */
+export function isAncestor(repo, ancestor) {
+	if (!ancestor || !/^[0-9a-f]{40}$/.test(ancestor)) return false;
+	return git(repo, ['merge-base', '--is-ancestor', ancestor, 'HEAD'], { allowFail: true }) !== null;
+}
+
+/** The `docs/` Markdown files at a commit, as slugs. */
+export function slugsAt(repo, sha) {
+	const out = git(repo, ['ls-tree', '-r', '--name-only', sha, '--', 'docs']);
+	return new Set(out.split('\n').filter((f) => f.endsWith('.md')).map((f) => f.slice('docs/'.length, -'.md'.length)));
+}
+
 /**
- * Who deleted a file most recently on the current branch: `'sync'` if the
- * commit carries the sync trailer, `'other'` if it doesn't, or null if the
- * file was never deleted (it never existed on this branch).
+ * True if a commit in `since..HEAD` that carries the sync trailer deleted
+ * `file`. Merge commits are split (`-m`), so a deletion brought in by a merge
+ * is seen on the commit that made it.
  */
-export function deletedBy(repo, file) {
-	const out = git(repo, ['log', '-1', '--diff-filter=D', `--format=%H%x1f%(trailers:key=${SYNC_TRAILER},valueonly,separator=%x2c)`, 'HEAD', '--', file]);
-	if (!out.trim()) return null;
-	const [, trailer = ''] = out.split('\x1f');
-	return trailer.trim() ? 'sync' : 'other';
+export function deletedBySync(repo, since, file) {
+	const out = git(repo, ['log', '-m', '--diff-filter=D', `--format=%x1e%(trailers:key=${SYNC_TRAILER},valueonly,separator=%x2c)`, `${since}..HEAD`, '--', file]);
+	return out.split('\x1e').some((t) => t.trim() !== '');
 }

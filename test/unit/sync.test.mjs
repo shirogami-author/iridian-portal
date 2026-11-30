@@ -62,12 +62,13 @@ async function world() {
 		content: content.clone,
 		state: state.clone,
 		remotes: { content: content.remote, state: state.remote },
-		async run({ mode = 'direct', requeue = 'none', simulate = 'none', today = '2026-12-01', tooling = SHA } = {}) {
+		async run({ mode = 'direct', requeue = 'none', simulate = 'none', today = '2026-12-01', tooling = SHA, generator } = {}) {
 			n += 1;
 			const work = path.join(dir, `work-${n}`);
 			const run = await prepare({ raw: vault, state: w.state, content: w.content, work, toolingSha: tooling, mode, requeue, simulate, today, runId: `run-${n}` });
 			if (!run.gate.proceed) return run;
-			await generate(run, { persist: pendingPersister({ stateDir: w.state, mode }) });
+			if (generator) run.actionable = run.items.filter((i) => !i.waitsOnPending && generator.accepts(i)).map((i) => i.note);
+			await generate(run, { persist: pendingPersister({ stateDir: w.state, mode }), ...(generator ? { generator } : {}) });
 			await finish(run, { raw: vault, state: w.state, content: w.content, work });
 			return run;
 		},
@@ -333,10 +334,68 @@ test('generate refuses to run while the raw vault is on disk (CLI)', async () =>
 	const script = path.resolve('scripts', 'sync.mjs');
 	execFileSync(process.execPath, [script, 'prepare', '--raw', w.vault, '--state', w.state, '--content', w.content, '--work', work, '--portal-ref', SHA, '--mode', 'off'], { stdio: 'ignore' });
 	assert.throws(
-		() => execFileSync(process.execPath, [script, 'generate', '--work', work, '--state', w.state, '--raw', w.vault], { stdio: 'pipe', encoding: 'utf8' }),
+		() => execFileSync(process.execPath, [script, 'generate', '--work', work, '--state', w.state, '--raw', w.vault, '--mode', 'off'], { stdio: 'pipe', encoding: 'utf8' }),
 		(err) => /FAIL \(raw-vault-present\)/.test(err.stderr),
 	);
-	const out = execFileSync(process.execPath, [script, 'generate', '--work', work, '--state', w.state, '--raw', path.join(w.dir, 'gone')], { encoding: 'utf8' });
+	const out = execFileSync(process.execPath, [script, 'generate', '--work', work, '--state', w.state, '--raw', path.join(w.dir, 'gone'), '--mode', 'off'], { encoding: 'utf8' });
 	assert.match(out, /generate \(stub\): 1 generated/);
 	await rm(work, { recursive: true });
+});
+
+/** A test generator that writes a fixed page for the notes it accepts. */
+const pagesGenerator = (pages) => ({
+	name: 'test',
+	accepts: (item) => Object.hasOwn(pages, item.note),
+	async generate(batch) {
+		return { results: batch.map((i) => ({ note: i.note, decision: 'publish', text: pages[i.note], reason: 'test' })), usage: { tokens: 0 } };
+	},
+});
+const WREN = '---\ntitle: "Wren Ashdown"\ndescription: "A sailor."\ncategory: "hero"\n---\n\nA sailor of the coast.\n';
+
+test('a generated page taken down by hand stays down, even when its note changes', async () => {
+	const w = await world();
+	const generator = pagesGenerator({ 'Wren Ashdown': WREN });
+	const first = await w.run({ generator });
+	const slug = JSON.parse(w.remoteFile('state', 'manifest.json'))['Wren Ashdown'].slug;
+	assert.ok(first.content.added.includes(slug));
+	git(w.content, 'pull', '--quiet', 'origin', 'main');
+	git(w.content, 'rm', '--quiet', `docs/${slug}.md`);
+	git(w.content, 'commit', '--quiet', '-m', 'Take a page down');
+	git(w.content, 'push', '--quiet', 'origin', 'HEAD:main');
+	const second = await w.run({ generator });
+	assert.deepEqual(second.notes.handDeleted, ['Wren Ashdown']);
+	// The note changes, and a requeue of everything is dispatched: it stays down.
+	await edit(path.join(w.vault, 'Characters', 'The Lantern Company', 'Wren Ashdown.md'), '# ', '# Added line\n\n# ');
+	w.vaultCommit('edit');
+	const third = await w.run({ generator, requeue: 'all' });
+	assert.ok(!third.generated.includes('Wren Ashdown'));
+	assert.equal(w.remoteFile('content', `docs/${slug}.md`), null);
+});
+
+test('a takedown by force-push (no deletion commit) fails closed', async () => {
+	const w = await world();
+	await w.run();
+	// Rewrite content main so the deletion never appears as a commit.
+	git(w.content, 'rm', '--quiet', 'docs/sessions/act-1/session-02.md');
+	git(w.content, 'commit', '--quiet', '--amend', '--no-edit');
+	git(w.content, 'push', '--quiet', '--force', 'origin', 'HEAD:main');
+	const run = await w.run();
+	assert.deepEqual(run.notes.handDeleted, ['Session 02']);
+	assert.match(run.warnings.join(' '), /history was rewritten/);
+	assert.equal(w.remoteFile('content', 'docs/sessions/act-1/session-02.md'), null);
+});
+
+test('generate and finish refuse a run.json whose mode disagrees with the workflow', async () => {
+	const w = await world();
+	const work = path.join(w.dir, 'work-mode');
+	const script = path.resolve('scripts', 'sync.mjs');
+	execFileSync(process.execPath, [script, 'prepare', '--raw', w.vault, '--state', w.state, '--content', w.content, '--work', work, '--portal-ref', SHA, '--mode', 'off'], { stdio: 'ignore' });
+	assert.throws(
+		() => execFileSync(process.execPath, [script, 'generate', '--work', work, '--state', w.state, '--raw', path.join(w.dir, 'gone'), '--mode', 'direct'], { stdio: 'pipe', encoding: 'utf8' }),
+		(err) => /FAIL \(mode-mismatch\)/.test(err.stderr),
+	);
+	assert.throws(
+		() => execFileSync(process.execPath, [script, 'finish', '--raw', w.vault, '--state', w.state, '--content', w.content, '--work', work, '--mode', 'direct'], { stdio: 'pipe', encoding: 'utf8' }),
+		(err) => /FAIL \(mode-mismatch\)/.test(err.stderr),
+	);
 });

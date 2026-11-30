@@ -96,10 +96,16 @@ export function buildQueue({ notes, manifest, persisted = {}, pending = {}, dete
 		if (!isEligible(note, deterministic)) continue;
 		const title = note.title;
 		const entry = Object.hasOwn(manifest, title) ? manifest[title] : undefined;
-		const reasons = new Set(persisted[title]?.reasons ?? []);
+		// A page taken down by hand stays down until a ruling names the note
+		// (SPEC §7), whatever else changes.
+		if (entry?.hand_deleted) {
+			if (!policyNotes.has(title)) continue;
+		}
+		const reasons = new Set(entry?.hand_deleted ? [] : (persisted[title]?.reasons ?? []));
 		if (!entry || entry.status === 'renamed') reasons.add('new');
-		else if (entry.sanitized_hash !== note.hash) reasons.add('changed');
-		if (recapLinks.has(title)) reasons.add('recap-link');
+		// A held version of the note waits for a change or a ruling.
+		else if (entry.sanitized_hash !== note.hash && entry.held_hash !== note.hash) reasons.add('changed');
+		if (recapLinks.has(title) && !entry?.hand_deleted) reasons.add('recap-link');
 		if (policyNotes.has(title)) reasons.add('policy');
 		const category = sourceCategory(published[title]);
 		const requeued =
@@ -107,20 +113,25 @@ export function buildQueue({ notes, manifest, persisted = {}, pending = {}, dete
 			(requeue.type === 'sessions' && note.data.kind === 'session') ||
 			(requeue.type === 'kind' && note.data.kind === requeue.value) ||
 			(requeue.type === 'category' && (category === requeue.value || (requeue.value === 'session' && note.data.kind === 'session')));
-		if (requeued) reasons.add('requeue');
+		if (requeued && !entry?.hand_deleted) reasons.add('requeue');
 
 		// A carried-over pending source covers 'new' and 'changed' while the
-		// note is unchanged. Any other reason makes it stale.
+		// note is unchanged, and is discarded only if the note changed or a
+		// ruling names it (paid work isn't thrown away). Other reasons stay on
+		// the queue, and wait until the pending source has been audited.
 		const carried = pending[title];
+		let waitsOnPending = false;
 		if (carried) {
 			if (carried.sanitized_hash !== note.hash) {
 				discardPending.push(title);
 				reasons.add('changed');
+			} else if (reasons.has('policy')) {
+				discardPending.push(title);
 			} else {
 				reasons.delete('new');
 				reasons.delete('changed');
 				if (reasons.size === 0) continue;
-				discardPending.push(title);
+				waitsOnPending = true;
 			}
 		}
 		// An excluded or held note waits for a change or a ruling.
@@ -131,7 +142,7 @@ export function buildQueue({ notes, manifest, persisted = {}, pending = {}, dete
 		const priority = reasons.has('policy') ? PRIORITY.policy : reasons.has('recap-link') ? PRIORITY.recap : party ? PRIORITY.party : citations > 0 ? PRIORITY.cited : PRIORITY.other;
 		const sorted = [...reasons].sort();
 		queue[title] = { reasons: sorted };
-		items.push({ note: title, reasons: sorted, priority, citations, kind: note.data.kind });
+		items.push({ note: title, reasons: sorted, priority, citations, kind: note.data.kind, ...(waitsOnPending ? { waitsOnPending } : {}) });
 	}
 	items.sort((a, b) => a.priority - b.priority || b.citations - a.citations || (a.note < b.note ? -1 : a.note > b.note ? 1 : 0));
 	return { queue, items, discardPending };
@@ -140,8 +151,9 @@ export function buildQueue({ notes, manifest, persisted = {}, pending = {}, dete
 /**
  * Handle renamed and removed notes (SPEC §5.6, §5.7). A manifest entry whose
  * note left the sanitized view is a rename when exactly one new note has the
- * same raw text as the old one had, and exactly one old note matches it.
- * Otherwise it's a removal. Renames keep the page, its slug, and its
+ * same raw text as the old one had, and exactly one old note matches it (or,
+ * failing that, the same sanitized text, matched the same way). Otherwise
+ * it's a removal. Renames keep the page, its slug, and its
  * sources, and leave a `renamed` entry so links to the old title follow.
  * Removals drop the entry and its sources, so the compiler removes the page.
  *
@@ -170,6 +182,11 @@ export function applyRenames({ manifest, notes, previousRaw = {}, published, pen
 	};
 	const goneByHash = group(gone, (k) => previousRaw[k] ?? manifest[k]?.raw_hash);
 	const freshByHash = group(fresh, (n) => n.rawHash);
+	// Fallback: the same sanitized text, for when the raw hashes are stale (a
+	// run whose gate closed after a DM-only edit doesn't record them).
+	const goneBySanitized = group(gone, (k) => manifest[k]?.sanitized_hash);
+	const freshBySanitized = group(fresh, (n) => n.hash);
+	const taken = new Set();
 
 	const move = (obj, from, to) => {
 		if (obj && Object.hasOwn(obj, from)) {
@@ -179,12 +196,15 @@ export function applyRenames({ manifest, notes, previousRaw = {}, published, pen
 	};
 	const renamed = [];
 	const removed = [];
+	const unique = (byOld, byNew, hash) => {
+		const olds = byOld.get(hash) ?? [];
+		const news = byNew.get(hash) ?? [];
+		return hash && olds.length === 1 && news.length === 1 && !taken.has(news[0].title) ? news[0].title : null;
+	};
 	for (const old of gone) {
-		const hash = previousRaw[old] ?? manifest[old]?.raw_hash;
-		const olds = goneByHash.get(hash) ?? [];
-		const news = freshByHash.get(hash) ?? [];
-		if (hash && olds.length === 1 && news.length === 1) {
-			const to = news[0].title;
+		const to = unique(goneByHash, freshByHash, previousRaw[old] ?? manifest[old]?.raw_hash) ?? unique(goneBySanitized, freshBySanitized, manifest[old]?.sanitized_hash);
+		if (to) {
+			taken.add(to);
 			manifest[to] = { ...manifest[old] };
 			manifest[old] = { status: 'renamed', renamed_to: to };
 			move(published, old, to);
@@ -206,20 +226,28 @@ export function applyRenames({ manifest, notes, previousRaw = {}, published, pen
 }
 
 /**
- * Pages deleted from content main by hand (SPEC §5.12, §7). A page the
- * manifest still publishes, missing from content main, whose most recent
- * deletion wasn't a sync commit. The landing page is never treated as a
- * takedown: the sync re-creates it.
+ * Pages deleted from content main by hand (SPEC §5.12, §7): a page the
+ * manifest still publishes, missing from content main now, that was there
+ * when the last run finished (`baseline`), and that no sync commit since
+ * then deleted. With no baseline (the last run's content commit is gone,
+ * because content main's history was rewritten), every missing page counts:
+ * the check fails closed and keeps pages down. The landing page is never
+ * treated as a takedown: the sync re-creates it.
  *
- * @param {{ manifest: object, live: Set<string>, deletedBy: (slug: string) => 'sync' | 'other' | null }} o
+ * @param {object} o
+ * @param {object} o.manifest
+ * @param {Set<string>} o.live  slugs on content main now
+ * @param {Set<string> | null} o.baseline  slugs at the last run's content commit, or null
+ * @param {(slug: string) => boolean} o.deletedBySync
  * @returns {string[]} notes
  */
-export function findHandDeletions({ manifest, live, deletedBy }) {
+export function findHandDeletions({ manifest, live, baseline, deletedBySync }) {
 	const notes = [];
 	for (const [note, entry] of Object.entries(manifest)) {
 		if (!COMPILED_STATUSES.has(entry?.status) || typeof entry.slug !== 'string' || entry.slug === INDEX_SLUG) continue;
 		if (live.has(entry.slug)) continue;
-		if (deletedBy(entry.slug) === 'other') notes.push(note);
+		if (baseline && (!baseline.has(entry.slug) || deletedBySync(entry.slug))) continue;
+		notes.push(note);
 	}
 	return notes.sort();
 }

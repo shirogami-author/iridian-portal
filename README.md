@@ -17,8 +17,8 @@ sitemap.
 
 | Repo | Visibility | Holds |
 | --- | --- | --- |
-| `the-dueling-fates` (**vault**) | Private | The DM's Obsidian vault. From M4 it also runs the nightly sync, which calls this repo's reusable workflow. |
-| `iridian-portal-state` (**state**) | Private | The sync's private bookkeeping: manifest, page sources, held items, audit evidence. From M3 it holds the manifest and the page sources. |
+| `the-dueling-fates` (**vault**) | Private | The DM's Obsidian vault. It also runs the nightly sync: its `portal-sync.yml` calls this repo's reusable `sync.yml`, pinned to a commit SHA. |
+| `iridian-portal-state` (**state**) | Private | The sync's private bookkeeping: the manifest, the page sources (published and pending), the work queue and run history (`state.json`), and held items. |
 | `iridian-portal-content` (**content**) | Private | **Exactly what is public:** compiled pages in `docs/` and optimized images in `assets/`. Nothing else. |
 | `iridian-portal` (**portal**, this repo) | Public | The Astro + Starlight site, the deploy workflow, and (in later milestones) the sync tooling, Claude skills, and this spec. |
 
@@ -27,8 +27,8 @@ time and published only as a GitHub Pages deployment.
 
 ## How deploys work
 
-1. A change lands on `main` of the **content** repo, by hand for now and from
-   the nightly sync later.
+1. A change lands on `main` of the **content** repo, from the nightly sync
+   (or by hand, to take a page down).
 2. The content repo's `dispatch-deploy.yml` runs
    `gh workflow run deploy.yml` on this repo, using the `PORTAL_DISPATCH_TOKEN`
    secret (a fine-grained PAT with **Actions: read and write** on this repo
@@ -64,11 +64,28 @@ the result under this repo's **Actions** tab.
    redeploy that run's old artifact, page included. Start a fresh deploy with
    **Run workflow** instead.
 
+If you delete a page from content `main` by hand, the next sync notices
+(the deleting commit doesn't carry the sync's `Portal-Sync-Run` trailer),
+marks the note `excluded` in the manifest, and says so in the report,
+instead of re-creating the page. Add an `exclude` ruling to the Portal
+Policy to keep it down for good. The landing page is the exception: the sync
+always re-creates it. If content `main`'s history is rewritten (a
+force-push), every page missing from it is treated as taken down.
+
+**Only deletions stick.** Editing a page in the content repo by hand, to
+redact a sentence say, does *not* last: the next sync recompiles every page
+from the state repo's sources and overwrites the edit. Delete the page
+instead, then fix the vault note or add a ruling.
+
 ### Stopping everything
 
-Emptying the content repo does **not** take the site down. The deploy refuses
-to build with no pages, so the previous deployment stays live. To take the
-whole site offline, unpublish GitHub Pages in this repo's **Settings → Pages**.
+- **Stop publishing:** set `publish_mode` to `off` in the vault's
+  `portal-sync.yml` (the schedule uses its default), or disable that
+  workflow in the vault's Actions tab.
+- **Take the site offline:** unpublish GitHub Pages in this repo's
+  **Settings → Pages**. Emptying the content repo does **not** take the
+  site down: the deploy refuses to build with no pages, so the previous
+  deployment stays live.
 
 ## Secrets
 
@@ -76,8 +93,12 @@ whole site offline, unpublish GitHub Pages in this repo's **Settings → Pages**
 | --- | --- | --- |
 | `CONTENT_READ_KEY` | portal, `content-read` environment (main only) | SSH private key. Its public half is a **read-only** deploy key on the content repo. |
 | `PORTAL_DISPATCH_TOKEN` | content | Fine-grained PAT, **Actions: read and write** on the portal repo only. Expires in a year at most. |
-| `CONTENT_WRITE_KEY` | vault | SSH private key. Its public half is a **write** deploy key on the content repo. Used from M4. |
-| `STATE_WRITE_KEY` | vault | SSH private key. Its public half is a **write** deploy key on the state repo. Used from M4. |
+| `CONTENT_WRITE_KEY` | vault | SSH private key. Its public half is a **write** deploy key on the content repo. Used by the sync. |
+| `STATE_WRITE_KEY` | vault | SSH private key. Its public half is a **write** deploy key on the state repo. Used by the sync. |
+| `CLAUDE_CODE_OAUTH_TOKEN` | vault | Output of `claude setup-token` on the DM's Pro account. One-year lifetime. Used by the CLI auth spike in M4, and by the generator and auditor from M5. |
+
+The vault's `portal-sync.yml` passes `tokens_expire_on`, the earliest expiry
+of these tokens. The sync report warns 30 days ahead.
 
 ## Local development
 
@@ -99,12 +120,47 @@ npm run build && npm run check:site          # production build + privacy check
 `src/content/docs/` and `_fixture/` are git-ignored. Never commit staged
 content here.
 
+## The nightly sync
+
+The vault's `.github/workflows/portal-sync.yml` runs at 09:17 UTC every night
+and on manual dispatch. It calls this repo's
+[`sync.yml`](.github/workflows/sync.yml), pinned to a commit SHA, so the sync
+runs in the vault's context: private minutes, private logs, the vault's
+secrets. Changes here reach it only when the DM bumps that pin.
+
+`sync.yml` runs `scripts/sync.mjs` in three phases (SPEC §4.2):
+
+1. **prepare:** sanitize the vault; follow renamed notes and drop removed
+   ones; notice pages deleted from content `main` by hand; write the session
+   pages; build the registry and the work queue; and decide the **gate**.
+   With nothing to do (no sanitized change, no Policy or tooling change, no
+   work the generator can take, nothing pending, and content `main`
+   unchanged), the run stops here. The raw vault is deleted after this phase.
+2. **generate:** the generator works through the queue to its share of the
+   budget, and pushes each batch's pending sources to the state repo at
+   once. Until M5 it is a stub: it can only "regenerate" pages that already
+   have a source.
+3. **finish:** with the raw vault checked out again, finalize the registry,
+   check and audit the pending sources (carried-over ones first; the auditor
+   is a stub until M6), compile and check every page, run a private
+   preflight build, push content, then state, and post the report.
+
+Dispatch inputs: `publish_mode` (`direct`, or `off` to run everything and
+write nothing; runs from vault branches must use `off`), `requeue` (`none`,
+`all`, `sessions`, a category, or `kind:<kind>`), `budget`, `simulate` (M4
+test hooks for usage-limit stops), and `cli_spike`.
+
+Every run that does anything comments on the vault's pinned **Portal sync
+report** issue: pages added, updated, and removed, with links; renamed,
+removed, and hand-deleted notes; held items; check failures; the queue and
+budget; the portal deploy's result; and token-expiry warnings. Logs print
+counts only.
+
 ## Running the sync locally
 
-From M3, `scripts/sync-local.mjs` runs the deterministic steps of the sync
-on the DM's machine (SPEC §5.13): sanitize the vault, build the known-names
-registry, write the session pages, compile, and check. The vault, content,
-and state clones sit next to this repo.
+`scripts/sync-local.mjs` runs the same three phases on the DM's machine, in
+one process (SPEC §5.13). The vault, content, and state clones sit next to
+this repo.
 
 ```sh
 npm run sync-local -- --vault ../the-dueling-fates \
@@ -120,9 +176,13 @@ npm run sync-local -- --vault ../the-dueling-fates \
 - Private outputs go to a new temporary folder (or `--out <dir>`), printed at
   the end: the sanitized view, the registry, the hidden-name, real-name, and
   candidate lists, `review.md` (the names to approve as Portal Policy lines),
-  and `report.json` (every held or skipped page, and why). They name vault
+  `report.md` (the sync report), and `run.json`. They name vault
   notes, so keep them out of every public place. The script refuses an
   output folder inside any of the four repos.
+- `--preflight` also runs the preflight build, which stages the real pages
+  into this checkout's git-ignored `src/content/docs/` and `dist/`. Run
+  `npm run build:fixture` afterwards before the site tests.
+- `--requeue <value>` works as in the nightly sync.
 - It prints counts only.
 
 The steps also run one at a time: `npm run sanitize`, `npm run registry`,
