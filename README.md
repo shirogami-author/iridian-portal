@@ -169,10 +169,8 @@ flags when run without them.
 
 ## Status
 
-Milestones **M1** (live skeleton, hardened) and **M2** (content model,
-compiler, and site rendering) are done. **M3** (the sanitizer, the registry,
-and session recaps published by hand) is built and reviewed, and is waiting
-on the DM: the review of the hidden names, the first Portal Policy, a
-spot-check of the session pages, and the first push of recaps to the
-content repo. See [`STATUS.md`](STATUS.md)
+Milestones **M1** (live skeleton, hardened), **M2** (content model,
+compiler, and site rendering), and **M3** (the sanitizer, the registry, and
+session recaps published by hand) are done. Every played session's recap
+is live. Next is M4: the nightly pipeline, without Claude. See [`STATUS.md`](STATUS.md)
 for progress and findings, and [`SPEC.md`](SPEC.md) §6 for the plan.

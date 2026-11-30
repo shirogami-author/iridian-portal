@@ -56,6 +56,12 @@ Changed while building M2 (2026-11-28):
 - **Markdown only.** The landing page is `index.md`, and the build refuses `.mdx`, because MDX can run code at build time in the job that holds the content key.
 - **Held pages revert only for formatting failures.** A page held for a possible leak, or taken down in the manifest, is dropped rather than reverted to an old copy ([§5.9](#59-deterministic-checks)).
 
+Changed while building M3 (2026-11-30):
+
+- **The sanitizer removes more than first listed, and fails closed on what it can't place** ([§5.3](#53-sanitizer)). Callouts of any type the portal doesn't render go whatever their fold state, and callouts are found inside list items too.
+- **The hidden-name list is per note** ([§5.5](#55-known-names-registry)). A name registered for one note doesn't make another note with the same name known, and a link's words count only toward the linked note's names.
+- **`known` rulings name aliases with a labeled link** ([§5.11](#511-the-sync-report-and-portal-policy)), since Obsidian doesn't resolve a bare link to an alias.
+
 ## 3. Publication policy
 
 This is the heart of the project.
@@ -311,25 +317,31 @@ The vault's `Minor NPCs.md` becomes one page, *Minor Acquaintances*. Each entry 
 **What it removes:**
 
 - **Whole folders and files:**
-  - `DM Notes/`, except `Portal Policy.md` (kind `policy`) and handouts the Policy allowlists (kind `handout`);
-  - `.claude/`, `.obsidian/`, `.git*`, and `CLAUDE.md`;
-  - non-Markdown files. Attachments are handled by the compiler.
-- **Pending session notes:** under `Sessions/`, a note with no frontmatter or with a `> [!warning] Not yet played` banner.
-- **Blocks:**
+  - `DM Notes/`, except `Portal Policy.md` (kind `policy`) and handouts the Policy allowlists (kind `handout`). A folder named `DM Notes` at any depth, in any case, counts too;
+  - dot folders and dot files (`.claude/`, `.obsidian/`, `.trash/`, `.git*`), and `CLAUDE.md` anywhere;
+  - non-Markdown files. Attachments are handled by the compiler;
+  - notes in a top-level folder the vault's conventions don't name, and any root note other than `Home.md`, whose body is emptied.
+- **Pending session notes:** under `Sessions/`, a note with no frontmatter, or with any callout whose title says "not yet played" (such as the `> [!warning] Not yet played` banner).
+- **Blocks,** at any nesting depth, including inside list items and after extra spaces, with their CommonMark lazy-continuation lines:
   - every `> [!secret]` callout, of any title and any fold state (`-`, `+`, or none), matched case-insensitively;
   - every `> [!quote]` callout titled "Original vault note";
-  - `> [!warning] DM Only` and `> [!warning] Spoilers` banners;
-  - any heading named "DM Notes", **at any level**, with everything beneath it until the next heading of the same or a higher level;
+  - `> [!warning] DM Only` banners, and any callout whose title says "Spoilers", "DM only", or "DM Notes";
+  - "Not yet …" status callouts, of any type;
+  - callouts of any type the portal doesn't render (anything but note, tip, warning, caution, danger, and quote), whatever their fold state;
+  - any heading named "DM Notes", **at any level** (ATX or setext), with everything beneath it until the next ATX heading of the same or a higher level;
   - any heading containing "(DM only)", with its content;
-  - Obsidian comments (`%% … %%`) and HTML comments.
-- **Lines:** the inline tag line under the frontmatter (`#npc #ally …`), and the `player:` frontmatter. Its values go to the real-name list (§5.9), not to the generator.
-- **Index notes:** in `Home.md`, everything except `## Where Things Stand`. In `Session Index.md`, everything except the tables.
+  - Obsidian comments (`%% … %%`) and HTML comments;
+  - invisible format characters (zero-width, bidi marks, soft hyphens), which could split a marker.
+- **Lines:** tag-only lines, including the inline tag line under the frontmatter (`#npc #ally …`). The `player:` frontmatter is dropped; its values go to the real-name list (§5.9), not to the generator.
+- **Index notes:** in `Home.md`, everything except `## Where Things Stand` (which ends at any heading, setext included). In `Session Index.md`, everything except the tables' first two columns.
+- **The Policy** appears in the sanitized view as its parsed ruling lines only, without `real-names` (§5.11).
+
+The `legacy` hint comes from content (an "Original vault note" callout, or a "Raw Notes" heading), because the list of imported folders can't be named in the public repo.
 
 **It fails closed:**
 
-- A collapsed callout of a type it doesn't recognize is removed and counted.
-- An unbalanced callout or an unclosed comment aborts the run.
-- After sanitizing, a self-check confirms that no `[!secret]`, "DM Only", "DM Notes" heading, or `(DM only)` marker survives.
+- An unbalanced callout header, an unclosed comment, a symlink, a duplicate note title (case-insensitive), unreadable frontmatter, or a near-miss frontmatter fence aborts the run.
+- After sanitizing, a self-check aborts the run if anything the sanitizer would remove survives anywhere, such as a callout it couldn't place, a "DM Notes" heading inside a list item or HTML, or a `player:` line. It also aborts on any `[!secret]`, `(DM only)`, comment, or invisible character. Prose pointers ("see the DM Notes") are allowed.
 
 Its fixture tests cover every rule with invented notes that mimic the vault's real patterns: nested and trailing callouts, heading boundaries, H2 "DM Notes", notes with no frontmatter outside `Sessions/`, and pending sessions.
 
@@ -342,7 +354,9 @@ Its fixture tests cover every rule with invented notes that mimic the vault's re
 - takes the summary from the `Session Index` row;
 - writes a page **source** to the state repo, for the compiler to resolve its links.
 
-A session whose recap is missing (a `> [!warning] Recap missing` banner with a DM-written summary) isn't verbatim. It goes to the generator's queue instead, and the M5 Policy seed includes a ruling for each such session's summary.
+A session whose recap is missing (a `> [!warning] Recap missing` banner with a DM-written summary) isn't verbatim. It goes to the generator's queue instead, and the M5 Policy seed includes a ruling for each such session's summary. A recap that is empty, or holds anything but paragraphs, lists, and its provenance line (a callout, quote, heading, table, HTML, code, embed, or rule), is skipped as well and reported, since these pages skip the name checks.
+
+The page title is the H1 as written ("Session 07", with its zero padding). The publisher writes `deterministic` manifest entries with both hashes and the vault SHA, removes the source and entry of a session that no longer publishes, and leaves `excluded` and `held` entries alone.
 
 Deterministic session pages, including their titles, are exempt from the registry and hidden-name checks, as verbatim recaps are.
 
@@ -383,6 +397,16 @@ Matching is case-folded. **Registration** from prose, however, requires the name
 **The hidden-name list** is every vault note title and alias, including `DM Notes/` titles, minus the registry. It leaves out structural titles (index notes such as the home note and the session index, their aliases, and session-note titles), because those are vault plumbing, not names. A labeled link's *target* never enters the registry just by appearing in a recap; only its label does.
 
 A registered variant doesn't make other forms of the same name known. A full name stays hidden when the party only knows part of it: if recaps give only a first name, the first name is registered and the full name is not.
+
+**Matching details.**
+
+- A single capitalized word at the start of a sentence doesn't register, because any word is capitalized there.
+- A link's label registers only if it has a capitalized word.
+- Words from a link's text count only toward names of the note the link points to. So `[[Some Person|First]] Last` registers "First Last", but a label never registers another note's name.
+- Where matches for different notes overlap, the longer one wins, then the exact one beats one found by plural folding. Notes that still tie on the same words register neither.
+- Session Index rows count only for played sessions.
+
+**Per-note hidden names.** A name is hidden unless it is registered for that very note. A name registered for one note (or for no note) doesn't unhide another note's name. The registry script has two steps: `build` (step 3, sanitized view only) and `finalize` (step 5, raw vault: it drops `DM Notes/` names and adds every session and index title to the structural list). Candidates go in a separate private file, not in the registry.
 
 **Bootstrap.** In M3, the registry script prints the hidden-name list and the source-3 candidates for the DM, **privately**. The DM approves bulk `known` lines once, instead of answering hundreds of holds one at a time.
 
@@ -499,7 +523,7 @@ The skill lives at `.claude/skills/sync-portal/SKILL.md`; the full policy (§3) 
 | Check | Fails when |
 | --- | --- |
 | Schema | Frontmatter doesn't match; a category is unknown; two pages share a title or an alias |
-| Structure | A `[!secret]`, "DM Only", "DM Notes", "Planning" (a heading containing the word, a `[!planning]` callout, `(planning)`, or `Planning:` at the start of a line), or "(DM only)" marker appears; a raw, escaped, or entity-encoded `[[` survives; a callout survives; a vault path or tag appears; raw HTML outside a small inline allowlist, any line that could open an HTML block, or comment-like markup (`<!…>`, `<?…?>`) appears; code is ambiguous (an escaped backtick, an unclosed fence, `:::` inside a fence); an unknown directive or a Markdown image (until M7) appears |
+| Structure | A `[!secret]`, "DM Only", "DM Notes", "Planning" (a heading containing the word, a `[!planning]` callout, `(planning)`, or `Planning:` at the start of a line), or "(DM only)" marker appears; a raw, escaped, or entity-encoded `[[` survives; a callout survives; a vault path or tag appears; raw HTML outside a small inline allowlist, any line that could open an HTML block, or comment-like markup (`<!…>`, `<?…?>`) appears (a `<` after an odd number of backslashes is literal text); code is ambiguous (an escaped backtick, an unclosed fence, `:::` inside a fence); an unknown directive or a Markdown image (until M7) appears |
 | Links | A bare link targets a non-registry name; an internal link or anchor doesn't resolve; a link is external or relative, has a title, or is reference-style |
 | Registry | A title or alias isn't a registry name and looks like a name (capitalized words matching any vault note title or alias); a bare link targets a non-registry name |
 | Proper nouns (*warning*) | A capitalized proper-noun phrase in a generated page is neither a registry name nor inside a cited clause. These are usually district, ship, or event names that aren't note titles. Warnings don't hold the page by themselves; they go into the auditor's evidence bundle, and the auditor must rule on each one. |
@@ -597,7 +621,7 @@ Long reports are split into several comments to stay under GitHub's 65,536-chara
 > Free-text notes and pasted report questions go here. The sanitizer strips this callout, so its contents never reach the generator.
 ```
 
-The parser keeps only lines that match the ruling grammar and drops everything else. A changed ruling re-queues the notes it names. An allowlisted handout publishes only its **body**, the handout text itself: never its banner, provenance, or status notes. It also goes through the checks and the auditor like any other page. The DM edits the Policy like any vault note, in Obsidian or in a Claude session in the vault.
+The parser keeps only top-level bullets that match the ruling grammar and drops everything else, including lines in callouts, quotes, fences, and nested lists. In the `known` grammar, `- [[Note]]: known name` registers the note's title, and `- [[Note|Alias]]: known name` registers the label. Obsidian doesn't resolve a bare link to an alias, so aliases take the labeled form. `known` alone is accepted. `real-names:` takes a comma- or semicolon-separated list. A changed ruling re-queues the notes it names. An allowlisted handout publishes only its **body**, the handout text itself: never its banner, provenance, or status notes. It also goes through the checks and the auditor like any other page. The DM edits the Policy like any vault note, in Obsidian or in a Claude session in the vault.
 
 The M5 seed for the Policy includes:
 
@@ -638,13 +662,19 @@ The M5 seed for the Policy includes:
 
 ### 5.13 Local mode
 
-`scripts/sync-local.mjs --vault <path> --content <path>` runs the same pipeline on the DM's machine with the local Claude login, for debugging and supervised bootstrap sessions. It enforces the same isolation as CI:
+`scripts/sync-local.mjs --vault <path> --content <path> --state <path>` runs the same pipeline on the DM's machine with the local Claude login, for debugging and supervised bootstrap sessions. It enforces the same isolation as CI:
 
 - sanitize into a temporary directory;
 - run Claude with the portal checkout as the working directory, with `--setting-sources project` and `--strict-mcp-config`, so the DM's personal MCP servers and settings don't load;
 - deny the raw vault path to the generator.
 
-By default it writes to local branches of the content and state repos, never directly to `main`.
+By default it writes to local branches of the content and state repos, never directly to `main`. It commits a fresh `sync/local` branch from `main` in each. It refuses to run:
+
+- when either repo is dirty;
+- when an earlier `sync/local` hasn't been merged;
+- when any checkout or its private output folder sits inside another (compared as real, case-folded paths).
+
+Its private outputs (the sanitized view, the registry and hidden-name lists, the DM's `review.md`, and a report) go to a temporary folder.
 
 ## 6. Milestones
 

@@ -13,7 +13,7 @@ milestones.
 | --- | --- | --- |
 | M1: Live skeleton, hardened | **Done** | 2026-11-28 |
 | M2: Content model, compiler, and site rendering | **Done** | 2026-11-28 |
-| M3: Sanitizer, registry, and session recaps, published by hand | **In progress**: code done and reviewed; waiting on the DM's steps | |
+| M3: Sanitizer, registry, and session recaps, published by hand | **Done** | 2026-11-30 |
 | M4: Nightly pipeline, without Claude | Not started | |
 | M5: Claude generator, with the DM as the gate | Not started | |
 | M6: Auditor and automatic publishing | Not started | |
@@ -415,12 +415,17 @@ through a real `astro build`:
 - **npm scripts:** `sanitize`, `registry`, `sessions`, `sync-local`.
 - **README:** a "Running the sync locally" section, and the sanitizer,
   registry, and session publisher in "How a page gets to the site".
-- **State repo** (local clone at `../iridian-portal-state`, not yet
-  pushed): a first commit on `main` with a README, the §5.7 layout, and the
+- **State repo** (`iridian-portal-state`, private, cloned at
+  `../iridian-portal-state`): a first commit on `main` with a README, the §5.7 layout, and the
   landing page's source. That source is the hand-written welcome page under
   the manifest key `Home` (status `published`, slug `index`), so the
   compiler, which rebuilds `docs/` in full, keeps it. M5 replaces it with
   the generated landing page.
+
+- **The guard** (`src/lib/page-rules.mjs`): a `<` after an odd number of
+  backslashes is literal text, not HTML, so recaps can write stage
+  directions as `\<…>`. `\\<b>` (an escaped backslash, then a real tag) is
+  still `structure:html`, and so is any line that could open an HTML block.
 
 ### The run against the real vault (2026-11-29)
 
@@ -447,24 +452,58 @@ Run privately with `sync-local` from this machine. Counts only:
   and next links skip the held sessions, and the unplayed and
   recap-missing sessions have no page.
 
-### Waiting on the DM
+### The DM's steps (2026-11-30)
 
-M3's remaining "Done when" criteria need the DM:
+- The DM reviewed `review.md` and created `DM Notes/Portal Policy.md`. It
+  has 86 `known` rulings (the candidates, and names from the hidden list
+  that the players know), a `real-names` line, and one `common` rule for
+  M5.
+- The DM rewrote the two held recaps' stage directions (and every other
+  unescaped `<` in the vault) as `\<…>`, and the guard now accepts that
+  (see Delivered).
+- The DM spot-checked session pages on the `sync/local` branch and
+  approved publishing.
+- The final `sync-local` run, with the Policy in place:
+  - 263 notes;
+  - 260 registered names, 147 hidden, 0 candidates, and 5 real names;
+  - 58 session pages, plus the landing page;
+  - 0 held, and the leak check is still clean.
 
-- [ ] Review the hidden-name list and the candidates once (`review.md` in
-  the private output folder), and create `DM Notes/Portal Policy.md` in the
-  vault with the bulk `known` lines, the `real-names` line, and any
-  `sweep-allow` lines.
-- [ ] Decide on the two recaps held for angle-bracket stage directions.
-- [ ] Spot-check five session pages on the `sync/local` branch of the
-  content repo.
-- [ ] Merge `sync/local` into `main` and push, content first, then state.
-  Then check the live site against the exit criteria.
+  Its content differed from the spot-checked branch only by the two
+  recaps that now pass, and by `lastUpdated`.
+- Content `main` and state `main` were fast-forwarded to `sync/local` and
+  pushed, content first. The dispatched deploy passed.
+
+### Verification (2026-11-30)
+
+Against M3's "Done when" criteria, on the live site and in GitHub:
+
+- **Every session with a verbatim recap is browsable in order, in both
+  indexes:** `/sessions/main/` lists 53 sessions and
+  `/sessions/prison-break/` lists 5, each in session order. Every page
+  returns 200 with the `noindex, nofollow` tag.
+- **The unplayed session and the recap-missing session are absent:** both
+  slugs return 404.
+- **No in-session notes or prep appear:** none of the 59 compiled pages
+  contains any eight-word shingle that appears only in the hidden corpus.
+  The recaps' stage directions render as literal text.
+- **Links to pages that don't exist yet render as plain labels:** the only
+  links in session pages' content are previous and next.
+- **The sanitizer self-check passes on the real vault,** in every run.
+- **The DM has reviewed the hidden-name list once, and the bulk `known`
+  list is in the vault:** done, as above.
+- **The DM signed off on a spot-check of five session pages:** done.
+- **Privacy:** the sitemap and `robots.txt` are still 404. The public deploy
+  log shows counts only ("staged 59 page(s)", "Build passed: 62 HTML
+  page(s)", and the `check-site` pass). Page slugs appear only in the
+  artifact upload's file listing, as recorded under General.
+- CI and the deploy passed on every M3 commit to portal `main`.
 
 ### Review
 
-Three rounds of independent review (Opus, medium effort), with probes on
-invented vaults:
+Three rounds of independent review (Opus, medium effort), plus a focused
+fourth on a late guard change, with probes on invented vaults and real
+builds:
 
 1. **Round 1:** two blocking issues and eleven others, all fixed:
    - a pending session whose banner was bold, or had two spaces after
@@ -505,6 +544,15 @@ invented vaults:
    Accepted as fail-safe: one "not yet played" callout drops a whole session
    as pending. On the real vault the pending count (1) equals the number of
    unplayed sessions.
+4. **A focused check of the escaped `<` guard change**, made after round 3:
+   nothing blocking. Of about 22 attack inputs, the guard flagged every one
+   that could render a real tag or comment, including `\\<img>`,
+   `&#92;<img>`, escapes inside links and autolinks, and table-cell tricks.
+   The 11 inputs it accepted all rendered as escaped text in a real build,
+   and `check-site` passed. One note: an aside title such as
+   `:::note[\<img …>]` puts a raw `<` inside a quoted `aria-label`. That's
+   inert, but a later check that searches built HTML for `<img` as text
+   would see it.
 
 ### Findings
 
@@ -533,12 +581,14 @@ invented vaults:
   notes names a non-play source ("From …", "Summarized from …"). So any
   italic-only line marks the rest of its section as unverified for source-3
   candidates, whatever it says.
-- **Angle brackets in recaps:** two transcribed recaps contain stage
-  directions in angle brackets. As raw HTML they would vanish from the page,
-  so the pages are held. The options are to change the notation in the
-  vault, or to have the session publisher escape `<` in recaps. Escaping
-  would need the guard to accept `\<`, which M2's review showed is a
-  bypass risk.
+- **Angle brackets in recaps:** two transcribed recaps had stage
+  directions in angle brackets. As raw HTML they would have vanished from
+  the page, so the checks held them. The DM escaped them in the vault
+  (`\<…>`), and the guard now treats a `<` after an odd number of
+  backslashes as text. That change was probed separately (review round 4).
+- **The Policy is uncommitted in the vault** at M3's close. The local run
+  reads the working tree, so it was included. The nightly sync (M4) reads
+  the vault's committed `main`, so the Policy must be committed by then.
 - **Session titles stay as the vault writes them** ("Session 07", with the
   zero padding), and slugs follow (`session-07`).
 - **The legacy hint comes from content, not folders.** The vault's list of
@@ -557,7 +607,13 @@ invented vaults:
 
 ## Proposed spec changes
 
-From M3, to fold in when M3 closes:
+None open.
+
+### Folded in from M3 (2026-11-30)
+
+All five went into SPEC.md (§2, §5.3, §5.4, §5.5, §5.9, §5.11, §5.13) when
+M3 closed, with a dated note in §2. The escaped-`<` rule went into §5.9's
+structure row.
 
 1. **§5.3 (sanitizer):** it removes more than the spec lists, and the
    self-check checks more:
@@ -709,6 +765,8 @@ Each note below was handled in M3 (see that section).
 
 ### M4
 
+- **Commit the Portal Policy.** At M3's close it is in the vault's working
+  tree only. The sync reads committed `main`.
 - **Use the library functions.** `compileSources` and `checkPages` return
   per-page results; the CLIs exit 1 whenever anything is held, and print
   note names only with `--verbose`.
