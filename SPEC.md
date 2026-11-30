@@ -62,6 +62,13 @@ Changed while building M3 (2026-11-30):
 - **The hidden-name list is per note** ([§5.5](#55-known-names-registry)). A name registered for one note doesn't make another note with the same name known, and a link's words count only toward the linked note's names.
 - **`known` rulings name aliases with a labeled link** ([§5.11](#511-the-sync-report-and-portal-policy)), since Obsidian doesn't resolve a bare link to an alias.
 
+Changed while building M4 (2026-11-30):
+
+- **A page deleted from content `main` by hand stays down** ([§5.12](#512-workflows), [§7](#7-operations-summary-the-full-runbook-is-an-m8-deliverable)). The sync tells its own deletions from the DM's by a commit trailer, compares with the content commit of the last run, and fails closed if content `main`'s history was rewritten. Hand *edits* are overwritten; only deletions stick.
+- **No GitHub environment guards the vault's write keys** ([§4.3](#43-secrets-tokens-and-settings)). A job that calls a reusable workflow can't name one, so the rule that only `main` publishes is the sync workflow's own check.
+- **The raw vault is fetched with `git`, not `actions/checkout`** ([§4.4](#44-claude-in-ci)), because the action logs the checked-out commit's subject, which can name a note.
+- **A pending source survives new queue reasons** ([§5.7](#57-private-state-and-work-queue)) other than a ruling that names its note.
+
 ## 3. Publication policy
 
 This is the heart of the project.
@@ -203,14 +210,19 @@ Nothing in the public repo can read the vault, and the content repo holds nothin
 | `publish_mode` | `direct` \| `pr` \| `off` |
 | `budget` | per-run Claude budget; see [§5.8](#58-generator-skill-sync-portal) |
 | `generator_model`, `auditor_model` | default `sonnet`; can be raised to `opus` if the plan allows |
-| `requeue` | `none` \| `all` \| `sessions` \| `<category>` \| `kind:<kind>` (for notes not yet published, which have no category) |
+| `requeue` | `none` \| `all` \| `sessions` \| `<category>` \| `kind:<kind>` (by sanitized kind, for notes not yet published, which have no category) |
 | `tokens_expire_on` | date of the next token rotation |
+| `simulate`, `cli_spike` | M4 test hooks: `none` \| `usage-limit-generator` \| `usage-limit-auditor`, and the CLI auth spike |
+
+The reusable workflow refuses `publish_mode` other than `off` from any ref but `main`, and `portal_ref` that isn't a full SHA. The vault's secrets are repo-level: a job that calls a reusable workflow can't name an environment, so this check is what keeps branch runs from publishing. Dependencies are installed, with install scripts off, before any write key is on disk.
 
 ### 4.4 Claude in CI
 
 - **Run the CLI headless.** Install the Claude Code CLI with npm at a **pinned version**, with `DISABLE_AUTOUPDATER=1`. Run `claude -p` with `--output-format json`, authenticated by the `CLAUDE_CODE_OAUTH_TOKEN` environment variable. `ANTHROPIC_API_KEY` must be unset. This is the same mechanism `anthropics/claude-code-action@v1` uses. Running the CLI directly avoids the GitHub App and gives full control over what reaches the log. M4 includes a spike to confirm it. If the spike fails, fall back to the action with `show_full_output: false`.
 - **Isolation:**
-  - Every checkout is a **sibling directory** under `$RUNNER_TEMP`: `raw/`, `portal/`, `sanitized/`, `state/`, `content/`, and per-step `scratch-*/`. None is nested in another. In particular, the raw vault is never a parent of the portal checkout, because Claude Code loads `CLAUDE.md` files from parent directories.
+  - Every checkout is a **sibling directory** of the job workspace (`actions/checkout` only writes under `$GITHUB_WORKSPACE`): `raw/`, `portal/`, `state/`, `content/`. The private working folder (`work/`, with per-step `scratch-*/`) and the sanitized view (`sanitized/`) are siblings under `$RUNNER_TEMP`, so the generator can be granted `sanitized/` without `work/`. None is nested in another. In particular, the raw vault is never a parent of the portal checkout, because Claude Code loads `CLAUDE.md` files from parent directories.
+  - The raw vault is fetched at the caller's SHA with `git`, not `actions/checkout`, which logs the commit's subject. The token goes in a header for that command only.
+  - The orchestrator (`scripts/sync.mjs`) runs in three phases, `prepare` (steps 1–3), `generate` (step 4), and `finish` (steps 5–11), so the raw vault can be deleted between them. `generate` refuses to run while the raw vault exists. `generate` and `finish` take the publish mode again from the workflow and refuse a private `run.json` that disagrees.
   - The working directory is `portal/`. Pass `--setting-sources project` and `--strict-mcp-config` (with no MCP config), so only this repo's `CLAUDE.md`, skills, and `settings.json` load.
   - The generator gets `--add-dir` for `sanitized/`, its scratch directory, and a copy of the page sources it needs. It never gets `state/` itself, which holds audit evidence.
 - **Locked-down tools** (checked-in `settings.json`):
@@ -433,7 +445,8 @@ The private state repo, `iridian-portal-state`, holds:
 ```
 iridian-portal-state/
 ├── manifest.json     # one entry per sanitized vault note
-├── state.json        # last synced vault SHA, tooling SHA, run history, usage stats
+├── state.json        # last synced vault, tooling, and content SHAs; the work queue; last run's raw hashes; run history; usage stats
+├── pending.json      # for each pending source: the note's hash when it was generated, and the run
 ├── sources/
 │   ├── published/    # last audited source per page (vault-style wikilinks); compiled to content main
 │   └── pending/      # generated but not yet audited; carried over between runs
@@ -467,7 +480,13 @@ A `renamed` entry carries `"renamed_to": "<new note title>"` instead of a slug. 
 
 **Audit-only queue.** A note whose `raw_hash` changed but whose `sanitized_hash` didn't goes on the **audit-only** queue. A callout edit can make a published claim wrong ("this history is a lie"). The auditor re-checks the page without regenerating it.
 
-**Gate** (step 2): the run continues if the sanitized view changed, any queue is non-empty, the Policy changed, or the tooling SHA changed. Otherwise it exits in seconds. Nights with only DM-only edits cost nothing.
+**Gate** (step 2): the run continues if the sanitized view changed, the generator's queue holds work the current generator can take, pending sources are waiting, the Policy changed, the tooling SHA changed, content `main` moved since the last run (or its last push failed), or a `requeue` was asked for. Otherwise it exits in seconds. Nights with only DM-only edits cost nothing. (Until M5 the generator is a stub, so entity notes wait on the queue without opening the gate.)
+
+**Queue persistence.** The queue, with each item's reasons, is kept in `state.json`, so a reason such as "linked from a new recap" survives a run that stopped before the item. Index notes and the Policy aren't pages; they get an `excluded` entry ("not a page") so every sanitized note has a status.
+
+**Renames.** A note gone from the sanitized view is a rename when exactly one new note has the raw text it had (or, failing that, the same sanitized text), and no other old note matches. The entry moves to the new title, and the old title gets a `renamed` entry. Anything else gone is a removal.
+
+**Holds.** A held note with no page gets the `held` status. A held note that still has a page keeps it, and its entry records the held version (`held_hash`), so it isn't queued again until the note changes or a ruling names it.
 
 **Priority order:**
 
@@ -481,7 +500,7 @@ A `renamed` entry carries `"renamed_to": "<new note title>"` instead of a slug. 
 
 - **Pending sources are saved immediately.** The orchestrator writes each generated source to `sources/pending/` and **pushes it to the state repo** as soon as it's finished. That way a job killed by the timeout loses nothing. In `off` mode, nothing is pushed.
 - **The auditor's share is reserved.** A share of the budget is set aside for it. Generation stops when its own share is spent, and the auditor then runs on everything pending.
-- **Carry-overs take priority in the budget.** The generator has to run before the auditor, because the raw vault mustn't exist on disk while it runs, so carry-overs can't be audited first in step order. Instead, when pending sources were carried over from earlier runs, the generator's share shrinks, down to zero, until the auditor's share covers them all. A run with only carry-overs to process skips step 4 entirely. A pending source is discarded only if its vault note has changed since the source was generated.
+- **Carry-overs take priority in the budget.** The generator has to run before the auditor, because the raw vault mustn't exist on disk while it runs, so carry-overs can't be audited first in step order. Instead, when pending sources were carried over from earlier runs, the generator's share shrinks, down to zero, until the auditor's share covers them all. A run with only carry-overs to process skips step 4 entirely. A pending source is discarded only if its vault note has changed since the source was generated, or a new or changed ruling names the note. Other new reasons for the note wait on the queue until the pending source has been audited.
 - **Usage-limit stops.** If the CLI reports a usage-limit error, the auditor will fail too, since it uses the same subscription. The run publishes only pages that had *already* passed audit earlier in the same run, keeps the rest pending, and exits cleanly.
 - **Time cap.** The run's time cap is set well below the jobs' `timeout-minutes`.
 - **Before M6**, there's no auditor yet. A stub auditor returns "pass", and PR mode is mandatory, so the DM's PR review stands in for the audit.
@@ -595,7 +614,7 @@ The auditor errs toward flagging. The generator later sees only the DM's eventua
 - queue depth and budget used;
 - token-expiry warnings.
 
-Long reports are split into several comments to stay under GitHub's 65,536-character comment limit. Excerpts of DM material may appear, because the repo is private.
+Off-mode runs post a report too, marked as such. When the run pushed content, the report waits up to 10 minutes for the portal deploy it started and gives its result. Long reports are split into several comments to stay under GitHub's 65,536-character comment limit. Excerpts of DM material may appear, because the repo is private.
 
 **`DM Notes/Portal Policy.md`** is a vault note with the standard DM banner and three sections, written as structured bullets so they can be parsed deterministically:
 
@@ -657,6 +676,7 @@ The M5 seed for the Policy includes:
 - `pr` force-pushes one rolling `sync/pending` branch; the DM merges the resulting PR, and the merge deploys.
   - Closing the PR doesn't reject anything; the same pages would reappear in the next PR. To reject a page, add an `exclude` ruling (or a ruling for the specific claim).
   - At the start of each run, the sync rebuilds its view of what's live from content `main` itself, rather than trusting the last state push. So pages in an unmerged PR are never mistaken for hand deletions, and a run that failed between its two pushes heals itself.
+  - **Hand deletions.** Every sync commit carries a `Portal-Sync-Run: <run id>` trailer. A page counts as deleted by hand if the manifest still publishes it, it was on content `main` at the content commit the last run recorded, it's missing now, and the newest commit since then that deleted it has no trailer. If that recorded commit is no longer in content `main`'s history (a force-push), every missing page counts, to fail closed. A hand-deleted note is marked `excluded` (`hand_deleted: true`), and stays off the queue until a ruling names it. The landing page is always re-created.
   - Step 10 always pushes content first and state second.
 - `off` runs everything but publishes nothing **and writes no state**. Use it for red-team and test runs from vault branches.
 
@@ -670,8 +690,8 @@ The M5 seed for the Policy includes:
 
 By default it writes to local branches of the content and state repos, never directly to `main`. It commits a fresh `sync/local` branch from `main` in each. It refuses to run:
 
-- when either repo is dirty;
-- when an earlier `sync/local` hasn't been merged;
+- when either repo is dirty, or its `main` isn't the same as `origin/main` (a stale clone would look like pages deleted by hand);
+- when an earlier `sync/local` hasn't been merged (merge it by fast-forward or a plain merge, never a squash or rebase, since the state records its content commit);
 - when any checkout or its private output folder sits inside another (compared as real, case-folded paths).
 
 Its private outputs (the sanitized view, the registry and hidden-name lists, the DM's `review.md`, and a report) go to a temporary folder.
@@ -845,7 +865,7 @@ Each milestone ends with something that works and can be checked on its own, and
 
 ## 7. Operations (summary; the full runbook is an M8 deliverable)
 
-- **Take a page down now:** delete the page from content `main`. The push redeploys, and the CDN may serve the old copy for up to 10 more minutes. Add an `exclude` ruling to the Policy; until it's added, the next sync marks the page excluded instead of re-creating it.
+- **Take a page down now:** delete the page from content `main`. The push redeploys, and the CDN may serve the old copy for up to 10 more minutes. Add an `exclude` ruling to the Policy; until it's added, the next sync marks the page excluded instead of re-creating it. Editing a page in content `main` by hand doesn't last: the next sync overwrites it.
 - **Stop all publishing:** set `publish_mode: off` in the vault caller. In an emergency, also unpublish Pages in the portal repo settings.
 - **Re-queue after a policy or skill change:** dispatch with `requeue: all`, or with a single category.
 - **Yearly rotation:** run `claude setup-token` again, regenerate the PAT, and update `tokens_expire_on`. The report starts warning 30 days ahead.

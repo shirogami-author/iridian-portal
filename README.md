@@ -241,7 +241,10 @@ flags when run without them.
 ## Status
 
 Milestones **M1** (live skeleton, hardened), **M2** (content model,
-compiler, and site rendering), and **M3** (the sanitizer, the registry, and
-session recaps published by hand) are done. Every played session's recap
-is live. Next is M4: the nightly pipeline, without Claude. See [`STATUS.md`](STATUS.md)
-for progress and findings, and [`SPEC.md`](SPEC.md) §6 for the plan.
+compiler, and site rendering), **M3** (the sanitizer, the registry, and
+session recaps published by hand), and **M4** (the nightly pipeline,
+without Claude) are done. Session recaps now publish themselves every night
+through the private pipeline, with the report on the vault's pinned issue.
+Next is M5: the Claude generator, with the DM as the gate. See
+[`STATUS.md`](STATUS.md) for progress and findings, and [`SPEC.md`](SPEC.md)
+§6 for the plan.

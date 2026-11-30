@@ -14,7 +14,7 @@ milestones.
 | M1: Live skeleton, hardened | **Done** | 2026-11-28 |
 | M2: Content model, compiler, and site rendering | **Done** | 2026-11-28 |
 | M3: Sanitizer, registry, and session recaps, published by hand | **Done** | 2026-11-30 |
-| M4: Nightly pipeline, without Claude | Not started | |
+| M4: Nightly pipeline, without Claude | **Done** | 2026-11-30 |
 | M5: Claude generator, with the DM as the gate | Not started | |
 | M6: Auditor and automatic publishing | Not started | |
 | M7: The Iridia look | Not started | |
@@ -605,9 +605,279 @@ builds:
   Removing any line that holds a real name in the sanitizer is an idea to
   raise with the DM.
 
+## M4: Nightly pipeline, without Claude
+
+### Delivered
+
+- **The orchestrator** (`scripts/sync.mjs`, SPEC §4.2, §5.7), in three
+  phases so the raw vault can be deleted between them:
+  - `prepare` (steps 1–3): sanitize; follow renamed notes and drop removed
+    ones; find pages deleted from content `main` by hand; write the session
+    pages; give index notes and the Policy an `excluded` ("not a page")
+    entry; build the registry and the queue; decide the gate. It writes
+    nothing to the checkouts, only `run.json` in the private work folder and
+    the sanitized view next to it.
+  - `generate` (step 4): batches of up to three related items, in priority
+    order, to the generator's share of the budget and the time cap. After
+    each batch, the pending sources and `pending.json` are committed and
+    pushed to state `main` (direct mode). It refuses to run while the raw
+    vault exists, and refuses a `run.json` whose mode disagrees with the
+    workflow's.
+  - `finish` (steps 5–11, without the M6 sweep): finalize the registry
+    against the raw vault (checked to be the same commit); check the pending
+    sources; audit them, carried-over ones first; compile and check every
+    published source until stable, reverting formatting failures and
+    dropping possible leaks; the private preflight build; push content, then
+    state; write the report.
+  - A usage-limit stop in the generator skips the auditor. One in the
+    auditor publishes what passed already. Either way the rest stays
+    pending and the run exits cleanly.
+- **The generator and auditor are stubs** (`scripts/lib/claude.mjs`). The
+  stub generator only "regenerates" notes that already have a published
+  source, as that same source, so M4 never writes new content. The other
+  entity notes wait on the queue and don't open the gate. The stub auditor
+  passes everything. `simulate` makes either one hit a usage limit. Their
+  made-up token counts aren't recorded as usage.
+- **The CLI runner and auth spike** (`scripts/lib/claude.mjs`):
+  - `runClaude` runs `claude -p --output-format json --setting-sources
+    project --strict-mcp-config --no-session-persistence`, with
+    `ANTHROPIC_API_KEY` removed and the updater off;
+  - output and stderr go to files;
+  - a timeout sends SIGTERM, then SIGKILL;
+  - usage limits are read from the structured fields and stderr of a failed
+    call only;
+  - `sync.mjs spike` is the M4 no-op call, with no tools and one turn.
+- **Libraries:**
+  - `queue.mjs`: requeue parsing, eligibility, priorities, renames and
+    removals, hand deletions, Policy changes, batching;
+  - `state.mjs`: the state repo's files;
+  - `budget.mjs`: budget split and meter;
+  - `git.mjs`: commits with the `Portal-Sync-Run` trailer, pushes that
+    never force, and the deletion history;
+  - `report.mjs`: report rendering, splitting, and token-expiry warnings.
+- **`scripts/post-report.mjs`** finds, or creates and pins, the vault's
+  **Portal sync report** issue, and posts the report, split under the
+  comment limit. If the run pushed content, it first waits up to 10 minutes
+  for the portal deploy that push started, and adds its result. If a phase
+  failed before writing the report, it posts the phase and the error code.
+- **`.github/workflows/sync.yml`** (`on: workflow_call`), in this order:
+  - check the inputs (`publish_mode` direct or off; `off` only from
+    branches other than `main`; `portal_ref` a full SHA);
+  - check out the portal at `portal_ref`;
+  - `npm ci --ignore-scripts`;
+  - fetch the raw vault with `git` at `github.sha`;
+  - check out state and content (full history) with the deploy keys;
+  - `prepare`, then delete the raw vault (`always()`);
+  - the optional CLI spike;
+  - `generate`, fetch the vault again, `finish --preflight`;
+  - delete the raw vault again, and post the report (`always()`).
+
+  Every step prints counts and pass/fail lines only. Actions are pinned to
+  SHAs, and the CLI to 2.1.326.
+- **The vault caller** (`the-dueling-fates/.github/workflows/portal-sync.yml`,
+  committed with the DM's approval):
+  - `schedule: 17 9 * * *` and `workflow_dispatch`, with inputs
+    `publish_mode`, `requeue`, `budget`, `simulate`, and `cli_spike`;
+  - `permissions: contents: read, issues: write`;
+  - `concurrency: portal-sync`;
+  - pinned to a portal SHA, with the same SHA as `portal_ref`;
+  - `tokens_expire_on: "2027-11-28"`.
+- **State repo files:**
+  - `state.json`: the vault, tooling, and content SHAs; the sanitized and
+    Policy hashes; the Policy ruling lines without real names; last run's
+    raw hashes; the queue with reasons; run history (60 runs); usage;
+  - `held.json`;
+  - `pending.json`.
+- **`sync-local`** now runs the same three phases in one process, with
+  `--requeue` and `--preflight`. It refuses a content or state clone that
+  isn't at `origin/main`. Local commits keep the DM's identity but carry
+  the trailer.
+- **The session publisher** keeps `decided_at` when nothing about a session
+  changed, so state commits reflect real changes.
+- **Tests:** 125 unit tests (up from 91):
+  - `queue.test.mjs`;
+  - `sync.test.mjs`, end to end on the fixture vault, with local bare repos
+    standing in for the content and state remotes;
+  - the reworked `sync-local.test.mjs`.
+
+### Settings and secrets applied outside git
+
+| Where | What |
+| --- | --- |
+| vault | `CLAUDE_CODE_OAUTH_TOKEN` secret, set by the DM (2026-11-30) |
+| vault | Issue #1, **Portal sync report**, created and pinned by the first run |
+| vault | `.github/workflows/portal-sync.yml` (in git, but in the vault repo) |
+
+### Verification (2026-11-30)
+
+The exit check ran on vault `main`. The criteria passed on pin `38202e4`,
+and the log check on the final pin `3a41634`. The test edits are invented
+sentences, each reverted, with the DM's approval.
+
+- **A recap edit reaches the site, and its revert too:**
+  - an invented sentence appended to one played session's recap appeared on
+    the live page after a manual dispatch;
+  - the revert removed it after the next dispatch;
+  - both runs updated exactly one page, and the report gave the portal
+    deploy's real result (success);
+  - done on pins `058f9d4` and `38202e4`.
+- **The gate exits early on a DM-only edit:**
+  - after a commit that only added a line inside a `[!secret]` callout, the
+    run printed `gate: nothing to do; exiting`;
+  - `generate` and `finish` were skipped and nothing was posted;
+  - its revert exited early too (pin `3087e9e`).
+- **`requeue: sessions`** republished all 58 sessions, content `main` didn't
+  move, and every `lastUpdated` was unchanged.
+- **A simulated usage-limit stop:** `requeue: kind:index` with
+  `simulate: usage-limit-auditor`.
+  - The stopped run "regenerated" the landing page, pushed it mid-run, and
+    stopped at the auditor ("pending sources are carried over"). State
+    `main` showed the pending source and its run.
+  - The next run opened the gate on `pending` and skipped generation. It
+    audited the carry-over first ("audited 1 (1 carried over)") and
+    published it.
+- **An off run from a vault branch writes nothing:**
+  - a `direct` dispatch from a throwaway branch was refused by the input
+    check;
+  - an `off` dispatch from it, with an invented recap edit and
+    `requeue: kind:index`, would have updated one page and generated one
+    source;
+  - it pushed nothing: the content and state heads were unchanged, no
+    branches were created, and the live page was untouched;
+  - it posted a report marked as off mode;
+  - the branch was deleted.
+- **The report issue receives comments:** the first run created and pinned
+  issue #1, and every run that did anything commented on it.
+- **The CLI auth spike passed:** `claude -p` with the OAuth token, 1 turn,
+  output kept off the log.
+- **The sync log contains no vault paths or content:**
+  - every downloaded log (17 runs) was searched for all 548 vault note
+    titles, aliases, and folder paths;
+  - the only hits were generic: `/home/runner`, the runner image's Readme, a
+    `kind:index` input, and the sync's own `sessions:` label;
+  - this search found that `actions/checkout` logged the vault's latest
+    commit subject, so the raw vault is now fetched with `git`;
+  - on the final pin, the vault's commit subject is not in the log.
+- CI and the deploy passed on every M4 commit to portal `main`.
+
+### Review
+
+Three rounds of independent review (Opus, medium effort), with probes on
+copies of the fixture vault and bare git remotes:
+
+1. **Round 1:** nothing blocking for M4. Fixed:
+   - a takedown by force-push, or inside a merge, was re-created;
+   - hand-deleted notes would be regenerated in M5;
+   - a held published note was queued again every night;
+   - stub usage would skew M5's estimates;
+   - usage limits were read from the model's own reply;
+   - paid pending sources were discarded on any new reason;
+   - a failed deploy lookup stopped the report;
+   - write keys were on disk while install scripts ran;
+   - `run.json` decided the mode, and lived next to the sanitized view;
+   - renames failed on stale raw hashes;
+   - smaller items: error codes, two `REVERTIBLE` lists, an optional
+     `--raw`, no SIGKILL.
+
+   Hand edits being overwritten is documented, not fixed (below).
+2. **Round 2:** nothing blocking. Fixed:
+   - a restoring ruling was lost if the run stopped early;
+   - a stale local clone looked like a force-push and took pages down (a
+     regression from round 1);
+   - the sanitized rename fallback could take a raw-text match;
+   - an older sync deletion could excuse a newer hand one;
+   - a superseded deploy was reported as cancelled;
+   - stale holds stayed open.
+3. **Round 3:** nothing blocking. Fixed:
+   - a sync deletion merged with a merge commit read as a hand deletion (a
+     regression from round 2);
+   - a stale `changed` reason survived a cleared hold;
+   - a deploy that only ever ended cancelled timed out.
+
+   Documented: how to merge `sync/local`, and what
+   `content-behind-last-run` means.
+
+### Findings
+
+- **Hand deletions need history, not just a list.** Comparing the manifest
+  with content `main` alone can't tell a takedown from a page the sync
+  itself removed, or from a page whose push failed. So:
+  - every sync commit carries a `Portal-Sync-Run` trailer;
+  - the state records content `main`'s commit at the end of each run;
+  - a page counts as hand-deleted if it was there at that commit and the
+    newest deletion since then has no trailer;
+  - one-parent commits are read before merge entries, since a merge's own
+    entry is newer than the commit that made the deletion;
+  - a rewritten history fails closed.
+
+  The content checkout needs `fetch-depth: 0`.
+- **Only deletions stick.** The sync recompiles every page from the state's
+  sources, so a hand edit to content `main` is overwritten by the next run.
+  README and SPEC §7 say to delete instead.
+- **`actions/checkout` logs the commit subject** ("HEAD is now at …"). For
+  the vault that can name a note, so the vault is fetched with `git`. The
+  state and content checkouts still log their HEAD subject. Those are the
+  sync's own counts-only messages, except after a DM's hand commit to
+  content. Keep takedown commit messages generic.
+- **YAML reads a bare `off` as false.** The caller's `options: [direct, off]`
+  made GitHub refuse `off` (HTTP 422). The options are quoted now.
+- **No environment can guard the vault's keys.** A job that calls a
+  reusable workflow can't name an environment. So the vault's secrets stay
+  repo-level, and the `main`-only rule for publishing runs is `sync.yml`'s
+  own input check. A vault branch could change the caller's pin, but only
+  the DM pushes to the vault.
+- **`npm ci --ignore-scripts` is enough.** The only lockfile package with an
+  install script is `fsevents` (macOS, optional). sharp and esbuild use
+  prebuilt optional packages.
+- **The build is fast:** the preflight `astro build` of 59 pages takes about
+  a second. A whole sync run takes 25–60 seconds of runner time, plus up to
+  10 minutes of waiting for the deploy on nights that publish.
+- **GitHub returned an HTTP 500 on one dispatch.** Retrying worked. The
+  report is the place to look when a scheduled run seems missing.
+- **The real vault, through the pipeline:**
+  - 263 notes, 58 session pages, 59 compiled pages, 0 held;
+  - 202 entity notes waiting on the queue for M5;
+  - the landing page went through the stub round trip unchanged.
+
 ## Proposed spec changes
 
 None open.
+
+### Folded in from M4 (2026-11-30)
+
+All of these went into SPEC.md (§2, §4.3, §4.4, §5.7, §5.11, §5.12, §5.13,
+§7) when M4 closed, with a dated note in §2.
+
+1. **§4.4 (layout):**
+   - checkouts are siblings of `$GITHUB_WORKSPACE` (`actions/checkout`
+     writes nowhere else);
+   - `work/` and `sanitized/` are siblings under `$RUNNER_TEMP`;
+   - the raw vault is fetched with `git`;
+   - the orchestrator's three phases, with the raw-vault and mode checks.
+2. **§4.3 (inputs and keys):**
+   - the `simulate` and `cli_spike` test hooks;
+   - `off` only from branches other than `main`, and `portal_ref` a full
+     SHA;
+   - no environment can guard the vault's keys;
+   - dependencies install before any key is on disk.
+3. **§5.7 (state and queue):**
+   - `pending.json`, and what `state.json` holds;
+   - the fuller gate;
+   - queue persistence, and `excluded` "not a page" entries;
+   - rename detection;
+   - `held_hash`;
+   - pending sources survive new reasons, except a ruling that names the
+     note.
+4. **§5.12, §7 (hand deletions):**
+   - the trailer, the baseline commit, and failing closed;
+   - `hand_deleted` notes stay off the queue until a ruling names them;
+   - the landing page is always re-created;
+   - hand edits are overwritten.
+5. **§5.11 (report):** off-mode runs report too, and a run that pushed
+   content waits for the deploy's result.
+6. **§5.13 (local mode):** refuses clones not at `origin/main`, and
+   `sync/local` is merged by fast-forward or a plain merge.
+
 
 ### Folded in from M3 (2026-11-30)
 
@@ -765,43 +1035,53 @@ Each note below was handled in M3 (see that section).
 
 ### M4
 
-- **Commit the Portal Policy.** At M3's close it is in the vault's working
-  tree only. The sync reads committed `main`.
-- **Use the library functions.** `compileSources` and `checkPages` return
-  per-page results; the CLIs exit 1 whenever anything is held, and print
-  note names only with `--verbose`.
-- **Reverting is narrow.** `compileSources` keeps a page's last compiled
-  version (`reverted: true`) only for formatting failures and for notes
-  passed in `exclude` that the manifest still publishes. `exclude` means
-  "held this run, keep the old copy"; to take a page down, change its
-  manifest status. A page whose slug changes in the same run that it fails is
-  dropped; keeping it at its old slug would need the old slug from state.
-  Reverted pages are in `pages`, so a failing `checkPages` result on one
-  must drop it. Never pass a note held for a possible leak in `exclude`,
-  because `exclude` reverts.
-- **Vault secrets are repo-level.** Consider moving `CONTENT_WRITE_KEY`,
-  `STATE_WRITE_KEY`, and `CLAUDE_CODE_OAUTH_TOKEN` into a vault environment
-  that allows `main` only, so `off`-mode runs from vault branches can't push.
-  `off` mode writes nothing anyway, but this would make that enforced rather
-  than a matter of convention. That needs a caller design that passes secrets
-  through to the reusable workflow while still allowing branch runs in `off`
-  mode.
-- **`sync-local` drops a page that fails a check** instead of reverting it.
-  The pipeline needs `held.json`, reverting for formatting failures, and
-  `state.json`.
-- **The state repo's landing page source** is the hand-written welcome page,
-  under the key `Home`. `sync-local` refuses a run that would remove the
-  landing page. The sync should keep that guard.
-- **Session publisher manifest entries** carry `sanitized_hash`,
-  `raw_hash`, and `decided_at`. Sessions that stop publishing lose their
-  entry and their source. M4's queue reads these.
-- **GitHub Free private repos have no branch protection** (§4.1). The state
-  repo's write key can push to any branch of the state repo.
-- **The `content-read` environment records a deployment** on every build job.
-  That's harmless, but the repo's Deployments list gets noisy.
+Each note below was handled in M4 (see that section), except where it says
+otherwise.
+
+- **Commit the Portal Policy:** committed by the DM before M4 ran.
+- **Use the library functions:** the orchestrator calls `compileSources`
+  and `checkPages` directly.
+- **Reverting is narrow:** `compileAndCheck` reverts formatting failures and
+  drops everything else, and drops a reverted page that fails again.
+- **Vault secrets are repo-level:** kept so, because a caller job can't name
+  an environment. See M4 Findings.
+- **`sync-local` drops failing pages:** it now runs the full pipeline, with
+  held items and reverting.
+- **The landing page guard** is kept (`landing-page-removed`).
+- **GitHub Free private repos have no branch protection:** unchanged. The
+  state write key can push to any state branch.
+- **The `content-read` environment records a deployment** on every build:
+  unchanged, and harmless.
 
 ### M5
 
+- **The generator replaces the stub** (`stubGenerator` in
+  `scripts/lib/claude.mjs`, `generator: 'stub'` in `run.json`). It must
+  accept every eligible item, so the gate then opens whenever entity notes
+  wait. That's expected during the bootstrap.
+- **Budget defaults are placeholders** (`scripts/lib/budget.mjs`: 1M tokens,
+  40% for the auditor, 60k and 40k per item). Measure and set them.
+  `tokensUsed` counts input, output, and cache-creation tokens; check that
+  against how the subscription limit counts.
+- **Usage-limit detection** (`isUsageLimit`) matches the CLI's "Claude AI
+  usage limit reached" result, HTTP 429, and stderr. Confirm against a real
+  limit.
+- **The generator is granted `$RUNNER_TEMP/sanitized`**, never `work/`.
+  `sync-local` still writes the sanitized view inside its output folder; give
+  it the same split before Claude runs locally.
+- **An old copy kept for a formatting failure isn't checked for hidden
+  names**, because full mode doesn't have the hidden-name and real-name
+  checks yet. Add them before any generated page can be reverted (review
+  round 1, finding 10).
+- **PR mode and hand deletions.** A squash merge's message may drop the
+  `Portal-Sync-Run` trailer, which would make the sync's own removals look
+  like hand deletions. Design PR mode around merge commits, or keep the
+  trailer in the PR title and body (review round 1, finding 14).
+- **Rulings on hand-deleted notes.** Any ruling that names a hand-deleted
+  note restores it to the queue. Once `exclude` is parsed, an `exclude`
+  ruling should keep it down instead (review round 2, finding 4).
+- **Hand-deleted session pages** can only be restored by editing the state
+  manifest (README). Consider a ruling for it.
 - **"Known" by name alone.** `check.mjs` (registry title check) and
   `compile.mjs` (the bare-link rule) still ask `registry.has(name)`, which
   is true when any note has that name. The hidden-name check, and those two,

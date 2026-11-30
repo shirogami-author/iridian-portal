@@ -80,7 +80,13 @@ npm run dev                                  # http://localhost:4321/iridian-por
 ```
 
 `npm run compile` and `npm run check` run `scripts/compile.mjs` and
-`scripts/check.mjs`; each prints its flags when run without them. The build
+`scripts/check.mjs`; each prints its flags when run without them.
+`npm run sync` is the nightly orchestrator (`scripts/sync.mjs prepare |
+generate | finish | spike`, run by `.github/workflows/sync.yml` in the
+vault's context), and `npm run sync-local` runs the same phases locally.
+Running the sync with `--preflight` stages real pages into the git-ignored
+`src/content/docs/` and `dist/`; run `npm run build:fixture` again before
+the site tests. The build
 runs the content guard first (`src/integrations/content-guard.mjs`); set
 `PORTAL_GUARD_VERBOSE=1` to list failing files locally.
 
