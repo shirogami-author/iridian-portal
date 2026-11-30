@@ -86,3 +86,18 @@ export async function fakeVault(filesByPath) {
 	const folders = [...new Set(files.flatMap((f) => f.rel.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/'))))];
 	return { files, notes, folders };
 }
+
+/**
+ * A fake `claude` executable (test/fake-claude.mjs behind a shell wrapper),
+ * for running the generator without Claude. Steer it with the FAKE_CLAUDE
+ * environment variable.
+ */
+export async function fakeClaudeBin() {
+	const { chmod, mkdtemp, writeFile } = await import('node:fs/promises');
+	const os = await import('node:os');
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'portal-fake-claude-'));
+	const bin = path.join(dir, 'claude');
+	await writeFile(bin, `#!/bin/sh\nexec "${process.execPath}" "${path.join(root, 'test', 'fake-claude.mjs')}" "$@"\n`);
+	await chmod(bin, 0o755);
+	return bin;
+}

@@ -4,29 +4,44 @@
 //
 //   node scripts/check.mjs --sources <dir> --manifest <file> \
 //     --registry <file> --vault-names <file> --vault-folders <file> \
-//     [--mode generator|full] [--report <file>] [--verbose]
+//     [--mode generator|full] [--hidden-names <file> --real-names <file>] \
+//     [--report <file>] [--verbose]
 //
 // The sources are compiled in memory (scripts/compile.mjs), then checked:
 //
-// | Check     | Fails when |
-// | --------- | ---------- |
-// | schema    | frontmatter doesn't match; unknown category; page in the wrong folder or slug; two pages share a title or alias |
-// | structure | a DM-only marker, raw `[[`, callout, tag, vault path, or disallowed HTML survives |
-// | links     | a bare link targets a non-registry name; an internal link or anchor doesn't resolve; an external link |
-// | registry  | a title contains a vault name that isn't a registry name; an alias isn't a registry name |
+// | Check        | Fails when |
+// | ------------ | ---------- |
+// | schema       | frontmatter doesn't match; unknown category; page in the wrong folder or slug; two pages share a title or alias |
+// | structure    | a DM-only marker, raw `[[`, callout, tag, vault path, or disallowed HTML survives |
+// | links        | a bare link targets a non-registry name; an internal link or anchor doesn't resolve; an external link |
+// | registry     | a title contains a hidden vault name and isn't registered for its note; an alias isn't registered for its note |
+// | hidden names | (full mode) a hidden-name entry appears as whole words on a non-recap page |
+// | real names   | (full mode) a real-name entry appears as whole words on any page |
 //
-// Generator mode (the mode the generator may run, SPEC §5.8) runs exactly
-// these. Full mode adds the hidden-name and real-name checks, which arrive in
-// M5; until then the two modes run the same checks. Deterministic pages
-// (verbatim recaps) are exempt from the registry checks.
+// Warnings don't hold a page. They go to the report (and, from M6, the
+// auditor's evidence): capitalized proper-noun phrases on generated pages
+// that are neither registry names nor in a cited clause
+// (`warning:proper-noun`), and hidden names that are also registered for
+// another note (`warning:shared-name`).
 //
-// `--vault-names` is a JSON list of vault note titles and aliases; in
-// generator mode it must come from the sanitized view only. `--vault-folders`
-// is a JSON list of vault folder paths, for the vault-path check. Both are
-// required (an empty list is allowed), so neither check is skipped silently.
+// Generator mode (the mode the generator may run, SPEC §5.8) runs schema,
+// structure, links, and registry only. Full mode adds the hidden-name and
+// real-name checks; it runs only after the generator has exited, since those
+// lists would show it the hidden names (SPEC §5.9). Deterministic pages
+// (verbatim recaps) are exempt from the registry and hidden-name checks, but
+// not from the real-name check.
 //
-// Prints counts only, unless run with --verbose. The generator runs it with
-// --verbose so it can fix its own pages; that output stays private.
+// `--vault-names` is a JSON list of vault note titles and aliases (strings,
+// or `{ name, note }`); in generator mode it must come from the sanitized
+// view only. `--vault-folders` is a JSON list of vault folder paths, for the
+// vault-path check (empty in generator mode). Both are required (an empty
+// list is allowed), so neither check is skipped silently. Full mode also
+// requires `--hidden-names` (`{ names: [{ name, note }] }`) and
+// `--real-names` (`{ names: [...] }`).
+//
+// Prints counts only, unless run with --verbose. The generator's check
+// (scripts/generator-check.mjs) prints details for its own pages; that
+// output stays private.
 
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -38,10 +53,152 @@ import { collectHeadings, compileSources, quietErrors, readJson, readSources, to
 import { loadRegistry, normalizeName } from './lib/names.mjs';
 
 export const MODES = ['generator', 'full'];
-export const CHECKS = { generator: ['schema', 'structure', 'links', 'registry'], full: ['schema', 'structure', 'links', 'registry'] };
+export const CHECKS = { generator: ['schema', 'structure', 'links', 'registry'], full: ['schema', 'structure', 'links', 'registry', 'hidden-names', 'real-names'] };
 
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const words = (name) => normalizeName(name).split(' ').filter(Boolean);
+// Hyphens split words, on both sides: "Vex-sworn" holds the name "Vex", and a
+// hyphenated name matches its words written apart.
+const WORD = /[\p{L}\p{N}][\p{L}\p{N}\p{M}'’ʼ]*/gu;
+const ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', shy: '', zwj: '', zwnj: '' };
+
+/**
+ * Text as a reader sees it, for name matching (SPEC §5.9): entities
+ * decoded, the allowed inline tags and backslash escapes removed (a tag is
+ * a word break), and emphasis markers dropped, so `Mae*lis*`, `Mael&#105;s`, and
+ * `Maelis<br>Corrow` all read as the name.
+ */
+export function readerText(text) {
+	return String(text)
+		.replace(/&#x([0-9a-f]+);?/gi, (_, h) => String.fromCodePoint(parseInt(h, 16)))
+		.replace(/&#(\d+);?/g, (_, d) => String.fromCodePoint(Number(d)))
+		.replace(/&([a-z]+);/gi, (m, n) => ENTITY[n.toLowerCase()] ?? m)
+		// Only the guard's allowed tags (no attributes) can render; anything
+		// else in angle brackets is visible text (an escaped `\<…>`, code).
+		.replace(/<\/?(?:br|hr|sup|sub|kbd|mark)\s*\/?>/gi, ' ')
+		.replace(/[<>]/g, ' ')
+		.replace(/[\p{Cf}\u034F]/gu, '\u0000')
+		.replace(/[*_~\\`]/g, '\u0000');
+}
+
+/**
+ * The words of a text in the two ways a reader may see them: with markup
+ * characters and invisible characters dropped (`Mae*lis*` is "Maelis"), and
+ * with them as spaces (`Maelis_Corrow` shows both words). The name checks
+ * count a hit in either.
+ */
+export function readerWordLists(text) {
+	const marked = readerText(text);
+	const words = (t) => [...t.matchAll(WORD)].map((m) => normWord(m[0])).filter(Boolean);
+	const joined = words(marked.replace(/\u0000/g, ''));
+	const apart = words(marked.replace(/\u0000/g, ' '));
+	return joined.join(' ') === apart.join(' ') ? [joined] : [joined, apart];
+}
+
+/** One word as names are matched: normalized, with a possessive `'s` or `'` dropped. */
+const normWord = (w) => normalizeName(w.replace(/['’ʼ](?:s)?$/i, ''));
+
+/** The words of a text, normalized for name matching (markup dropped). */
+export function textWords(text) {
+	return readerWordLists(text)[0];
+}
+
+/** A name's words as `textWords` would see them, without a leading "The". */
+const nameKey = (name) => {
+	const key = textWords(name);
+	return key[0] === 'the' && key.length > 1 ? key.slice(1) : key;
+};
+
+/**
+ * Index name entries by their first word, so a page is scanned once.
+ * `entries` are `{ name, ...rest }`; returns a matcher that yields every
+ * occurrence `{ entry, start, end }` of an entry's words, in order and
+ * whole, in a word list.
+ */
+export function nameMatcher(entries) {
+	const byFirst = new Map();
+	for (const entry of entries) {
+		const key = nameKey(entry.name);
+		if (key.length === 0) continue;
+		if (!byFirst.has(key[0])) byFirst.set(key[0], []);
+		byFirst.get(key[0]).push({ entry, key });
+	}
+	return (list) => {
+		const hits = [];
+		for (let i = 0; i < list.length; i += 1) {
+			for (const { entry, key } of byFirst.get(list[i]) ?? []) {
+				if (i + key.length <= list.length && key.every((w, k) => list[i + k] === w)) hits.push({ entry, start: i, end: i + key.length });
+			}
+		}
+		return hits;
+	};
+}
+
+/** A compiled page's text for name matching: frontmatter values and body, without link destinations. */
+function pageText(text) {
+	return (
+		String(text)
+			.replace(/\]\([^)\n]*\)/g, '] ')
+			.replace(/^lastUpdated:.*$/m, '')
+			// A region is slug-shaped (`saltglass-coast/old-town`); hyphens
+			// split words anyway, and so do slashes.
+			.replace(/^region:.*$/m, (line) => line.replace(/\//g, ' '))
+	);
+}
+
+// Capitalized words that start sentences or aren't names.
+const NOT_NAMES = new Set([
+	'i', "i'm", "i'd", "i've", "i'll", 'a', 'an', 'the', 'and', 'but', 'or', 'so', 'if', 'in', 'on', 'at', 'to', 'of', 'for', 'by', 'with', 'from', 'as',
+	'after', 'before', 'when', 'while', 'then', 'there', 'their', 'they', 'he', 'she', 'it', 'his', 'her', 'its', 'we', 'our', 'you', 'this', 'that',
+	'these', 'those', 'one', 'some', 'no', 'not', 'yes', 'within', 'during', 'inside', 'outside', 'beyond', 'under', 'over', 'through', 'across',
+	'against', 'among', 'since', 'until', 'where', 'later', 'soon', 'now', 'once', 'here', 'eventually', 'finally', 'meanwhile', 'together', 'both',
+	'each', 'every', 'all', 'many', 'most', 'few', 'several', 'despite', 'although', 'though', 'because', 'unlike', 'like', 'upon', 'into', 'onto',
+	'about', 'around', 'near', 'between', 'behind', 'without', 'also', 'still', 'only', 'even', 'just', 'what', 'who', 'whose', 'which', 'how', 'why',
+]);
+const CONNECTORS = new Set(['of', 'the', 'de', 'du', 'von', 'van', 'and']);
+const MAX_PROPER_NOUN_WARNINGS = 20;
+
+/**
+ * Proper-noun warnings for a generated page (SPEC §5.9): capitalized phrases
+ * in the body that are neither registry names nor in a cited clause (a
+ * sentence or list item that links to a session page). Headings, code, and
+ * a single capitalized word at the start of a sentence are skipped.
+ */
+export function properNouns(body, registry) {
+	const found = new Set();
+	const prose = stripCodeSpans(body);
+	for (const rawLine of prose.split('\n')) {
+		if (/^\s*(?:#{1,6}\s|:{3,}|\|?\s*:?-{3,})/.test(rawLine)) continue;
+		const line = rawLine.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, '').replace(/^\s*>\s?/, '');
+		for (const unit of line.split(/(?<=[.!?;:])\s+/)) {
+			if (new RegExp(`\\]\\(${escapeRegExp(BASE)}/sessions/`).test(unit)) continue;
+			const text = unit.replace(/\]\([^)\n]*\)/g, ']').replace(/[[\]*_`]/g, '');
+			const tokens = [...text.matchAll(WORD)].map((m) => ({ word: m[0], index: m.index }));
+			for (let i = 0; i < tokens.length; i += 1) {
+				if (!/^\p{Lu}/u.test(tokens[i].word)) continue;
+				let j = i + 1;
+				while (j < tokens.length && (/^\p{Lu}/u.test(tokens[j].word) || (CONNECTORS.has(tokens[j].word.toLowerCase()) && j + 1 < tokens.length && /^\p{Lu}/u.test(tokens[j + 1].word)))) j += 1;
+				let run = tokens.slice(i, j).map((t) => t.word);
+				while (run.length > 0 && NOT_NAMES.has(run[0].toLowerCase())) run = run.slice(1);
+				const atStart = i === 0 || /[.!?]\s*$/.test(text.slice(0, tokens[i].index).trimEnd().slice(-1));
+				i = j - 1;
+				if (run.length === 0 || (run.length === 1 && atStart)) continue;
+				const phrase = run.join(' ').replace(/['’ʼ]s$/i, '');
+				if (registry.has(phrase) || registry.isStructural(phrase)) continue;
+				found.add(phrase);
+				if (found.size >= MAX_PROPER_NOUN_WARNINGS) return [...found];
+			}
+		}
+	}
+	return [...found];
+}
+
+/** Body text without fenced code and code spans. */
+function stripCodeSpans(body) {
+	return String(body)
+		.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, '')
+		.replace(/`+[^`\n]*`+/g, '');
+}
 
 /** True if the word sequence `needle` appears in `haystack`. */
 function containsWords(haystack, needle) {
@@ -62,17 +219,27 @@ const headingIds = (body) => new Set(collectHeadings(body.split('\n')).values())
  * @param {{ note: string, slug: string, text: string }[]} options.pages
  * @param {Record<string, object>} options.manifest
  * @param {ReturnType<typeof loadRegistry>} options.registry
- * @param {string[]} options.vaultNames  vault note titles and aliases (required: an
- *   empty list must be passed explicitly, so the registry check can't be
+ * @param {(string | { name: string, note: string })[]} options.vaultNames
+ *   vault note titles and aliases, with their notes where known (required:
+ *   an empty list must be passed explicitly, so the registry check can't be
  *   skipped by accident)
  * @param {string[]} options.vaultFolders  vault folder paths (required, likewise)
  * @param {'generator' | 'full'} [options.mode]
+ * @param {{ name: string, note: string }[]} [options.hidden]  the hidden-name
+ *   list (required in full mode)
+ * @param {string[]} [options.realNames]  the real-name list (required in full mode)
+ * @param {Map<string, object[]>} [options.warnings]  filled with warnings per note
  * @returns {Map<string, { code: string, detail: string }[]>} note → issues (every page has an entry)
  */
-export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders, mode = 'generator' }) {
+export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders, mode = 'generator', hidden, realNames, warnings = new Map() }) {
 	if (!MODES.includes(mode)) throw new Error(`unknown mode: ${mode}`);
 	if (!Array.isArray(vaultNames) || !Array.isArray(vaultFolders)) throw new Error('vaultNames and vaultFolders are required');
+	if (mode === 'full' && (!Array.isArray(hidden) || !Array.isArray(realNames))) throw new Error('full mode needs the hidden-name and real-name lists');
 	const results = new Map(pages.map((p) => [p.note, []]));
+	const warn = (note, code, detail) => {
+		if (!warnings.has(note)) warnings.set(note, []);
+		if (!warnings.get(note).some((w) => w.code === code && w.detail === detail)) warnings.get(note).push({ code, detail });
+	};
 	const parsed = new Map();
 
 	for (const page of pages) {
@@ -133,20 +300,59 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
 		}
 	}
 
-	// Registry: titles and aliases (SPEC §3.4).
-	const hidden = vaultNames
-		.filter((n) => typeof n === 'string' && n.trim() && !registry.has(n) && !registry.isStructural(n))
-		.map(words);
+	// Registry: titles and aliases (SPEC §3.4), note by note. A name the
+	// party knows for one note doesn't make it known for another, so a title
+	// passes if it's registered for this page's note, or contains no hidden
+	// vault name. Plain-string vault names (no note) count by name alone.
+	const entries = vaultNames.filter((v) => (typeof v === 'string' ? v.trim() : v?.name?.trim())).map((v) => (typeof v === 'string' ? { name: v, note: null } : v));
+	const hiddenish = entries
+		.filter((e) => !registry.isStructural(e.name) && !(e.note ? registry.knownFor(e.name, e.note) : registry.has(e.name)))
+		.map((e) => words(e.name));
+	const registeredFor = (name, note) => registry.knownFor(name, note);
 	for (const page of pages) {
 		if (manifest[page.note]?.status === 'deterministic') continue;
 		const { data } = parsed.get(page.note);
 		if (!data) continue;
-		if (typeof data.title === 'string' && !registry.has(data.title)) {
+		if (typeof data.title === 'string' && !registeredFor(data.title, page.note)) {
 			const titleWords = words(data.title);
-			if (hidden.some((h) => containsWords(titleWords, h))) results.get(page.note).push({ code: 'registry:title', detail: data.title });
+			if (hiddenish.some((h) => containsWords(titleWords, h))) results.get(page.note).push({ code: 'registry:title', detail: data.title });
 		}
 		for (const alias of Array.isArray(data.aliases) ? data.aliases : []) {
-			if (typeof alias === 'string' && !registry.has(alias)) results.get(page.note).push({ code: 'registry:alias', detail: alias });
+			if (typeof alias === 'string' && !registeredFor(alias, page.note)) results.get(page.note).push({ code: 'registry:alias', detail: alias });
+		}
+	}
+
+	if (mode === 'full') {
+		// Hidden names (SPEC §5.9): any hidden entry, as whole words, on a
+		// non-recap page. A hidden name that the party knows for another note
+		// is only a warning on other notes' pages: the words are known, and
+		// which note they mean is for the auditor. On the hidden note's own
+		// page it always holds.
+		// A hidden name inside a registered name of the same note (the first
+		// name inside a known full name) is that registered name, not a hit.
+		const hiddenMatch = nameMatcher(hidden.filter((h) => typeof h?.name === 'string'));
+		const registeredMatch = nameMatcher(registry.entries.filter((e) => typeof e.name === 'string' && e.note));
+		const realMatch = nameMatcher(realNames.filter((n) => typeof n === 'string').map((name) => ({ name })));
+		for (const page of pages) {
+			const lists = readerWordLists(pageText(page.text));
+			// Real names (SPEC §5.9): any page, recaps included. The detail
+			// stays empty: issue details reach the report and the logs' counts.
+			if (lists.some((list) => realMatch(list).length > 0)) results.get(page.note).push({ code: 'names:real', detail: '' });
+			if (manifest[page.note]?.status === 'deterministic') continue;
+			const hits = lists.flatMap((list) => {
+				const registered = registeredMatch(list);
+				return hiddenMatch(list).filter((hit) => !registered.some((r) => r.entry.note === hit.entry.note && r.start <= hit.start && r.end >= hit.end));
+			});
+			const flagged = new Set();
+			for (const hit of hits) {
+				const { entry } = hit;
+				if (flagged.has(entry)) continue;
+				flagged.add(entry);
+				if (registry.has(entry.name) && entry.note !== page.note) {
+					if (!registry.notesFor(entry.name).has(page.note)) warn(page.note, 'warning:shared-name', entry.name);
+				} else results.get(page.note).push({ code: 'names:hidden', detail: entry.name, note: entry.note, ...(hidden.some((h) => h.dm && normalizeName(h.name) === normalizeName(entry.name)) ? { dm: true } : {}) });
+			}
+			for (const phrase of properNouns(parsed.get(page.note).body ?? '', registry)) warn(page.note, 'warning:proper-noun', phrase);
 		}
 	}
 
@@ -157,9 +363,10 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
  * Compile sources in memory and check them. Returns every source's issues,
  * compile failures included: `{ results: Map(note → issues), pages }`.
  */
-export function checkSources({ sources, manifest, registry, vaultNames, vaultFolders, mode = 'generator', today = todayUtc() }) {
-	const { pages, failures } = compileSources({ sources, manifest, registry, today });
-	const results = checkPages({ pages, manifest, registry, vaultNames, vaultFolders, mode });
+export function checkSources({ sources, manifest, registry, vaultNames, vaultFolders, mode = 'generator', hidden, realNames, warnings, today = todayUtc() }) {
+	const noteTitles = vaultNames.filter((v) => v && typeof v === 'object' && v.name === v.note).map((v) => v.note);
+	const { pages, failures } = compileSources({ sources, manifest, registry, today, noteTitles });
+	const results = checkPages({ pages, manifest, registry, vaultNames, vaultFolders, mode, hidden, realNames, warnings });
 	for (const failure of failures) results.set(failure.note, [...(results.get(failure.note) ?? []), ...failure.issues]);
 	return { results, pages };
 }
@@ -181,13 +388,15 @@ async function main() {
 			'vault-names': { type: 'string' },
 			'vault-folders': { type: 'string' },
 			mode: { type: 'string', default: 'generator' },
+			'hidden-names': { type: 'string' },
+			'real-names': { type: 'string' },
 			report: { type: 'string' },
 			verbose: { type: 'boolean', default: false },
 		},
 	});
-	const required = ['sources', 'manifest', 'registry', 'vault-names', 'vault-folders'];
+	const required = ['sources', 'manifest', 'registry', 'vault-names', 'vault-folders', ...(values.mode === 'full' ? ['hidden-names', 'real-names'] : [])];
 	if (required.some((k) => !values[k]) || !MODES.includes(values.mode)) {
-		console.error('usage: check.mjs --sources <dir> --manifest <file> --registry <file> --vault-names <file> --vault-folders <file> [--mode generator|full] [--report <file>] [--verbose]');
+		console.error('usage: check.mjs --sources <dir> --manifest <file> --registry <file> --vault-names <file> --vault-folders <file> [--mode generator|full] [--hidden-names <file> --real-names <file>] [--report <file>] [--verbose]');
 		process.exit(1);
 	}
 	const list = async (file) => {
@@ -203,6 +412,7 @@ async function main() {
 		vaultNames: await list(values['vault-names']),
 		vaultFolders: await list(values['vault-folders']),
 		mode: values.mode,
+		...(values.mode === 'full' ? { hidden: await list(values['hidden-names']), realNames: await list(values['real-names']) } : {}),
 	});
 	const held = [...results].filter(([, issues]) => issues.length > 0);
 	if (values.report) {

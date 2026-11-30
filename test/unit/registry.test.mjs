@@ -102,11 +102,14 @@ test('the fixture vault: registered names, by source', async () => {
 			['Captain Orla Venn', 'Orla Venn', 'recap'],
 			['Compact', 'The Saltglass Compact', 'recap'],
 			['Gilded Hand', 'The Gilded Hand', 'recap'],
+			['Grey Fleet', null, 'policy'],
+			['Harbor Letter', 'Harbor Letter', 'handout'],
 			['Harrowgate', 'Harrowgate', 'recap'],
 			['Mistress of the Grey Fleet', 'Orla Venn', 'policy'],
 			['Orla', 'Orla Venn', 'recap'],
 			['Orla Venn', 'Orla Venn', 'recap'],
 			['Sunstone Amulet', 'Sunstone Amulet', 'recap'],
+			['Tam', 'Tamsin Reed', 'policy'],
 			['Tamsin', 'Tamsin Reed', 'recap'],
 			['The Brass Lantern', 'The Brass Lantern', 'recap'],
 			['The Lantern Company', 'The Lantern Company', 'recap'],
@@ -153,8 +156,11 @@ test('finalize drops DM Notes names, lists hidden and real names, and the review
 	const built = buildRegistry(await sanitized(vault));
 	// A recap label that happens to be a DM Notes title is never registered.
 	built.names.push({ name: 'Hidden Thread', note: null, source: 'recap' });
-	const done = finalizeRegistry({ registry: built, vault });
+	const done = finalizeRegistry({ registry: built, vault, handouts: ['Harbor Letter'] });
 	assert.ok(!done.registry.names.some((n) => n.name === 'Hidden Thread'));
+	// An allowlisted handout keeps its title; without the allowlist it's dropped like any DM note.
+	assert.ok(done.registry.names.some((n) => n.name === 'Harbor Letter' && n.note === 'Harbor Letter'));
+	assert.ok(!finalizeRegistry({ registry: built, vault }).registry.names.some((n) => n.name === 'Harbor Letter'));
 	assert.equal(done.counts.dropped, 1);
 	// "Lantern Company" is the same name as the registered "The Lantern Company".
 	assert.ok(!done.hidden.some((h) => h.name === 'Lantern Company'));
@@ -162,8 +168,8 @@ test('finalize drops DM Notes names, lists hidden and real names, and the review
 	assert.deepEqual(
 		done.hidden.map((h) => `${h.name}${h.dm ? '*' : ''}`),
 		[
-			'Drowned Chapel', 'Harbor Letter*', 'Maelis Corrow', 'The Hooded Stranger', 'Minor NPCs', 'Portal Policy*', 'Silas Grimmond',
-			'Tamsin Reed', 'Hidden Thread*', 'The Hidden Thread*', 'The Saltglass Compact', 'The Gull',
+			'Drowned Chapel', 'Maelis Corrow', 'The Hooded Stranger', 'Minor NPCs', 'Portal Policy*', 'Silas Grimmond',
+			'Tamsin Reed', 'Hidden Thread*', 'The Hidden Thread*', 'The Saltglass Compact', 'Unsent Note*', 'The Gull',
 		],
 	);
 	assert.deepEqual(done.realNames, ['Casey Invented', 'Jordan Sample', 'Morgan Madeup', 'Rowan Example']);
@@ -177,7 +183,7 @@ test('finalize drops DM Notes names, lists hidden and real names, and the review
 	const expected = built.candidates.length + done.hidden.filter((h) => !h.dm).length;
 	assert.equal(parsed.known.length, expected);
 	assert.ok(parsed.known.some((k) => k.name === 'The Hooded Stranger' && k.target === 'Maelis Corrow'));
-	assert.ok(!review.includes('Harbor Letter') && !review.includes('Hidden Thread'));
+	assert.ok(!review.includes('Unsent Note') && !review.includes('Hidden Thread'));
 });
 
 test('summaries count only for sessions in the sanitized view; hidden names are per note', async () => {
@@ -199,4 +205,29 @@ test('summaries count only for sessions in the sanitized view; hidden names are 
 		['Planned Person', 'Planned Person'],
 		['Shade Keeper', 'Shade Keeper'],
 	]);
+});
+
+test('a plain known-names name belongs to the one note that has it, or to none when several share it', async () => {
+	const shared = await fakeVault({
+		'Characters/Mara the Baker.md': '---\naliases:\n  - Mara\n---\n\n# Mara the Baker\n',
+		'Characters/Maelis Corrow.md': '---\naliases:\n  - Mara\n---\n\n# Maelis Corrow\n',
+		'DM Notes/Portal Policy.md': '- known-names: Mara\n',
+	});
+	const sharedBuilt = buildRegistry(await sanitized(shared));
+	assert.deepEqual(sharedBuilt.names.map((n) => [n.name, n.note]), [['Mara', null]]);
+	// Known for neither note: both aliases stay hidden, and the checks hold them.
+	const { hidden } = finalizeRegistry({ registry: sharedBuilt, vault: shared });
+	assert.deepEqual(hidden.filter((h) => h.name === 'Mara').map((h) => h.note).sort(), ['Maelis Corrow', 'Mara the Baker']);
+});
+
+test('a plain known-names entry makes the note with that title known too', async () => {
+	const vault = await fakeVault({
+		'Organizations/Grey Fleet.md': '# Grey Fleet\n',
+		'DM Notes/Portal Policy.md': '- known-names: Grey Fleet\n',
+	});
+	const built = buildRegistry(await sanitized(vault));
+	// The one note with that name gets it.
+	assert.deepEqual(built.names.map((n) => [n.name, n.note]), [['Grey Fleet', 'Grey Fleet']]);
+	const { hidden } = finalizeRegistry({ registry: built, vault });
+	assert.ok(!hidden.some((h) => h.name === 'Grey Fleet'));
 });

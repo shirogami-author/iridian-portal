@@ -1,0 +1,7 @@
+{
+	"permissions": {
+		"defaultMode": "dontAsk",
+		"deny": ["WebFetch", "WebSearch", "Task", "Agent", "NotebookEdit"]
+	},
+	"disableAllHooks": true
+}

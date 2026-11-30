@@ -4,12 +4,12 @@
 // out again after:
 //
 //   node scripts/sync.mjs prepare  --raw <vault> --state <state> --content <content> --work <dir> \
-//        --portal-ref <sha> --mode direct|off [--sanitized <dir>] [--requeue <value>] \
+//        --portal-ref <sha> --mode pr|direct|off [--sanitized <dir>] [--requeue <value>] \
 //        [--budget <tokens>] [--simulate <value>] [--tokens-expire-on YYYY-MM-DD] \
-//        [--run-id <id>] [--run-url <url>]
-//   node scripts/sync.mjs generate --work <dir> --state <state> --raw <vault> --mode direct|off
+//        [--generator claude|stub] [--model sonnet] [--run-id <id>] [--run-url <url>]
+//   node scripts/sync.mjs generate --work <dir> --state <state> --raw <vault> --mode pr|direct|off
 //   node scripts/sync.mjs finish   --raw <vault> --state <state> --content <content> --work <dir> \
-//        --mode direct|off [--preflight]
+//        --mode pr|direct|off [--preflight]
 //   node scripts/sync.mjs spike    --work <dir> [--model sonnet]
 //
 // - prepare (steps 1–3): sanitize the raw vault into `<work>/sanitized`;
@@ -19,20 +19,26 @@
 //   and, on GitHub, `continue=true|false` to $GITHUB_OUTPUT. It writes
 //   nothing to the state or content checkouts.
 // - generate (step 4): the generator, in batches, to its share of the
-//   budget. In M4 it's a stub (scripts/lib/claude.mjs). Each finished batch's
-//   pending sources are pushed to the state repo straight away (direct mode).
-//   It refuses to run while the raw vault is on disk (`--raw` must not exist).
+//   budget: Claude (scripts/lib/generator.mjs, the /sync-portal skill), with
+//   handouts published deterministically. `--generator stub` is for tests.
+//   Each finished batch's pending sources are pushed to the state repo
+//   straight away (pr and direct modes). It refuses to run while the raw
+//   vault is on disk (`--raw` must not exist).
 //   `generate` and `finish` take `--mode` again and refuse a run.json that
 //   disagrees.
 // - finish (steps 5–11, without the M6 sweep): finalize the registry against
-//   the raw vault; check the pending sources; audit them (carried-over ones
-//   first; a stub in M4); compile and check every published source, reverting
-//   or dropping held pages; optionally run the preflight build; write and push
-//   content, then state; and write `<work>/report.md`.
+//   the raw vault; check the pending sources in full mode (hidden and real
+//   names too); audit them (carried-over ones first; a stub until M6);
+//   compile and check every published source, reverting or dropping held
+//   pages; optionally run the preflight build; write and push content, then
+//   state; and write `<work>/report.md`.
 //
-// Modes: `direct` pushes content and state to main; `off` writes and pushes
-// nothing (the compiled preview goes to `<work>/preview`); `local` (used by
-// scripts/sync-local.mjs) writes the checkouts but never commits or pushes.
+// Modes: `pr` pushes content to the rolling `sync/pending` branch, for the
+// DM to merge, and state to main; `direct` pushes both to main (refused with
+// the Claude generator until the auditor arrives in M6); `off` writes and
+// pushes nothing (the compiled preview goes to `<work>/preview`); `local`
+// (used by scripts/sync-local.mjs) writes the checkouts but never commits or
+// pushes.
 //
 // Prints counts and pass/fail lines only. Everything that names a page or a
 // vault note stays in `<work>`, which must be private.
@@ -43,26 +49,31 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { parsePage } from '../src/lib/frontmatter.mjs';
-import { INDEX_SLUG, expectedSlug } from '../src/lib/model.mjs';
+import { INDEX_SLUG } from '../src/lib/model.mjs';
 import { checkPages, countIssues } from './check.mjs';
 import { COMPILED_STATUSES, REVERTIBLE, compileSources, readCompiled, todayUtc, writeContent } from './compile.mjs';
 import { AUDITOR_MINUTES, Meter, TIME_CAP_MINUTES, estimate, parseBudget, planBudget, recordUsage } from './lib/budget.mjs';
-import { SIMULATE, UsageLimitError, authSpike, stubAuditor, stubGenerator } from './lib/claude.mjs';
-import { commitAll, deletedBySync, head, isAncestor, isRepo, push, slugsAt } from './lib/git.mjs';
+import { ClaudeError, SIMULATE, UsageLimitError, authSpike, stubAuditor, stubGenerator } from './lib/claude.mjs';
+import { MAX_ATTEMPTS, claudeGenerator, handoutSource, slugFor, withHandouts } from './lib/generator.mjs';
+import { commitAll, deleteRemoteBranch, deletedBySync, forcePushBranch, git, hasRef, head, isAncestor, isRepo, pagesAt, push, slugsAt, treeOf } from './lib/git.mjs';
+import { backstorySeed, hygieneList, hygieneMarkdown, hygieneScan } from './lib/hygiene.mjs';
 import { loadRegistry } from './lib/names.mjs';
-import { parsePolicy } from './lib/policy.mjs';
+import { parsePolicy, rulingsFor } from './lib/policy.mjs';
 import { applyRenames, batchItems, buildQueue, findHandDeletions, isEligible, linkTargets, parseRequeue, policyChanges } from './lib/queue.mjs';
 import { expiryWarning, renderReport } from './lib/report.mjs';
 import { PENDING_PATHS, RUN_HISTORY, loadStateRepo, writePending, writeStateRepo } from './lib/state.mjs';
-import { HOME, VaultError, readVault, sha256, stringList } from './lib/vault.mjs';
-import { applySessions, publishSessions } from './publish-sessions.mjs';
+import { ENTITY_KINDS, HOME, VaultError, readVault, sha256, stringList } from './lib/vault.mjs';
+import { applySessions, publishSessions, readSanitized as readSanitizedNotes } from './publish-sessions.mjs';
 import { buildRegistry, finalizeRegistry, reviewMarkdown } from './registry.mjs';
 import { SanitizeError, sanitizeVault, writeSanitized } from './sanitize.mjs';
 
 const portalRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
-export const MODES = ['direct', 'off', 'local'];
-export const RUN_VERSION = 1;
+export const MODES = ['direct', 'pr', 'off', 'local'];
+export const GENERATORS = ['claude', 'stub'];
+export const RUN_VERSION = 2;
+/** PR mode's rolling content branch (SPEC §5.12). */
+export const PR_BRANCH = 'sync/pending';
 
 /** A sync failure. `code` is safe to print. */
 export class SyncError extends Error {
@@ -81,14 +92,12 @@ function isHero(frontmatter) {
 	return stringList(frontmatter.tags).some((t) => ['hero', 'party', 'disguise'].includes(t.toLowerCase()));
 }
 
-/** The slug a source should publish at, or null if its frontmatter can't say. */
-export function slugFor(note, text, entry) {
-	if (note === HOME || entry?.slug === INDEX_SLUG) return INDEX_SLUG;
-	try {
-		return expectedSlug(parsePage(text).data);
-	} catch {
-		return null;
-	}
+export { slugFor };
+
+/** The registry minus `DM Notes/` titles and aliases (allowlisted handouts keep their titles). */
+function withoutDmNames(built, vault, handouts) {
+	const { registry } = finalizeRegistry({ registry: built, vault, handouts });
+	return { ...built, names: registry.names };
 }
 
 const writeJson = (file, value) => writeFile(file, `${JSON.stringify(value, null, 2)}\n`);
@@ -108,8 +117,12 @@ const exists = async (p) => Boolean(await lstat(p).catch(() => null));
  *   generator is granted the sanitized view and must not see `work`.
  * @returns {Promise<object>} the run, also written to `<work>/run.json`
  */
-export async function prepare({ raw, state: stateDir, content, work, sanitized: sanitizedDir = path.join(work, 'sanitized'), toolingSha, mode = 'direct', requeue = 'none', budget, simulate = 'none', today = todayUtc(), vaultSha = null, runId = null, runUrl = null, tokensExpireOn = null, force = false, now = Date.now() }) {
+export async function prepare({ raw, state: stateDir, content, work, sanitized: sanitizedDir = path.join(work, 'sanitized'), toolingSha, mode = 'direct', generator: generatorName = 'stub', model = 'sonnet', requeue = 'none', budget, simulate = 'none', today = todayUtc(), vaultSha = null, runId = null, runUrl = null, tokensExpireOn = null, force = false, now = Date.now() }) {
 	if (!MODES.includes(mode)) throw new SyncError('bad-mode');
+	if (!GENERATORS.includes(generatorName)) throw new SyncError('bad-generator');
+	// Until the auditor arrives (M6), the DM's review of the PR is the audit,
+	// so a run with Claude may not publish straight to main (SPEC §6, M5).
+	if (mode === 'direct' && generatorName === 'claude') throw new SyncError('pr-mode-until-m6');
 	if (!SIMULATE.includes(simulate)) throw new SyncError('bad-simulate');
 	const requeueSpec = parseRequeue(requeue);
 	const budgetTokens = parseBudget(budget);
@@ -131,9 +144,12 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 	const persisted = { ...state.queue };
 	const sanitizedHash = sha256(notes.map((n) => `${n.title}\u0000${n.hash}`).join('\n'));
 	const policyRaw = vault.notes.find((n) => n.cls === 'policy');
-	const policy = policyRaw ? parsePolicy(policyRaw.text) : { lines: [] };
+	const policy = parsePolicy(policyRaw ? policyRaw.text : '');
 	const policyHash = sha256(policy.lines.join('\n'));
-	const policyLines = policy.lines.filter((l) => !/^[-*+][ \t]+real-names[ \t]*:/i.test(l));
+	// Real names stay out of the state; everything else is diffed run to run.
+	const policyLines = policy.lines.filter((_, i) => policy.types[i] !== 'real-names');
+	// The generator's copy of the Policy, as the sanitized view carries it.
+	const sanitizedPolicy = parsePolicy(notes.find((n) => n.data.kind === 'policy')?.body ?? '');
 
 	// Content main as it is now, not as the last state push says.
 	const previous = await readCompiled(content);
@@ -177,6 +193,48 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 		delete persisted[note];
 	}
 
+	// Policy rulings: `exclude` (SPEC §5.11, §7). An excluded note has no
+	// page and never reaches the generator; when its ruling goes, it's
+	// decided again from scratch.
+	const policyDiff = policyChanges(state.policy_lines, policyLines);
+	const policyNotes = new Set([...policyDiff.targets].map(resolveTitle).filter(Boolean));
+	// A changed `known-folder` rule re-queues the notes in the folder.
+	const inFolder = (folder) => {
+		const f = folder.toLowerCase();
+		return vault.notes.filter((n) => ENTITY_KINDS.has(n.cls) && (n.folder.toLowerCase() === f || n.folder.toLowerCase().startsWith(`${f}/`)));
+	};
+	for (const line of policyDiff.lines) for (const folder of parsePolicy(line).knownFolders) for (const n of inFolder(folder)) policyNotes.add(n.title);
+	const excluded = new Set(policy.exclude.map(resolveTitle).filter(Boolean));
+	// An exclude ruling that names no note (a typo) fails open, so it's reported.
+	const unresolved = policy.exclude.filter((t) => !resolveTitle(t));
+	if (unresolved.length > 0) prepWarnings.push(`The Portal Policy excludes ${unresolved.length} note(s) that aren't in the vault (a typo, or a DM note?): ${unresolved.map((t) => `[[${t}]]`).join(', ')}. Nothing was excluded for them.`);
+	// The landing page always exists (SPEC §5.12): a ruling can't exclude it.
+	if (excluded.delete(HOME)) prepWarnings.push('The Portal Policy excludes the landing page, which always exists; the ruling was ignored.');
+	for (const [note, entry] of Object.entries(manifest)) {
+		if (entry?.policy_excluded && !excluded.has(note)) delete manifest[note];
+	}
+	for (const note of excluded) {
+		const info = hashOf.get(note);
+		const before = manifest[note];
+		const same = before?.policy_excluded && before.sanitized_hash === info?.hash;
+		manifest[note] = {
+			...(info ? { sanitized_hash: info.hash, raw_hash: info.rawHash } : {}),
+			status: 'excluded',
+			reason: 'Portal Policy: exclude',
+			policy_excluded: true,
+			...(same && before.decided_at ? { decided_at: before.decided_at } : vaultSha ? { decided_at: vaultSha } : {}),
+		};
+		delete published[note];
+		delete pending[note];
+		delete persisted[note];
+	}
+	held.splice(0, held.length, ...held.filter((h) => !excluded.has(h.note)));
+	// A session page taken down by hand comes back when a ruling names it.
+	for (const note of policyNotes) {
+		const entry = manifest[note];
+		if (entry?.hand_deleted && !excluded.has(note) && hashOf.get(note)?.data.kind === 'session') delete manifest[note];
+	}
+
 	// 3. Deterministic session pages.
 	const sessions = publishSessions(notes);
 	const changes = applySessions(manifest, sessions, { vaultSha: vaultSha ?? undefined, rawHashes: new Map(notes.map((n) => [n.title, n.rawHash])) });
@@ -202,7 +260,7 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 		const entry = manifest[note.title];
 		if (entry?.held_hash && COMPILED_STATUSES.has(entry.status) && entry.sanitized_hash === note.hash) {
 			delete entry.held_hash;
-			const keep = held.filter((h) => !(h.note === note.title && h.source !== 'check'));
+			const keep = held.filter((h) => !(h.note === note.title && h.source !== 'check' && !h.partial));
 			held.splice(0, held.length, ...keep);
 			// A 'changed' left by a run that stopped early is moot too.
 			if (persisted[note.title]?.reasons.every((r) => r === 'new' || r === 'changed')) delete persisted[note.title];
@@ -211,13 +269,19 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 
 	// The queue.
 	const recapLinks = new Set(sessionsWritten.flatMap((note) => linkTargets(published[note])).map(resolveTitle).filter(Boolean));
-	const policyDiff = policyChanges(state.policy_lines, policyLines);
-	const policyNotes = new Set([...policyDiff.targets].map(resolveTitle).filter(Boolean));
 	const heroes = new Set(vault.notes.filter((n) => isHero(n.frontmatter)).map((n) => n.title));
-	const { queue, items, discardPending } = buildQueue({ notes, manifest, persisted, pending, deterministic, recapLinks, policyNotes, requeue: requeueSpec, published, heroes });
+	const { queue, items, discardPending } = buildQueue({ notes, manifest, persisted, pending, deterministic, recapLinks, policyNotes, requeue: requeueSpec, published, heroes, excluded });
 	for (const note of discardPending) delete pending[note];
-	const generator = stubGenerator({ published });
-	const actionable = items.filter((i) => !i.waitsOnPending && generator.accepts(i));
+	// The stub (tests) takes only notes it can "regenerate"; handouts need no Claude.
+	const accepts = generatorName === 'claude' ? () => true : (item) => item.kind === 'handout' || typeof published[item.note] === 'string';
+	const actionable = items.filter((i) => !i.waitsOnPending && accepts(i));
+	const handoutSources = Object.fromEntries(notes.filter((n) => n.data.kind === 'handout').map((n) => [n.title, handoutSource(n)]));
+
+	// Registry source 5: `known-folder` rules, expanded from the raw tree
+	// here, so folder names never reach the generator.
+	const folderKnown = policy.knownFolders.flatMap((folder) => inFolder(folder).flatMap((n) => [...new Set([n.title, ...n.aliases])].map((name) => ({ name, note: n.title }))));
+	const hygiene = hygieneList(notes);
+	const hygieneHash = sha256(JSON.stringify(hygiene));
 
 	// 2. The gate.
 	const reasons = [];
@@ -241,8 +305,10 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 		requeue: requeueSpec,
 		budget: budgetTokens,
 		simulate,
-		generator: 'stub',
+		generator: generatorName,
+		model,
 		auditor: 'stub',
+		sanitizedDir: path.resolve(sanitizedDir),
 		tokensExpireOn,
 		toolingSha,
 		vaultSha,
@@ -259,12 +325,24 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 		items,
 		actionable: actionable.map((i) => i.note),
 		links: Object.fromEntries(items.map((i) => [i.note, linkTargets(hashOf.get(i.note)?.body ?? '').map((t) => t.toLowerCase())])),
+		// For the generator: the notes each item links to, and its rulings.
+		linkNotes: Object.fromEntries(items.map((i) => [i.note, [...new Set(linkTargets(hashOf.get(i.note)?.body ?? '').map(resolveTitle).filter((t) => t && t !== i.note))]])),
+		rulings: Object.fromEntries(items.map((i) => [i.note, rulingsFor(sanitizedPolicy, i.note)])),
+		handoutSources,
+		handouts: Object.keys(handoutSources),
+		sanitizedNames: notes.flatMap((n) => [...new Set([n.title, ...stringList(n.data.aliases)])].map((name) => ({ name, note: n.title }))),
 		noteInfo: Object.fromEntries(notes.map((n) => [n.title, { hash: n.hash, rawHash: n.rawHash }])),
-		registryBuilt: buildRegistry({ notes, policy: parsePolicy(notes.find((n) => n.data.kind === 'policy')?.body ?? '') }),
+		// `DM Notes/` names are dropped here as well as at finalize, so the
+		// generator never treats one as known. (It only sees them missing.)
+		registryBuilt: withoutDmNames(buildRegistry({ notes, policy: sanitizedPolicy, extraKnown: folderKnown }), vault, Object.keys(handoutSources)),
+		hygiene: { items: hygiene, hash: hygieneHash, changed: state.hygiene_hash !== hygieneHash },
+		excludedByPolicy: [...excluded].sort(),
 		sanitizeCounts: sanitized.counts,
 		sessions: { pages: sessions.pages.length, skipped: sessions.skipped, written: sessionsWritten.length, removed: changes.remove.length, kept: changes.kept },
 		notes: { renamed, removed, handDeleted, excluded: [] },
 		generated: [],
+		batchFailures: [],
+		batchUsage: [],
 		audited: [],
 		auditedCarried: 0,
 		usage: { generator: 0, auditor: 0 },
@@ -281,26 +359,82 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 // ---------------------------------------------------------------------------
 // Phase 2: generate (step 4).
 
+/**
+ * The DM's question for a page the checks held, with a proposed ruling
+ * where one would settle it (SPEC §5.11: held items with usable questions).
+ * Issue details reach only the private report; real names never have one.
+ */
+export function checkQuestion(note, issues, outcome) {
+	const dmNames = new Set(issues.filter((i) => i.code === 'names:hidden' && i.dm).map((i) => i.detail));
+	const hidden = [...new Map(issues.filter((i) => i.code === 'names:hidden' && i.detail && !dmNames.has(i.detail)).map((i) => [i.detail, i.note ?? null])).entries()];
+	const parts = [];
+	let proposed = null;
+	if (dmNames.size > 0) {
+		const list = [...dmNames].map((n) => `“${n}”`).join(', ');
+		parts.push(`It uses ${list}, which ${dmNames.size === 1 ? 'is' : 'are'} also the name of a DM Notes note, so ${dmNames.size === 1 ? 'it' : 'they'} can never be published. Add a ruling that names [[${note}]] (for example “leave out ${[...dmNames][0]}”), or rename the DM note.`);
+		proposed = `- [[${note}]]: leave out ${[...dmNames][0]}`;
+	}
+	if (hidden.length > 0) {
+		parts.push(`It uses ${hidden.length === 1 ? 'a name' : 'names'} the party hasn't heard: ${hidden.map(([name]) => `“${name}”`).join(', ')}. If the party knows ${hidden.length === 1 ? 'it' : 'them'}, add the proposed ruling; if not, add any ruling that names [[${note}]] (for example “leave out ${hidden[0][0]}”) and the next run rewrites the page.`);
+		const [name, owner] = hidden[0];
+		proposed ??= owner && owner !== name ? `- [[${owner}|${name}]]: known name` : `- [[${owner ?? name}]]: known name`;
+	}
+	if (issues.some((i) => i.code === 'names:real')) parts.push('It contains a real-world name from the real-name list. Fix the vault note, or add a ruling for the note.');
+	const titles = issues.filter((i) => i.code === 'registry:title' || i.code === 'registry:alias').map((i) => `“${i.detail}”`);
+	if (titles.length > 0) parts.push(`Its title or aliases (${titles.join(', ')}) aren't names the party knows for this note.`);
+	const other = [...new Set(issues.map((i) => i.code).filter((c) => !/^names:|^registry:(?:title|alias)$/.test(c)))];
+	if (other.length > 0) parts.push(`Other check failures: ${other.join(', ')}.`);
+	return { question: `The page failed the deterministic checks and ${outcome}. ${parts.join(' ')}`.trim(), proposed_ruling: proposed };
+}
+
+/** Count a failed attempt at a note; after MAX_ATTEMPTS it's held for the DM. */
+function failedAttempt(run, note, why) {
+	const entry = run.queue[note];
+	if (!entry) return;
+	entry.attempts = (entry.attempts ?? 0) + 1;
+	if (entry.attempts >= MAX_ATTEMPTS) {
+		delete run.queue[note];
+		hold(run, note, 'generator', { question: `The generator failed on this note ${entry.attempts} times (${why}). Check the private run log, or rule on the note.` });
+	}
+}
+
 /** Apply one generator result to the run. */
 function applyDecision(run, result) {
 	const info = run.noteInfo[result.note] ?? {};
+	// The landing page always exists (SPEC §5.12): excluding it is a question
+	// for the DM, and the current page stays.
+	if (result.note === HOME && result.decision === 'exclude') {
+		result = { ...result, decision: 'hold', question: `The generator wanted to leave the landing page out (${result.reason || 'no reason given'}). The current page stays.`, proposed_ruling: null };
+	}
+	if (result.decision === 'none') {
+		failedAttempt(run, result.note, result.reason || 'no decision');
+		return;
+	}
 	delete run.queue[result.note];
+	// A new decision replaces the generator's earlier questions about the note.
+	run.held = run.held.filter((h) => !(h.note === result.note && h.source === 'generator'));
+	// Questions about claims left out of a page that is still published
+	// (SPEC §3.6): open held items that don't hold the page itself.
+	const questions = (result.questions ?? []).map((q) => ({ note: result.note, source: 'generator', partial: true, question: q.question, proposed_ruling: q.proposed_ruling ?? null, since: run.date, run: run.id }));
 	if (result.decision === 'publish' && typeof result.text === 'string') {
 		run.pending[result.note] = { text: result.text, sanitized_hash: info.hash, raw_hash: info.rawHash, generated_run: run.id, generated_at: run.date, reason: result.reason ?? '' };
 		run.generated.push(result.note);
+		run.held.push(...questions);
 	} else if (result.decision === 'exclude') {
 		if (!run.manifest[result.note]) run.notes.excluded.push(result.note);
 		run.manifest[result.note] = { sanitized_hash: info.hash, raw_hash: info.rawHash, status: 'excluded', reason: result.reason ?? '', ...(run.vaultSha ? { decided_at: run.vaultSha } : {}) };
 		delete run.published[result.note];
 		delete run.pending[result.note];
+		run.held.push(...questions);
 	} else {
 		hold(run, result.note, 'generator', { question: result.question ?? 'The generator held this note.', proposed_ruling: result.proposed_ruling ?? null });
+		run.held.push(...questions);
 	}
 }
 
 /** Record a held item. A note with no published page gets the `held` status. */
 function hold(run, note, source, { question, proposed_ruling = null, codes = [] }) {
-	run.held = run.held.filter((h) => !(h.note === note && h.source === source));
+	run.held = run.held.filter((h) => !(h.note === note && h.source === source && !h.partial));
 	run.held.push({ note, source, ...(codes.length ? { codes } : {}), question, proposed_ruling, since: run.date, run: run.id });
 	delete run.pending[note];
 	const info = run.noteInfo[note] ?? {};
@@ -318,7 +452,7 @@ function hold(run, note, source, { question, proposed_ruling = null, codes = [] 
  * checkout, commit only the pending paths, and push (direct mode only).
  */
 export function pendingPersister({ stateDir, mode }) {
-	if (mode !== 'direct') return async () => {};
+	if (mode !== 'direct' && mode !== 'pr') return async () => {};
 	return async (run) => {
 		await writePending(stateDir, run.pending);
 		if (!commitAll(stateDir, 'sync: pending sources', { runId: run.id, paths: PENDING_PATHS })) return;
@@ -328,10 +462,45 @@ export function pendingPersister({ stateDir, mode }) {
 }
 
 /**
- * @param {object} run  from prepare
- * @param {{ generator?: object, persist?: (run) => Promise<void>, now?: () => number }} [o]
+ * The generator a run asked for, with handouts published deterministically.
+ * `work` is where its scratch folders go; `deny` lists paths Claude may not
+ * read (the raw vault, in local mode).
  */
-export async function generate(run, { generator = stubGenerator({ published: run.published, simulate: run.simulate }), persist = async () => {}, now = () => Date.now() } = {}) {
+export function generatorFor(run, { work, bin, deny = [] } = {}) {
+	let inner;
+	if (run.generator === 'claude') {
+		inner = claudeGenerator({
+			work,
+			sanitizedDir: run.sanitizedDir,
+			model: run.model,
+			bin,
+			deny,
+			context: () => ({
+				published: run.published,
+				pending: run.pending,
+				manifest: run.manifest,
+				registry: { names: run.registryBuilt.names, structural: run.registryBuilt.structural },
+				sanitizedNames: run.sanitizedNames,
+				rulings: new Map(Object.entries(run.rulings ?? {})),
+				links: new Map(Object.entries(run.linkNotes ?? {})),
+			}),
+		});
+		if (run.simulate === 'usage-limit-generator') {
+			const real = inner;
+			inner = { ...real, async generate() { throw new UsageLimitError('generator'); } };
+		}
+	} else {
+		inner = stubGenerator({ published: run.published, simulate: run.simulate });
+	}
+	return withHandouts(inner, (note) => run.handoutSources?.[note] ?? null);
+}
+
+/**
+ * @param {object} run  from prepare
+ * @param {{ generator?: object, persist?: (run) => Promise<void>, now?: () => number, work?: string, bin?: string, deny?: string[] }} [o]
+ */
+export async function generate(run, { generator, work, bin, deny, persist = async () => {}, now = () => Date.now() } = {}) {
+	generator ??= generatorFor(run, { work, bin, deny });
 	const items = run.items.filter((i) => run.actionable.includes(i.note) && Object.hasOwn(run.queue, i.note));
 	const plan = planBudget({ budget: run.budget, carryOvers: Object.keys(run.pending).length, usage: run.state.usage });
 	run.budgetPlan = plan;
@@ -347,14 +516,28 @@ export async function generate(run, { generator = stubGenerator({ published: run
 			}
 			let result;
 			try {
-				result = await generator.generate(batch);
+				result = await generator.generate(batch, { deadline: meter.deadline, now });
 			} catch (err) {
-				if (!(err instanceof UsageLimitError)) throw err;
-				run.usageLimit = 'generator';
-				run.stopped = 'usage limit (generator)';
-				break;
+				if (err instanceof UsageLimitError) {
+					run.usageLimit = 'generator';
+					run.stopped = 'usage limit (generator)';
+					break;
+				}
+				// A failed batch (an error result, too many turns, a timeout)
+				// costs its estimate and leaves its notes on the queue. A missing
+				// CLI or a change to the portal checkout stops the run.
+				if (!(err instanceof ClaudeError) || ['portal-modified', 'portal-not-a-checkout', 'claude-not-found'].includes(err.code)) throw err;
+				run.batchFailures.push(err.code);
+				// What the call used if the CLI said, at least the estimate, and
+				// three times it when the call was killed or said nothing. Kept
+				// out of the measurements that set later estimates.
+				meter.charge(Math.max(err.tokens ?? 3 * cost * batch.length, cost * batch.length), batch.length, { measured: false });
+				for (const item of batch) failedAttempt(run, item.note, err.code);
+				await persist(run);
+				continue;
 			}
-			meter.charge(result.usage?.tokens ?? 0, batch.length);
+			meter.charge(result.usage?.tokens ?? 0, result.usage?.items ?? batch.length);
+			if (run.generator !== 'stub' && (result.usage?.items ?? batch.length) > 0) run.batchUsage.push({ items: batch.length, ...result.usage });
 			for (const r of result.results) applyDecision(run, r);
 			await persist(run);
 		}
@@ -362,7 +545,7 @@ export async function generate(run, { generator = stubGenerator({ published: run
 		run.stopped = 'carried-over pending sources take the whole budget';
 	}
 	run.usage.generator = meter.spent;
-	run.usageMeter = { ...run.usageMeter, generator: { items: meter.items, spent: meter.spent } };
+	run.usageMeter = { ...run.usageMeter, generator: { items: meter.items, spent: meter.spent, measured: meter.measured } };
 	return run;
 }
 
@@ -375,17 +558,19 @@ export async function generate(run, { generator = stubGenerator({ published: run
  * anything else, or a reverted page that fails again, is dropped and stops
  * being a link target.
  */
-export function compileAndCheck({ published, manifest, registry, previous, today, vaultNames, vaultFolders }) {
+export function compileAndCheck({ published, manifest, registry, previous, today, vaultNames, vaultFolders, hidden, realNames, noteTitles = [], datesFrom = new Map() }) {
 	const exclude = new Set();
 	const drop = new Set();
 	const heldIssues = new Map();
+	let warnings = new Map();
 	const sources = Object.entries(published).map(([note, text]) => ({ note, text })).sort((a, b) => (a.note < b.note ? -1 : 1));
 	for (let round = 0; round < 50; round += 1) {
 		const view = { ...manifest };
 		for (const note of drop) view[note] = { ...view[note], status: 'held' };
-		const compiled = compileSources({ sources: sources.filter((s) => !drop.has(s.note)), manifest: view, registry, previous, today, exclude });
+		const compiled = compileSources({ sources: sources.filter((s) => !drop.has(s.note)), manifest: view, registry, previous, today, exclude, noteTitles, datesFrom });
 		for (const failure of compiled.failures) heldIssues.set(failure.note, failure.issues);
-		const results = checkPages({ pages: compiled.pages, manifest: view, registry, vaultNames, vaultFolders, mode: 'full' });
+		warnings = new Map();
+		const results = checkPages({ pages: compiled.pages, manifest: view, registry, vaultNames, vaultFolders, mode: 'full', hidden, realNames, warnings });
 		let changed = false;
 		for (const page of compiled.pages) {
 			const issues = results.get(page.note);
@@ -398,7 +583,7 @@ export function compileAndCheck({ published, manifest, registry, previous, today
 		if (!changed) {
 			const kept = new Set(compiled.pages.map((p) => p.note));
 			const failures = [...heldIssues].map(([note, issues]) => ({ note, issues, outcome: kept.has(note) ? 'kept at its last version' : 'left out' }));
-			return { pages: compiled.pages, failures, stats: compiled.stats, counts: countIssues(new Map(failures.map((f) => [f.note, f.issues]))) };
+			return { pages: compiled.pages, failures, warnings, stats: compiled.stats, counts: countIssues(new Map(failures.map((f) => [f.note, f.issues]))) };
 		}
 	}
 	throw new SyncError('compile-not-stable');
@@ -434,10 +619,13 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 	// 5. The raw vault again, at the same commit.
 	const vault = await readVault(raw);
 	if (run.vaultSha && isRepo(raw) && head(raw) !== run.vaultSha) throw new SyncError('vault-sha-mismatch');
-	const done = finalizeRegistry({ registry: run.registryBuilt, vault });
+	const done = finalizeRegistry({ registry: run.registryBuilt, vault, handouts: run.handouts ?? [] });
 	const registry = loadRegistry(done.registry);
 	const previous = await readCompiled(content);
-	const common = { registry, previous, today: run.date, vaultNames: done.vaultNames, vaultFolders: done.vaultFolders };
+	// PR mode: pages already waiting in the open PR keep their dates there.
+	const datesFrom = run.mode === 'pr' && isRepo(content) && hasRef(content, `refs/remotes/origin/${PR_BRANCH}`) ? pagesAt(content, `refs/remotes/origin/${PR_BRANCH}`) : new Map();
+	const noteTitles = Object.keys(run.noteInfo);
+	const common = { registry, previous, today: run.date, vaultNames: done.vaultEntries, vaultFolders: done.vaultFolders, hidden: done.hidden, realNames: done.realNames, noteTitles };
 
 	// 6–7 for pending sources: a pending page that fails the checks is held,
 	// and never reaches the auditor.
@@ -455,12 +643,12 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 			candidates[note] = run.pending[note].text;
 		}
 		const sources = Object.entries(candidates).map(([note, text]) => ({ note, text }));
-		const compiled = compileSources({ sources, manifest: view, registry, previous, today: run.date });
-		const results = checkPages({ pages: compiled.pages, manifest: view, registry, vaultNames: done.vaultNames, vaultFolders: done.vaultFolders, mode: 'full' });
+		const compiled = compileSources({ sources, manifest: view, registry, previous, today: run.date, noteTitles });
+		const results = checkPages({ pages: compiled.pages, manifest: view, registry, vaultNames: done.vaultEntries, vaultFolders: done.vaultFolders, mode: 'full', hidden: done.hidden, realNames: done.realNames });
 		for (const failure of compiled.failures) results.set(failure.note, [...(results.get(failure.note) ?? []), ...failure.issues]);
 		for (const note of Object.keys(run.pending)) {
 			const issues = results.get(note) ?? [];
-			if (issues.length > 0) hold(run, note, 'generator', { question: 'The generated page failed the deterministic checks, so it was not published.', codes: [...new Set(issues.map((i) => i.code))] });
+			if (issues.length > 0) hold(run, note, 'generator', { ...checkQuestion(note, issues, 'was not published'), codes: [...new Set(issues.map((i) => i.code))] });
 		}
 	}
 
@@ -508,7 +696,8 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 						...(entry?.reason || p.reason ? { reason: entry?.reason || p.reason } : {}),
 					};
 					delete run.pending[verdict.note];
-					run.held = run.held.filter((h) => !(h.note === verdict.note && h.source !== 'check'));
+					// A pass clears the note's holds, not the open questions about claims left out.
+				run.held = run.held.filter((h) => !(h.note === verdict.note && h.source !== 'check' && !h.partial));
 				} else {
 					hold(run, verdict.note, 'auditor', { question: verdict.question ?? 'The auditor held this page.', proposed_ruling: verdict.proposed_ruling ?? null });
 				}
@@ -516,14 +705,14 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 		}
 	}
 	run.usage.auditor = meter.spent;
-	run.usageMeter = { ...run.usageMeter, auditor: { items: meter.items, spent: meter.spent } };
+	run.usageMeter = { ...run.usageMeter, auditor: { items: meter.items, spent: meter.spent, measured: meter.measured } };
 
 	// 6–7. Compile every published source and check it.
-	const final = compileAndCheck({ published: run.published, manifest: run.manifest, ...common });
+	const final = compileAndCheck({ published: run.published, manifest: run.manifest, ...common, datesFrom });
 	if (previous.has(INDEX_SLUG) && !final.pages.some((p) => p.slug === INDEX_SLUG)) throw new SyncError('landing-page-removed');
 	run.held = run.held.filter((h) => h.source !== 'check');
 	for (const f of final.failures) {
-		run.held.push({ note: f.note, source: 'check', codes: [...new Set(f.issues.map((i) => i.code))], question: `The page failed the deterministic checks and was ${f.outcome}. Fix the vault note or the tooling.`, proposed_ruling: null, since: run.date, run: run.id });
+		run.held.push({ note: f.note, source: 'check', codes: [...new Set(f.issues.map((i) => i.code))], ...checkQuestion(f.note, f.issues, `was ${f.outcome}`), since: run.date, run: run.id });
 	}
 	const slugs = new Set(final.pages.map((p) => p.slug));
 	run.content = {
@@ -534,6 +723,9 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 	run.checkFailures = final.failures;
 	run.checkCounts = final.counts;
 	run.compiledPages = final.pages.length;
+	// Warnings for the DM (and, from M6, the auditor): pages changed this run only.
+	const changedNotes = new Set(final.pages.filter((p) => run.content.added.includes(p.slug) || run.content.updated.includes(p.slug)).map((p) => p.note));
+	run.checkWarnings = [...final.warnings].filter(([note, list]) => changedNotes.has(note) && list.length > 0).map(([note, list]) => ({ note, warnings: list })).sort((a, b) => (a.note < b.note ? -1 : 1));
 
 	// Write the compiled tree: into the content checkout, or a private preview in off mode.
 	let tree = content;
@@ -562,36 +754,60 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 		await writeJson(path.join(work, 'vault-names.json'), { names: done.vaultNames });
 		await writeJson(path.join(work, 'vault-folders.json'), { folders: done.vaultFolders });
 		await writeFile(path.join(work, 'review.md'), reviewMarkdown({ hidden: done.hidden, candidates: run.registryBuilt.candidates, counts: done.counts }));
+		await writeFile(path.join(work, 'hygiene.md'), hygieneFile(await readSanitizedNotes(run.sanitizedDir), { vault, run }));
 	}
 	run.registryCounts = { names: done.counts.names, hidden: done.counts.hidden, candidates: run.registryBuilt.candidates.length, realNames: done.counts.realNames };
 
 	// 10. Push content, then state.
-	run.pushed = { content: false, state: false };
+	run.pushed = { content: false, state: false, pr: null };
 	// Taken before the push, so the report can find the deploy it starts.
 	run.pushedAt = new Date(now()).toISOString();
 	const state = run.state;
 	let contentOk = true;
-	if (run.mode === 'direct') {
-		if (!preflightOk) {
-			contentOk = false;
-			run.problems.push('The preflight build failed, so content was not pushed.');
-			execFileSync('git', ['-C', content, 'checkout', '--quiet', '--', '.'], { stdio: 'ignore' });
-			execFileSync('git', ['-C', content, 'clean', '--quiet', '-fd', '--', 'docs'], { stdio: 'ignore' });
-		} else {
-			const c = run.content;
-			if (commitAll(content, `sync: ${c.added.length} added, ${c.updated.length} updated, ${c.removed.length} removed`, { runId: run.id, paths: ['docs'] })) {
-				run.pushed.content = push(content);
-				if (!run.pushed.content) {
-					contentOk = false;
-					run.problems.push('The content push failed (content main moved during the run?). The next run retries.');
-				}
+	const c = run.content;
+	const message = `sync: ${c.added.length} added, ${c.updated.length} updated, ${c.removed.length} removed`;
+	if ((run.mode === 'direct' || run.mode === 'pr') && !preflightOk) {
+		contentOk = false;
+		run.problems.push('The preflight build failed, so content was not pushed.');
+		execFileSync('git', ['-C', content, 'checkout', '--quiet', '--', '.'], { stdio: 'ignore' });
+		execFileSync('git', ['-C', content, 'clean', '--quiet', '-fd', '--', 'docs'], { stdio: 'ignore' });
+	} else if (run.mode === 'direct') {
+		if (commitAll(content, message, { runId: run.id, paths: ['docs'] })) {
+			run.pushed.content = push(content);
+			if (!run.pushed.content) {
+				contentOk = false;
+				run.problems.push('The content push failed (content main moved during the run?). The next run retries.');
 			}
+		}
+	} else if (run.mode === 'pr') {
+		// PR mode (SPEC §5.12): the whole tree, as one commit on main, on the
+		// rolling branch. The DM merges the PR (with a merge commit, so the
+		// trailer survives), and the merge deploys. Content main isn't touched.
+		const remote = `refs/remotes/origin/${PR_BRANCH}`;
+		git(content, ['switch', '--quiet', '-C', PR_BRANCH]);
+		try {
+			if (!commitAll(content, message, { runId: run.id, paths: ['docs'] })) {
+				// Nothing differs from main: the PR, if any, has nothing left to merge.
+				if (hasRef(content, remote)) {
+					run.pushed.pr = deleteRemoteBranch(content, PR_BRANCH) ? 'closed (nothing left to merge)' : 'stale (could not delete the branch)';
+				}
+			} else if (hasRef(content, remote) && treeOf(content, 'HEAD') === treeOf(content, remote)) {
+				run.pushed.pr = 'unchanged';
+			} else if (forcePushBranch(content, PR_BRANCH)) {
+				run.pushed.pr = 'updated';
+			} else {
+				contentOk = false;
+				run.problems.push('The push of the sync PR branch failed. The next run retries.');
+			}
+		} finally {
+			git(content, ['switch', '--quiet', 'main']);
 		}
 	}
 
 	// The stubs' token counts are made up; recording them would skew the
-	// real generator's and auditor's estimates (M5).
-	let usage = state.usage;
+	// real generator's and auditor's estimates. Only real runs are measured,
+	// in `usage.measured`; anything else (an M4 stub's counts) is dropped.
+	let usage = { measured: state.usage?.measured ?? {} };
 	if (run.generator !== 'stub') usage = recordUsage(usage, 'generator', run.usageMeter?.generator);
 	if (run.auditor !== 'stub') usage = recordUsage(usage, 'auditor', run.usageMeter?.auditor);
 	const nextState = {
@@ -601,7 +817,10 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 		sanitized_hash: run.hashes.sanitized,
 		policy_hash: run.hashes.policy,
 		policy_lines: run.policyLines,
-		content_sha: contentOk && isRepo(content) ? head(content) : state.content_sha,
+		// Always content main's commit (in PR mode too): the baseline for
+		// telling the DM's deletions from the sync's (SPEC §5.12).
+		content_sha: contentOk && isRepo(content) ? git(content, ['rev-parse', 'refs/heads/main']) : state.content_sha,
+		hygiene_hash: run.hygiene?.hash ?? state.hygiene_hash ?? null,
 		content_stale: !contentOk,
 		raw_hashes: Object.fromEntries(Object.entries(run.noteInfo).map(([k, v]) => [k, v.rawHash])),
 		queue: run.queue,
@@ -611,7 +830,7 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 	if (run.mode !== 'off') {
 		await writeStateRepo(stateDir, { manifest: run.manifest, state: nextState, held: run.held, pending: run.pending, published: run.published });
 	}
-	if (run.mode === 'direct') {
+	if (run.mode === 'direct' || run.mode === 'pr') {
 		if (commitAll(stateDir, 'sync: state', { runId: run.id })) {
 			run.pushed.state = push(stateDir);
 			if (!run.pushed.state) run.problems.push('The state push failed. The next run redoes this run’s work.');
@@ -623,6 +842,55 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 	await writeFile(path.join(work, 'report.md'), renderReport(reportData(run)));
 	await writeJson(path.join(work, 'run.json'), run);
 	return run;
+}
+
+/**
+ * Local mode's private hygiene file (SPEC §5.11): the hygiene list, and a
+ * draft of the Policy seed: the backstory table, rulings for recap-missing
+ * sessions, handout candidates, and the seeded global rules.
+ */
+function hygieneFile(notes, { vault, run }) {
+	const { items, backstory } = hygieneScan(notes);
+	const recapMissing = (run.sessions?.skipped ?? []).filter((s) => s.reason === 'recap-missing').map((s) => `- [[${s.note}]]: publish the summary`);
+	const allowlisted = new Set(run.handouts ?? []);
+	const handouts = vault.notes
+		.filter((n) => n.cls === 'dm-notes' && /(^|\/)handouts(\/|$)/i.test(n.folder) && !allowlisted.has(n.title))
+		.map((n) => `- [[${n.title}]]: publish verbatim (given in [[Session ?]])`);
+	return [
+		'# Vault hygiene (private)',
+		'',
+		'> Private: this file names vault notes. Never commit it to the portal repo or share it.',
+		'',
+		`## Hygiene list (${items.length})`,
+		'',
+		'Main-body text the pipeline treats as unverified (SPEC §5.11). Advisory.',
+		'',
+		...hygieneMarkdown(items),
+		'',
+		`## Draft backstory table (${new Set(backstory.map((b) => b.note)).size})`,
+		'',
+		'One line per character note with a Backstory, History, or Background section. Edit each to say how much play has revealed, then paste into the `## Rulings` section of the Portal Policy.',
+		'',
+		...backstorySeed(backstory),
+		'',
+		`## Draft rulings for recap-missing sessions (${recapMissing.length})`,
+		'',
+		'Each publishes the DM-written summary as the session page. Keep only those you want.',
+		'',
+		...recapMissing,
+		'',
+		`## Handout candidates (${handouts.length})`,
+		'',
+		'Notes in a Handouts folder that the Policy does not allowlist yet. Each publishes the text after its header block\'s `---` line.',
+		'',
+		...handouts,
+		'',
+		'## Seeded global rules',
+		'',
+		'- common: The heroes\' appearance is known.',
+		'- common: Where Things Stand, in the home note, is party-known.',
+		'',
+	].join('\n');
 }
 
 function summaryLine(run) {
@@ -670,6 +938,11 @@ export function reportData(run) {
 		notes: run.notes,
 		held: run.held,
 		checkFailures: run.checkFailures ?? [],
+		checkWarnings: run.checkWarnings ?? [],
+		excludedByPolicy: run.excludedByPolicy ?? [],
+		hygiene: run.hygiene?.changed ? run.hygiene.items : null,
+		batchFailures: run.batchFailures ?? [],
+		batchUsage: run.batchUsage ?? [],
 		queue: { actionable: Object.keys(run.queue).filter((n) => run.actionable.includes(n)).length, waiting: Object.keys(run.queue).filter((n) => !run.actionable.includes(n)).length },
 		generator: run.generator,
 		generated: run.generated.length,
@@ -692,7 +965,7 @@ export function countsLine(run) {
 		`queue: ${Object.keys(run.queue).length} (${run.actionable.filter((n) => Object.hasOwn(run.queue, n)).length} for the generator)`,
 		`generated ${run.generated.length}, audited ${run.audited.length} (${run.auditedCarried} carried over), pending ${Object.keys(run.pending).length}`,
 		run.stopped ? `stopped: ${run.stopped}` : null,
-		`pushed: content ${run.pushed?.content ? 'yes' : 'no'}, state ${run.pushed?.state ? 'yes' : 'no'}${run.pendingPushes ? ` (+${run.pendingPushes} pending push(es))` : ''}`,
+		`pushed: content ${run.pushed?.content ? 'yes' : 'no'}${run.pushed?.pr ? ` (PR branch ${run.pushed.pr})` : ''}, state ${run.pushed?.state ? 'yes' : 'no'}${run.pendingPushes ? ` (+${run.pendingPushes} pending push(es))` : ''}`,
 	].filter(Boolean);
 }
 
@@ -741,6 +1014,7 @@ async function main() {
 			'run-url': { type: 'string' },
 			preflight: { type: 'boolean', default: false },
 			model: { type: 'string', default: 'sonnet' },
+			generator: { type: 'string', default: 'claude' },
 		},
 	});
 	const need = (...keys) => {
@@ -756,8 +1030,10 @@ async function main() {
 	if (command === 'prepare') {
 		need('raw', 'state', 'content', 'work', 'portal-ref', 'mode');
 		if (values.mode === 'local') throw new SyncError('bad-mode');
-		if (values.mode === 'pr') throw new SyncError('pr-mode-arrives-in-m5');
+		if (!/^[\w.-]+$/.test(values.model)) throw new SyncError('bad-model');
 		const run = await prepare({
+			generator: values.generator,
+			model: values.model,
 			raw: values.raw,
 			state: values.state,
 			content: values.content,
@@ -785,9 +1061,10 @@ async function main() {
 		// run.json lives in a private folder, but the mode that decides
 		// whether anything is pushed comes from the workflow, not from it.
 		if (run.mode !== values.mode) throw new SyncError('mode-mismatch');
-		await generate(run, { persist: pendingPersister({ stateDir: values.state, mode: run.mode }) });
+		// The state checkout is outside the granted folders anyway; it's named too.
+		await generate(run, { work, deny: [values.state], persist: pendingPersister({ stateDir: values.state, mode: run.mode }) });
 		await writeJson(path.join(work, 'run.json'), run);
-		console.log(`generate (${run.generator}): ${run.generated.length} generated, ${run.pendingPushes} pending push(es)${run.stopped ? `; stopped: ${run.stopped}` : ''}`);
+		console.log(`generate (${run.generator}): ${run.generated.length} generated, ${run.batchFailures.length} failed batch(es), ${run.pendingPushes} pending push(es)${run.stopped ? `; stopped: ${run.stopped}` : ''}`);
 	} else if (command === 'finish') {
 		need('raw', 'state', 'content', 'work', 'mode');
 		const run = await loadRun(work);

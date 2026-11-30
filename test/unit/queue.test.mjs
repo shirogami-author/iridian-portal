@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { DEFAULT_BUDGET, Meter, parseBudget, planBudget, recordUsage } from '../../scripts/lib/budget.mjs';
+import { DEFAULT_BUDGET, DEFAULT_ESTIMATE, MIN_ESTIMATE, Meter, estimate, parseBudget, planBudget, recordUsage } from '../../scripts/lib/budget.mjs';
 import { isUsageLimit } from '../../scripts/lib/claude.mjs';
 import { applyRenames, batchItems, buildQueue, findHandDeletions, parseRequeue, policyChanges } from '../../scripts/lib/queue.mjs';
 import { daysUntil, expiryWarning, renderReport, splitReport } from '../../scripts/lib/report.mjs';
@@ -197,7 +197,7 @@ test('budget: the auditor’s share grows to cover carry-overs', () => {
 	assert.equal(parseBudget('200_000'), 200000);
 	assert.throws(() => parseBudget('-5'), { code: 'bad-budget' });
 	assert.deepEqual(planBudget({ budget: 100_000 }), { generator: 60_000, auditor: 40_000 });
-	const usage = { auditor: { items: 2, tokens: 30_000 } };
+	const usage = { measured: { auditor: { items: 2, tokens: 30_000 } } };
 	assert.deepEqual(planBudget({ budget: 100_000, carryOvers: 4, usage }), { generator: 40_000, auditor: 60_000 });
 	assert.deepEqual(planBudget({ budget: 100_000, carryOvers: 10, usage }), { generator: 0, auditor: 100_000 });
 	let t = 0;
@@ -207,7 +207,11 @@ test('budget: the auditor’s share grows to cover carry-overs', () => {
 	assert.ok(!meter.canAfford(5));
 	t = 100;
 	assert.ok(!meter.canAfford(1));
-	assert.deepEqual(recordUsage({}, 'auditor', meter), { auditor: { items: 1, tokens: 6 } });
+	assert.deepEqual(recordUsage({}, 'auditor', meter), { measured: { auditor: { items: 1, tokens: 6 } } });
+	// An M4 stub's made-up counts at the top level are ignored, and dropped on the next record.
+	assert.equal(estimate({ generator: { items: 1, tokens: 1000 } }, 'generator'), DEFAULT_ESTIMATE.generator);
+	assert.equal(estimate({ measured: { generator: { items: 1, tokens: 1000 } } }, 'generator'), MIN_ESTIMATE);
+	assert.deepEqual(recordUsage({ generator: { items: 1, tokens: 1000 } }, 'generator', null), { measured: {} });
 });
 
 test('usage-limit detection reads only structured fields and stderr of a failed call', () => {

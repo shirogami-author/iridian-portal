@@ -15,7 +15,7 @@ milestones.
 | M2: Content model, compiler, and site rendering | **Done** | 2026-11-28 |
 | M3: Sanitizer, registry, and session recaps, published by hand | **Done** | 2026-11-30 |
 | M4: Nightly pipeline, without Claude | **Done** | 2026-11-30 |
-| M5: Claude generator, with the DM as the gate | Not started | |
+| M5: Claude generator, with the DM as the gate | **In progress** (built and reviewed; the DM's steps and the exit check remain) | |
 | M6: Auditor and automatic publishing | Not started | |
 | M7: The Iridia look | Not started | |
 | M8: Full bootstrap and operations | Not started | |
@@ -839,9 +839,353 @@ copies of the fixture vault and bare git remotes:
   - 202 entity notes waiting on the queue for M5;
   - the landing page went through the stub round trip unchanged.
 
+## M5: Claude generator, with the DM as the gate
+
+### Delivered
+
+- **The Portal Policy grammar** (`scripts/lib/policy.mjs`, SPEC §5.11), in
+  full:
+  - global rules: `common:`, `known-folder:`, `known-names:`, `real-names:`,
+    `sweep-allow:`;
+  - note rulings: `known name` (title or labeled alias), `exclude`,
+    `publish verbatim` (handouts), `image <file>:` (kept for M7), and any
+    other one-line ruling about a note or a section (`[[Note]]#Section:` or
+    `[[Note#Section]]:`), passed to the generator;
+  - the generator's copy (the sanitized Policy) drops `real-names`,
+    `known-folder` (folder names can be spoilers), and rulings that name a
+    `DM Notes/` note that isn't an allowlisted handout.
+- **Handouts** (SPEC §5.3, §5.11): a `DM Notes/` note named by a
+  `publish verbatim` ruling becomes a sanitized note of kind `handout`,
+  holding only its text: what follows the first thematic break (`---`) that
+  stands after a blank line, without leading italic provenance lines and
+  without callouts. A handout with no such break isn't published
+  (`files:handout-unsplit`). The orchestrator publishes handouts
+  deterministically (category `handout`, the note's title), without Claude,
+  through the same checks and (stub) audit as any page.
+- **Registry** (SPEC §5.5): source 5 (`known-folder` rules, expanded from the
+  raw tree at step 1, so folder names never reach the generator, and
+  `known-names` lists); allowlisted handouts registered under their titles,
+  and kept through `finalize`.
+- **Note-aware known names** (carried forward from M3): a name the party
+  knows for one note no longer makes it known for another.
+  `registry.knownFor(name, note)` is true only when the name is registered
+  for that very note. A plain `known-names` name is given to the one note
+  that has it as a title or alias, or to none when several share it. The
+  compiler's bare-link rule, the title and alias checks, and the
+  hidden-name list use it.
+- **The full-mode checks** (`scripts/check.mjs`, SPEC §5.9), run only after
+  the generator exits:
+  - **hidden names**: every hidden-list entry, matched as whole words
+    (normalized: case, a leading "The", apostrophes, diacritics, plurals,
+    and a possessive `'s`), in the title, description, aliases, summary,
+    region (as words), and body of every non-recap page, with link
+    destinations left out. A hidden name inside a registered name of the
+    same note (a first name inside a known full name) is that name, not a
+    hit. A hidden name the party knows for *another* note is a
+    `warning:shared-name` on other notes' pages, and holds the hidden note's
+    own page;
+  - **real names**: every page, recaps included; the issue carries no
+    detail;
+  - **proper-noun warnings**: capitalized phrases on generated pages that
+    are neither registry names nor in a cited clause (a sentence or item that
+    links to a session page). Warnings go to the report.
+  - Leak codes (`names:*`) are never reverted: the page is dropped.
+- **The generator** (`scripts/lib/generator.mjs`, SPEC §5.8):
+  - one CLI call per batch of up to three related notes, as
+    `/sync-portal <batch folder>`, from the portal checkout, with
+    `--setting-sources project`, `--strict-mcp-config`,
+    `--no-session-persistence`, `--settings .claude/sync-settings.json`,
+    `--permission-mode dontAsk`, `--tools Read,Glob,Grep,Write,Edit,Bash`,
+    `--add-dir` for the sanitized view and the batch folder, and
+    `--allowedTools` for writes to the batch's `out/` and the one command
+    `node scripts/generator-check.mjs`. Everything else is denied;
+  - the batch folder (`work/scratch-gen-<n>/`) holds `batch.md` (items,
+    reasons, the rulings that name each, the notes each links to), the
+    registry, the generator's previous source for each item, and the check's
+    inputs (every published source, a manifest reduced to status, slug, and
+    rename, and the sanitized view's names);
+  - `out/decisions.json` gives, per note, `publish`, `exclude`, or `hold`, a
+    reason, and `held` questions with proposed rulings. Questions on a
+    published page become **open questions** (held items with
+    `partial: true`, which don't hold the page);
+  - a note left undecided stays on the queue; after three failed attempts
+    (an undecided note or a failed call) it's held;
+  - a decision to exclude the landing page becomes a hold, and the page
+    stays;
+  - if the portal checkout's `git status` changes during a call, the run
+    stops (`portal-modified`), since the checks that follow run from it.
+- **`scripts/generator-check.mjs`**: the generator's only command. No
+  arguments; it finds the batch folder from `PORTAL_GENERATOR_SCRATCH`,
+  compiles every published source with the batch's `out/` sources laid over
+  them, and runs the generator-mode checks with an empty folder list.
+- **The `/sync-portal` skill** (`.claude/skills/sync-portal/SKILL.md`) and
+  **the publication policy in `CLAUDE.md`** (SPEC §3 in full, with invented
+  examples from the fixture world).
+- **PR mode** (SPEC §5.12): content goes to the rolling `sync/pending` branch
+  (one commit on content `main`, force-pushed), state to state `main`.
+  - The state's `content_sha` is always content `main`'s commit, so pages
+    waiting in the PR are never taken for hand deletions.
+  - A page already in the open PR keeps its `lastUpdated` there, and a run
+    whose tree equals the branch's doesn't push, so quiet nights don't touch
+    the PR.
+  - When nothing differs from `main` any more, the branch is deleted.
+  - `direct` is refused while the generator is Claude and the auditor a
+    stub (`pr-mode-until-m6`), in `sync.yml`'s input check and in
+    `prepare`.
+- **Policy-driven queue changes:** `exclude` takes a page down (manifest
+  `excluded`, `policy_excluded: true`) without Claude, and keeps the note
+  off the queue; removing the ruling decides the note again. A ruling that
+  names a session page taken down by hand brings it back; an `exclude`
+  ruling keeps a hand-deleted page down. A changed `known-folder` rule
+  re-queues the notes in the folder.
+- **The vault hygiene list** (`scripts/lib/hygiene.mjs`, SPEC §5.11):
+  uncited sections of character notes, sections whose heading reads as
+  planning, and provenance lines that point at non-play sources. The report
+  shows it when it changes. Local mode writes `hygiene.md`: the full list
+  and a draft of the Policy seed (the backstory table, rulings for
+  recap-missing sessions, handout candidates, and the two seeded global
+  rules).
+- **The report** gains PR status, open questions, check warnings, Policy
+  exclusions, the hygiene list, failed batches, and each batch's usage.
+  Held items from the checks name the hidden name and propose a
+  `known name` ruling.
+- **`sync-local`** runs the Claude generator by default (`--generator stub`
+  without), with `--model` and `--budget`, and `<out>/sanitized` beside
+  `<out>/work`, as in CI. The vault, content, and state clones are denied to
+  the generator by name.
+- **`sync.yml`**: `publish_mode` `pr` (the default) or `off`; the CLI
+  installed right after `npm ci`, before any write key is on disk; the
+  generate step gets `CLAUDE_CODE_OAUTH_TOKEN`; `generator_model` passed to
+  `prepare`.
+- **Content repo** (`iridian-portal-content`):
+  `.github/workflows/open-sync-pr.yml` opens a PR for a pushed `sync/**`
+  branch unless one is open.
+- **Tests:** 154 unit tests (up from 125): the Policy grammar, handouts, the
+  name checks and warnings, note-aware rules, the generator wrapper against
+  a fake CLI (`test/fake-claude.mjs`), the generator check, exclusions,
+  restoring a hand-deleted session, PR mode through a merge, the Claude path
+  end to end with a fake CLI, failed attempts, and the hygiene scan.
+
+### Settings applied outside git (2026-11-30)
+
+| Where | What |
+| --- | --- |
+| content | Merge commits only: `allow_squash_merge` and `allow_rebase_merge` off, `allow_merge_commit` on, so each sync commit's `Portal-Sync-Run` trailer survives a merge. `delete_branch_on_merge` on. |
+| content | Actions may create pull requests (`can_approve_pull_request_reviews: true`), for `open-sync-pr.yml`. Default token permissions stay read-only. |
+| content | `.github/workflows/open-sync-pr.yml` (in git, but in the content repo). |
+
+### Verification so far (2026-11-30)
+
+- **Unit tests:** 154, all passing; the fixture build, `check-site`, and the
+  9 site tests pass.
+- **The real vault, with the stub generator** (`sync-local --generator stub`,
+  local branches only, then deleted): 263 notes, 58 session pages, 59
+  compiled pages, **0 held**: no session page contains a real name, and
+  the landing page passes the hidden-name check. 223 hygiene items; a
+  28-line draft backstory table.
+- **The real vault, with Claude** (local mode, Sonnet, `--budget 300000`,
+  local branches only, then deleted, nothing pushed). Two runs, three
+  batches of three character notes:
+  - **The lockdown held.** In every batch Claude tried a shell command
+    (`cd <folder> && cat …`, or listing the work folder); each was denied.
+  - **Measured cost:** 111k, 105k, and 135k tokens per batch of three
+    (input, output, and cache creation), so about 39k a note, plus about
+    1M cache reads a batch; 23–38 turns; 1.5–2 minutes a batch; about $0.60
+    a batch at API prices (the subscription is what's actually used).
+  - **The checks did their job.** Of six pages, four passed the full checks
+    and two were held for hidden names (a note's own unheard alias, and a
+    `DM Notes/` title used as an ordinary phrase). The generator-mode check
+    passed all six, as designed: it can't see hidden names in body text.
+  - **The questions were usable:** fifteen open questions with proposed
+    rulings in Policy grammar (backstory sections left out, race and class
+    left out, an appearance rule missing).
+  - The first run stopped with `portal-modified`: I edited the portal
+    checkout while Claude ran, and the guard caught it.
+- **Leak sweep of this milestone's diff** (private, against all 489 vault
+  titles and aliases and the real-name list): hits only on structural
+  titles and names SPEC already uses ("Home", session titles, "Portal
+  Policy", "Minor NPCs", "Iridia"), and on ordinary words of the Policy's
+  `real-names` placeholder.
+
+### Findings
+
+- **`dontAsk` is the lockdown.** In `-p` mode with `--permission-mode
+  dontAsk`, only pre-approved calls run: reads in the working folders,
+  `--allowedTools` writes and commands. A deny rule like `Write(./**)`
+  also blocked the allowed folder, so the lockdown uses no deny rules for
+  paths, only `dontAsk` plus allow rules. Read-only `echo` still runs.
+- **The locked-down settings can't be `.claude/settings.json`:** this repo's
+  own development sessions load it. They're in `.claude/sync-settings.json`,
+  passed with `--settings`.
+- **Claude gives up on the shell after one denial.** In the first real run
+  it never ran the check after a denied `cd … && cat`, and said so. The
+  skill now says the check is the one command, typed exactly, and that a
+  denial says nothing about it.
+- **`decisions.json` in `out/` broke the check** (`EBADSOURCE`): found by
+  the real run; the check now reads only `.md` sources.
+- **The generator uses names it sees in the sanitized frontmatter.** A note's
+  own aliases aren't evidence that the party has heard them. The skill now
+  says so, and the full-mode check holds what slips through.
+- **`DM Notes/` titles that are ordinary phrases** (a mechanics note, say)
+  trip the hidden-name check, and can never be approved with a `known name`
+  ruling. The held item now says so and proposes a "leave out" ruling
+  instead. The DM may prefer to rename such notes. Also: the registry the
+  generator sees now drops `DM Notes/` names at step 3, not only at
+  finalize, so its own check refuses them as aliases.
+- **A stub measurement survived in the real state** (one item, 1,000
+  tokens, from an early M4 run before stubs stopped recording). It made the
+  per-item estimate 1,000 tokens, so the budget barely limited a run. Usage
+  is now kept in `usage.measured`, written only by real Claude runs, with a
+  10k floor; the old keys are dropped on the next write.
+- **Session pages change when hero pages appear:** recaps' links to a newly
+  published page stop being plain labels, so the first PR with heroes also
+  updates most session pages (54 in the real run). That's expected.
+- **`batch.md` is large** for hero notes (35 kB), because it lists every
+  note each item links to. It costs tokens; worth trimming if budgets get
+  tight.
+- **Proper-noun warnings are noisy** on character pages (deity epithets,
+  spell names, sentence-initial words). They're advisory.
+
+### Review
+
+Three rounds of independent review (Opus, medium effort), with probes on
+invented vaults, a fake CLI, and real builds:
+
+1. **Round 1:** three should-fix findings and four minor ones, all fixed:
+   - the hidden-name check could be dodged by markup the reader doesn't
+     see: allowed tags (`Maelis<br>Corrow`), entities, emphasis inside a
+     word, and hyphens (`Vex-sworn`, a hyphenated region);
+   - the generator's copy of the Policy kept a hidden DM note's title when
+     it wasn't the line's first link, and path-form links;
+   - a failed batch was charged only its estimate, and the estimate went
+     into the measurements;
+   - a plain `known-names` entry still held its own note's page;
+   - an `exclude` ruling with a typo or a path was silently ignored (it now
+     resolves paths, and an unknown target is a report warning);
+   - handout provenance survived when it wasn't a leading italic line;
+   - the `portal-modified` guard missed further edits to modified files.
+2. **Round 2:** two regressions from round 1's fixes, and four minor
+   findings, all fixed:
+   - a plain name counted for every note, so a secret alias spelled the same
+     passed. Now a plain `known-names` name goes to the one note that has
+     it, or to none, and `knownFor` is strict;
+   - dropping markup characters joined words (`Maelis_Corrow`). The name
+     checks now match two readings of the text, with markers dropped and as
+     spaces;
+   - named entities outside a plain set (`&Eacute;`, `&ZeroWidthSpace;`)
+     could spell or split a name. The page rules now refuse them
+     (`structure:entity`), in the checks and the build guard;
+   - `image` rulings and Markdown links could carry DM folder names to the
+     generator;
+   - more provenance shapes in handouts (`Status:`, labels in lists and
+     quotes);
+   - an untracked symlink broke the portal fingerprint.
+3. **Round 3:** nothing blocking or should-fix. Two minor notes, carried
+   forward: an ambiguous plain name holds even the note the DM meant (fails
+   closed; the held item proposes the labeled ruling), and the entity rule
+   would also hold a recap with a named entity (none exist).
+
+### Still to do before M5 closes
+
+The exit check needs the DM and real nightly runs.
+
+1. **The vault caller** (`portal-sync.yml`), in a vault commit:
+   - bump both SHAs to this milestone's commit;
+   - make `publish_mode` options `["pr", "off"]`, default `pr`, and pass
+     `${{ inputs.publish_mode || 'pr' }}`;
+   - add a `generator_model` input (`sonnet` or `opus`) and pass it.
+2. **The Policy seed:**
+   - replace the `real-names` placeholder with the real list;
+   - add the two seeded global rules;
+   - add the backstory table, rulings for the recap-missing session, and
+     the handout allowlist.
+
+   Local mode's private `hygiene.md` drafts all of these.
+3. **The vault `CLAUDE.md` Portal section** (SPEC §5.11).
+4. **At least five PR runs, merged by the DM,** including the party, a hero,
+   the landing page, and a sample of each category.
+5. **An `off` run on a vault test branch,** with an invented
+   unverified-section claim and an invented bare link to a hidden name, both
+   held.
+6. **A ruling that re-queues its notes**, seen in a real run (tested with
+   the fake CLI).
+7. **Held items in the report with usable questions**, seen in a real run
+   (seen in the local run's private report).
+8. **Budget defaults:** set from the local measurement. Check them against a
+   few real nightly runs.
+
 ## Proposed spec changes
 
-None open.
+From M5, to fold in when M5 closes:
+
+1. **§4.4 (Claude in CI), the lockdown:**
+   - the locked-down settings are `.claude/sync-settings.json`, passed with
+     `--settings`, not the checked-in `.claude/settings.json`: this repo's
+     development sessions would load that one too;
+   - the permission mode is `dontAsk`: only pre-approved calls run. There
+     are no path deny rules (a `Write(./**)` deny also blocked the allowed
+     folder);
+   - the generator's one command is `node scripts/generator-check.mjs`,
+     exactly, with no arguments: it finds its batch folder from an
+     environment variable, so the command can't be pointed elsewhere;
+   - the generator writes only its batch folder's `out/`, and reads its
+     batch folder, the sanitized view, and the portal checkout. The work
+     folder isn't granted, though the batch folders sit inside it;
+   - a change to the portal checkout during a call stops the run, since the
+     checks that follow run from it. Local mode refuses Claude on a dirty
+     checkout;
+   - the CLI is installed right after `npm ci`, before any write key is on
+     disk.
+2. **§5.3 and §5.11 (handouts):** a handout's text is what follows the
+   first thematic break (`---`) after a blank line, without callouts,
+   `Source:` lines, or italic-only lines at its start and end. A handout
+   with no such break isn't published.
+3. **§5.5 (registry):**
+   - `known-folder` rules are expanded at step 1, from the raw tree;
+   - `DM Notes/` names are dropped at step 3 as well as at finalize, so the
+     generator never sees one as known;
+   - a name registered with no note (a plain `known-names` entry) is known
+     for any note.
+4. **§5.8 (generator):**
+   - the batch folder's layout, and `decisions.json` with `held` questions;
+   - questions about a published page are open held items that don't hold
+     it;
+   - a note left undecided stays queued, and is held after three failed
+     attempts;
+   - excluding the landing page becomes a hold.
+5. **§5.9 (checks):**
+   - names are matched as a reader sees the text: entities decoded,
+     emphasis and allowed tags dropped, hyphens splitting words;
+   - a hidden name inside a registered name of the same note isn't a hit;
+   - a hidden name the party knows for another note is a warning on other
+     pages, and holds its own note's page;
+   - titles, aliases, and bare links are known only for their own note;
+   - check holds carry a question and a proposed ruling.
+6. **§5.11 (Policy grammar):**
+   - `known-folder:` and `known-names:` are the global-rule forms;
+   - `[[Note]]: exclude` takes a page down without Claude. Removing the
+     ruling decides the note again;
+   - an `exclude` on the landing page, or on a note that doesn't exist, is
+     reported and ignored;
+   - a ruling that names a session taken down by hand restores it;
+   - link targets may be path-form. The generator's copy drops lines that
+     link to hidden DM notes;
+   - the report adds open questions, warnings, the hygiene list (when it
+     changes), and per-batch usage.
+7. **§5.12 (PR mode):**
+   - the content repo allows merge commits only, and deletes merged
+     branches;
+   - state goes to state `main`;
+   - the hand-deletion baseline is always content `main`'s commit;
+   - pages in the open PR keep their dates, and an unchanged tree isn't
+     pushed;
+   - the branch is deleted when nothing differs from `main`;
+   - `direct` is refused until M6.
+8. **§5.7 (budget):** only real Claude runs are measured
+   (`usage.measured`), and failed batches aren't. The default estimate is
+   40k tokens a note.
+9. **§5.13 (local mode):** `<out>/sanitized` beside `<out>/work`; Claude is
+   the default generator.
 
 ### Folded in from M4 (2026-11-30)
 
@@ -1055,66 +1399,54 @@ otherwise.
 
 ### M5
 
-- **The generator replaces the stub** (`stubGenerator` in
-  `scripts/lib/claude.mjs`, `generator: 'stub'` in `run.json`). It must
-  accept every eligible item, so the gate then opens whenever entity notes
-  wait. That's expected during the bootstrap.
-- **Budget defaults are placeholders** (`scripts/lib/budget.mjs`: 1M tokens,
-  40% for the auditor, 60k and 40k per item). Measure and set them.
-  `tokensUsed` counts input, output, and cache-creation tokens; check that
-  against how the subscription limit counts.
-- **Usage-limit detection** (`isUsageLimit`) matches the CLI's "Claude AI
-  usage limit reached" result, HTTP 429, and stderr. Confirm against a real
-  limit.
-- **The generator is granted `$RUNNER_TEMP/sanitized`**, never `work/`.
-  `sync-local` still writes the sanitized view inside its output folder; give
-  it the same split before Claude runs locally.
-- **An old copy kept for a formatting failure isn't checked for hidden
-  names**, because full mode doesn't have the hidden-name and real-name
-  checks yet. Add them before any generated page can be reverted (review
-  round 1, finding 10).
-- **PR mode and hand deletions.** A squash merge's message may drop the
-  `Portal-Sync-Run` trailer, which would make the sync's own removals look
-  like hand deletions. Design PR mode around merge commits, or keep the
-  trailer in the PR title and body (review round 1, finding 14).
-- **Rulings on hand-deleted notes.** Any ruling that names a hand-deleted
-  note restores it to the queue. Once `exclude` is parsed, an `exclude`
-  ruling should keep it down instead (review round 2, finding 4).
-- **Hand-deleted session pages** can only be restored by editing the state
-  manifest (README). Consider a ruling for it.
-- **"Known" by name alone.** `check.mjs` (registry title check) and
-  `compile.mjs` (the bare-link rule) still ask `registry.has(name)`, which
-  is true when any note has that name. The hidden-name check, and those two,
-  should use the note-aware test that `finalize` uses
-  (`registry.notesFor(name).has(note)`), or the finalized hidden list.
-  Otherwise a name registered for one note hides another note's name
-  (review round 2).
-- **Source 5 (Policy global rules)** isn't built. The spec doesn't define
-  the global-rule grammar (`folder: …`, name lists). A folder rule needs the
-  raw tree, which is deleted before the generator runs. So expand it either
-  at step 1, into a private file the generator can't read, or at step 5.
-- **Generator mode and folders:** `check.mjs --mode generator` requires
-  `--vault-folders`, but folder names must never reach the generator. In
-  generator mode, pass an empty list, or a file outside the generator's
-  granted directories.
-- **Candidates:** `registry.mjs build --candidates` writes them privately.
-  `auditor-confirm` candidates pass the deterministic checks, but must go
-  into the auditor's evidence bundle (M6).
-- **The Policy parser** reads only `known`, `real-names`, and `sweep-allow`.
-  The other ruling types, handouts, and `common` lines are counted as
-  `other` until M5. The sanitized Policy is rebuilt from parsed lines, so
-  M5's new ruling types must be added to the parser before the generator
-  sees them.
-- **Leak checks and reverting:** the hidden-name and real-name checks hold
-  pages for possible leaks, so like `links:bare-hidden` they must drop the
-  page, not revert it (proposed change 7).
-- **Frontmatter is a strict subset.** The generator skill must quote every
-  string (`title: "…"`), and use `aliases: ["…"]`. Plain values with `: ` or
-  ` #`, and nested maps, are refused.
-- **The generator's check command** is
-  `node scripts/check.mjs --mode generator --verbose` with the sources,
-  manifest, registry, and the two vault lists. Its verbose output names notes,
-  so it must stay in the generator's private output.
+Each note below was handled in M5 (see that section), except where it says
+otherwise.
+
+- **The generator replaces the stub:** done; it accepts every eligible note.
+- **Budget defaults:** measured on the real vault and set (40k tokens a
+  note; the 1M budget and the auditor's 40% stay). Whether the
+  subscription limit counts cache reads is still unknown: re-check against
+  real nightly runs.
+- **Usage-limit detection:** still unconfirmed against a real limit.
+- **The sanitized/work split:** done in `sync-local` too.
+- **Reverted pages and hidden names:** full mode now runs on reverted pages.
+- **PR mode and hand deletions:** merge commits only (a content repo
+  setting).
+- **Rulings on hand-deleted notes:** `exclude` keeps them down; any other
+  ruling restores a session page too.
+- **"Known" by name alone:** replaced by the note-aware `knownFor`.
+- **Source 5:** `known-folder` (expanded at step 1) and `known-names`.
+- **Generator mode and folders:** the generator check passes an empty list.
+- **Candidates:** unchanged; `auditor-confirm` candidates go into the
+  auditor's evidence bundle (M6).
+- **The Policy parser:** the full grammar.
+- **Leak checks drop pages,** never revert them.
+- **Frontmatter subset:** spelled out in the skill.
+- **The generator's check command:** `scripts/generator-check.mjs`, with no
+  arguments.
+
+### M6
+
+- **Turn `direct` back on** once the auditor exists:
+  - `sync.yml`'s input check;
+  - `prepare`'s `pr-mode-until-m6`;
+  - the vault caller's options.
+- **The auditor's evidence bundle** should include each page's check
+  warnings (`run.checkWarnings`: proper nouns and shared names), and the
+  `auditor-confirm` candidates.
+- **The auditor gets the same lockdown** (`dontAsk`, `.claude/sync-settings.json`,
+  granted folders), with read-only tools and `--json-schema`. Unlike the
+  generator, it reads the raw vault.
+- **The portal fingerprint doesn't cover git-ignored files** (`node_modules/`).
+  Writes there are denied by `dontAsk`; consider a stronger check if the
+  auditor gets any write access.
+- **An ambiguous plain name** (`known-names: Mara`, with two notes called
+  Mara) is known for neither, so even the note the DM meant is held. The
+  held item proposes the labeled ruling that settles it.
+- **The entity rule** (`structure:entity`) would hold a verbatim recap
+  that used a named entity. None does now. Mention it in the M8 runbook.
+- **`batch.md` lists every linked note** (35 kB for a hero). Trim it if
+  budgets get tight.
 
 ### M7
 

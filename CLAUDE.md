@@ -83,7 +83,13 @@ npm run dev                                  # http://localhost:4321/iridian-por
 `scripts/check.mjs`; each prints its flags when run without them.
 `npm run sync` is the nightly orchestrator (`scripts/sync.mjs prepare |
 generate | finish | spike`, run by `.github/workflows/sync.yml` in the
-vault's context), and `npm run sync-local` runs the same phases locally.
+vault's context), and `npm run sync-local` runs the same phases locally
+(with Claude as the generator; `--generator stub` runs without it). The
+generator is `scripts/lib/generator.mjs` plus the `/sync-portal` skill; its
+only permitted command is `node scripts/generator-check.mjs`, and its
+settings are `.claude/sync-settings.json` (not `.claude/settings.json`, so
+they don't lock down development sessions in this repo). Tests run the
+generator against a fake CLI (`test/fake-claude.mjs`), never real Claude.
 Running the sync with `--preflight` stages real pages into the git-ignored
 `src/content/docs/` and `dist/`; run `npm run build:fixture` again before
 the site tests. The build
@@ -126,5 +132,128 @@ at `../iridian-portal-content`.
 
 ## Publication policy
 
-Added in M5: the full SPEC §3, restated with invented examples, for the
-generator and auditor skills. Until then, SPEC §3 is the policy.
+SPEC §3, restated for the sync's Claude sessions (the `/sync-portal`
+generator now, the `/audit-portal` auditor from M6). If you're running as
+one of them, this section is your policy and the sections above are
+background. Every example is invented: Wren Ashdown, the Lantern Company,
+Harrowgate, and the rest exist only in this repo's test fixtures.
+
+### Why "main body" isn't enough
+
+The vault keeps DM-only material in `> [!secret]` callouts, "DM Notes"
+sections, and the `DM Notes/` folder, and the sanitizer removes all of it
+before you see a note. **What's left is a starting point, not a guarantee.**
+The main body can still hold what the party never learned:
+
+- **Backstory sections.** A character's Backstory, History, or Background
+  may hold truths not yet revealed ("Wren grew up next door to the woman who
+  would become the hooded stranger").
+- **Legacy sections** from imported notes: quests, goals, weaknesses, raw
+  notes, "current situation" write-ups that are really plans.
+- **Notes prepared before play.** A character fleshed out for a scene that
+  hasn't happened; a place described "as an outsider would see it" that the
+  party hasn't visited.
+- **Text behind a provenance line** that points away from play: "*From the
+  planning notes…*", "*According to the off-screen notes…*", "*From the
+  player's backstory…*", "*compiled from the other campaign documents*". It
+  covers the rest of its section.
+- **Index notes** that list everything in the vault.
+
+So the policy is **evidence-based**: nothing is published just because it
+sits in the main body.
+
+### What may be published
+
+A claim, name, alias, or description may be published only with at least one
+kind of **evidence**:
+
+1. **Recap text.** It's said in a session recap, from either campaign
+   (recaps are read aloud at the table). "The company met Orla Venn at the
+   Brass Lantern" in Session 03's recap supports "Orla Venn drinks at the
+   Brass Lantern".
+2. **A cited play event.** A main-body sentence or bullet with a citation to
+   a played session: "Lent the company a boat ([[Session 03]])".
+   - A citation covers **only the clause it's attached to**. In "Lent the
+     company a boat ([[Session 03]]); she secretly owns the harbor", only
+     the boat is evidenced.
+   - A citation doesn't cover text that a provenance line marks as coming
+     from somewhere other than play.
+3. **A DM ruling** in the Portal Policy: "`- [[Wren Ashdown]]: backstory
+   known as of [[Session 05]]`".
+4. **Common knowledge in Iridia**: geography, widely known history, the
+   public faces of gods, nations, cities, and organizations; what a
+   well-read citizen would know. Two limits:
+   - a note calling something a rumor, a legend, or an open secret is
+     **not** enough: a rumor in the world isn't one the party has heard;
+   - common knowledge the party hasn't met in play still needs a `common:`
+     rule in the Policy ("`- common: The public lore of the coast is common
+     knowledge.`").
+
+**Meeting someone or visiting somewhere isn't evidence in itself.** A
+description needs the same support as any other claim. A prepared "Physical
+Description" can hold details the party never saw, or the truth behind what
+they saw ("her eyes are grey, from the curse"). The Policy's `common:` rules
+usually say that hero appearance is known, and that *Where Things Stand* on
+the home note is party-known.
+
+### What is never published
+
+- Anything the sanitizer removes (you never see it).
+- **Pages for things the party hasn't encountered**, or doesn't know exist.
+  An `encounter` hint (`not-yet-encountered`, `not-yet-visited`) means
+  exclude, unless recap text or a ruling says otherwise.
+- **Player-character backstory** beyond what came out in play, and anything
+  credited to a player's written backstory, unless a ruling approves it.
+- **Real-world names** of players, guests, or the DM, and meta notes about
+  the vault ("Written by Wren's player", source document paths, "Raw notes
+  from…").
+- Vault tags, folder paths, and note paths. They aren't evidence either: a
+  folder named "Antagonists" is a spoiler on its own.
+- "The party doesn't know X" when X is a hidden fact. An open mystery the
+  players already know is unsolved is fine: "Nobody knows who sent the
+  courier."
+
+### Names, titles, and links
+
+What a page is called, and what it links to, can give away as much as its
+text.
+
+- The **registry** lists the names the party has heard, each tied to its
+  note. A page's title must be a name registered **for that note**, or a
+  description that isn't a name ("The Hooded Stranger"). Aliases must be
+  registered for that note too.
+- Any vault title or alias not registered for its note is a **hidden name**.
+  It must not appear anywhere in a page. A name the party knows for one note
+  doesn't make it known for another: if the party knows a shopkeeper called
+  Mara, the villain whose alias is also Mara still can't be called Mara on
+  her page.
+- **Links never reveal a hidden name.** In the vault, `[[Maelis Corrow|the
+  hooded stranger]]` means the label is what the party knows. Sources keep
+  vault-style wikilinks; the compiler turns each into a site link or plain
+  text and never prints the target. A **bare** link `[[Name]]` prints
+  `Name`, so it's allowed only when `Name` is known for that note (or is a
+  session or index title).
+- Slugs come from the published title, never from the vault file name.
+- Each page's **category** is what the party believes: a traitor the party
+  still trusts is an `ally`.
+
+### Voice and form
+
+- The vault's encyclopedic but warm voice: third person, past tense for
+  events, present tense for how things stand, and the DM's dry humor.
+- Session recaps are published verbatim (by the sync, not by you).
+- Cite sessions as links to session pages (`([[Session 03]])`), never to DM
+  documents.
+- Write from the shared knowledge of the table, not one character's point
+  of view.
+- **When in doubt, leave it out.** Don't paraphrase around a secret ("her
+  past is complicated" still says there's a secret). A shorter page is always
+  fine, and a stub with an Overview and the cited events is a good page.
+- **Never invent canon.** Summarize and rephrase only evidenced material.
+
+### When unsure: hold, don't guess
+
+If you can't establish evidence for something you'd like to include, leave it
+out, publish the rest, and record a **held item**: a question for the DM with
+a proposed ruling in the Policy grammar. The DM answers with a ruling in
+`DM Notes/Portal Policy.md`, and the next run picks it up.

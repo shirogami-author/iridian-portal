@@ -1,5 +1,6 @@
 // Running the Claude Code CLI headless (SPEC §4.4), and the stub generator
-// and auditor that stand in for Claude until M5 and M6.
+// and auditor. The stub generator stands in for Claude in tests; the stub
+// auditor stands in until M6, while the DM's PR review is the audit.
 //
 // Claude's JSON output and stderr go to files in a scratch folder, never to
 // stdout. Callers print counts only.
@@ -17,11 +18,15 @@ export class UsageLimitError extends Error {
 	}
 }
 
-/** A CLI failure. `code` is safe to print. */
+/**
+ * A CLI failure. `code` is safe to print. `tokens` is what the failed call
+ * used, when the CLI reported it (null when it didn't: killed, or no JSON).
+ */
 export class ClaudeError extends Error {
-	constructor(code) {
+	constructor(code, tokens = null) {
 		super(code);
 		this.code = code;
+		this.tokens = tokens;
 	}
 }
 
@@ -56,13 +61,13 @@ export function tokensUsed(result) {
  * The environment drops ANTHROPIC_API_KEY, so the CLI authenticates with
  * CLAUDE_CODE_OAUTH_TOKEN (the subscription), and turns off the updater.
  */
-export async function runClaude({ prompt, cwd, scratch, name, args = [], role = 'generator', timeoutMs = 15 * 60_000, bin = 'claude' }) {
+export async function runClaude({ prompt, cwd, scratch, name, args = [], role = 'generator', timeoutMs = 15 * 60_000, bin = 'claude', env: extraEnv = {} }) {
 	await mkdir(scratch, { recursive: true });
 	const outFile = path.join(scratch, `${name}.json`);
 	const errFile = path.join(scratch, `${name}.stderr`);
 	const out = await open(outFile, 'w');
 	const err = await open(errFile, 'w');
-	const env = { ...process.env, DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1' };
+	const env = { ...process.env, ...extraEnv, DISABLE_AUTOUPDATER: '1', DISABLE_TELEMETRY: '1', DISABLE_ERROR_REPORTING: '1' };
 	delete env.ANTHROPIC_API_KEY;
 	const full = ['-p', '--output-format', 'json', '--setting-sources', 'project', '--strict-mcp-config', '--no-session-persistence', ...args, prompt];
 	const code = await new Promise((resolve) => {
@@ -91,7 +96,7 @@ export async function runClaude({ prompt, cwd, scratch, name, args = [], role = 
 	if (isUsageLimit(result, stderr, code === 'spawn' ? 0 : code)) throw new UsageLimitError(role);
 	if (code === 'spawn') throw new ClaudeError('claude-not-found');
 	if (!result) throw new ClaudeError(`claude-no-json (exit ${code})`);
-	if (result.is_error || code !== 0) throw new ClaudeError(`claude-error (${String(result.subtype ?? 'unknown').replace(/[^\w-]/g, '')})`);
+	if (result.is_error || code !== 0) throw new ClaudeError(`claude-error (${String(result.subtype ?? 'unknown').replace(/[^\w-]/g, '')})`, tokensUsed(result));
 	return result;
 }
 

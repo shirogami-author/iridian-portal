@@ -92,7 +92,8 @@ export function setextHeadings(lines) {
 	return found;
 }
 
-const THEMATIC_BREAK =/^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+/** A thematic break (`---`, `***`, `___`). */
+export const THEMATIC_BREAK = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 
 /**
  * True if `content` (a line with its quote markers removed) starts a block

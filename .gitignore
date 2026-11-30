@@ -16,3 +16,7 @@ _content/
 
 # The compiled fixture world (scripts/build-fixture-site.mjs).
 _fixture/
+
+# Claude Code files that are local to one machine.
+.claude/scheduled_tasks.lock
+.claude/settings.local.json

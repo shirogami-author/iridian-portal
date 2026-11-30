@@ -35,6 +35,7 @@ test('sync-local publishes every verbatim recap, and nothing hidden', async () =
 
 	const pages = await readCompiled(s.content);
 	assert.deepEqual([...pages.keys()].sort(), [
+		'handouts/harbor-letter',
 		'index',
 		'sessions/act-1-5/session-04',
 		'sessions/act-1/session-02',
@@ -57,11 +58,21 @@ test('sync-local publishes every verbatim recap, and nothing hidden', async () =
 	assert.equal(manifest['Session 02'].decided_at, 'f'.repeat(40));
 	assert.match(manifest['Session 02'].raw_hash, /^sha256:/);
 	assert.equal(manifest['Session 05'], undefined);
-	const outputs = (await readdir(s.out('out1'))).sort();
+	// As in CI, the sanitized view (which the generator may read) sits next
+	// to the work folder (which it may not), not inside it.
+	assert.deepEqual((await readdir(s.out('out1'))).sort(), ['sanitized', 'work']);
+	const outputs = (await readdir(path.join(s.out('out1'), 'work'))).sort();
 	assert.deepEqual(outputs, [
-		'candidates.json', 'corpus.json', 'hidden-names.json', 'real-names.json', 'registry.json', 'report.md', 'review.md',
-		'run.json', 'sanitized', 'vault-folders.json', 'vault-names.json',
+		'candidates.json', 'corpus.json', 'hidden-names.json', 'hygiene.md', 'real-names.json', 'registry.json', 'report.md', 'review.md',
+		'run.json', 'vault-folders.json', 'vault-names.json',
 	]);
+	const hygiene = await readFile(path.join(s.out('out1'), 'work', 'hygiene.md'), 'utf8');
+	assert.match(hygiene, /- \[\[Wren Ashdown\]\]: backstory not revealed in play \(sections: Backstory\)/);
+	// The rest of the Policy seed: recap-missing sessions, handout candidates, global rules.
+	assert.match(hygiene, /^- \[\[Session 05\]\]: publish the summary$/m);
+	assert.match(hygiene, /^- \[\[Unsent Note\]\]: publish verbatim/m);
+	assert.doesNotMatch(hygiene, /\[\[Harbor Letter\]\]: publish verbatim/);
+	assert.match(hygiene, /^- common: Where Things Stand/m);
 });
 
 test('a second run changes nothing, and keeps lastUpdated', async () => {

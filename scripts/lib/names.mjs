@@ -64,6 +64,15 @@ export function loadRegistry(json) {
 		/** True if `name` is a registry name. */
 		has: (name) => names.has(normalizeName(name)),
 		notesFor: (name) => notesByName.get(normalizeName(name)) ?? new Set(),
+		/**
+		 * True if `name` is known for `note` (SPEC §5.5): registered for that
+		 * very note. A name registered for other notes, or with no note at
+		 * all, doesn't count: the registry build gives a plain name its note
+		 * when exactly one note has it.
+		 */
+		knownFor(name, note) {
+			return notesByName.get(normalizeName(name))?.has(note) ?? false;
+		},
 		size: names.size,
 	};
 }

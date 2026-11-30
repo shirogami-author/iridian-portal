@@ -53,10 +53,16 @@ const HIDDEN = [
 	'Rowan Example',
 	'Jordan Sample',
 	'Hidden Thread',
-	'Meet me at',
 	'Browse',
-	'exclude',
-	'common knowledge',
+	'invented-drive',
+	'Never handed out',
+	'Unsent Note',
+	'Lark Ashdown',
+	'A handout.',
+	'Slipped under the door',
+	'Characters/The Lantern Company',
+	'known-folder',
+	'never mentioned',
 	'#hero',
 	'adventuring_party',
 	'Session Prep',
@@ -67,7 +73,7 @@ test('the fixture vault: what is kept, what is removed, and the counts', async (
 	assert.deepEqual(
 		notes.map((n) => n.title),
 		[
-			'Drowned Chapel', 'Harrowgate', 'Home', 'Maelis Corrow', 'Minor NPCs', 'Orla Venn', 'Portal Policy',
+			'Drowned Chapel', 'Harbor Letter', 'Harrowgate', 'Home', 'Maelis Corrow', 'Minor NPCs', 'Orla Venn', 'Portal Policy',
 			'Prison Break 01', 'Prison Break 02', 'Session 02', 'Session 03', 'Session 04', 'Session 05', 'Session Index',
 			'Silas Grimmond', 'Sunstone Amulet', 'Tamsin Reed', 'The Brass Lantern', 'The Gilded Hand', 'The Lantern Company',
 			'The Saltglass Compact', 'The Siege of Harrowgate', 'Wren Ashdown',
@@ -88,7 +94,7 @@ test('the fixture vault: what is kept, what is removed, and the counts', async (
 	}
 	// The hidden corpus holds what was removed.
 	const removed = corpus.join('\n');
-	for (const hidden of ['Lark Ashdown', 'smuggles', 'Secret Reason Name', 'Meet me at', 'will discover']) assert.ok(removed.includes(hidden));
+	for (const hidden of ['Lark Ashdown', 'smuggles', 'Secret Reason Name', 'invented-drive', 'Never handed out', 'will discover']) assert.ok(removed.includes(hidden), hidden);
 });
 
 test('the generated frontmatter: kind, region, aliases, session fields, and hints', async () => {
@@ -104,6 +110,7 @@ test('the generated frontmatter: kind, region, aliases, session fields, and hint
 	assert.deepEqual(data['Prison Break 01'], { kind: 'session', session: 1, campaign: 'prison-break' });
 	assert.deepEqual(data.Home, { kind: 'index' });
 	assert.deepEqual(data['Portal Policy'], { kind: 'policy' });
+	assert.deepEqual(data['Harbor Letter'], { kind: 'handout' });
 });
 
 test('index notes: Home keeps Where Things Stand, the Session Index keeps its tables', async () => {
@@ -125,8 +132,41 @@ test('the Policy keeps only ruling lines, and never real names', async () => {
 	const { body } = parsePage(notes.find((n) => n.title === 'Portal Policy').text);
 	assert.equal(
 		body,
-		'# Portal Policy\n\n- [[Orla Venn|Mistress of the Grey Fleet]]: known name\n- [[The Siege of Harrowgate]]: known\n- sweep-allow: Lantern\n',
+		[
+			'# Portal Policy',
+			'',
+			'- common: The public lore of the coast is common knowledge.',
+			'- known-names: [[Tamsin Reed|Tam]], Grey Fleet',
+			'- [[Orla Venn|Mistress of the Grey Fleet]]: known name',
+			'- [[The Siege of Harrowgate]]: known',
+			'- [[Drowned Chapel]]: exclude',
+			'- [[Wren Ashdown]]: backstory known as of [[Session 03]]',
+			'- [[Wren Ashdown]]#Backstory: publish the childhood next to Maelis Corrow',
+			'- image harbor-map.png: publish',
+			'- [[Harbor Letter]]: publish verbatim (given in [[Session 03]])',
+			'- sweep-allow: Lantern',
+			'',
+		].join('\n'),
 	);
+});
+
+test('an allowlisted handout keeps only its text; other DM notes, and handouts without a break, are removed', async () => {
+	const { notes, counts } = sanitizeVault(await readVault(await fixtureVault()));
+	const { body } = parsePage(notes.find((n) => n.title === 'Harbor Letter').text);
+	assert.equal(body, 'To the company at the Brass Lantern,\n\nMeet me at the lighthouse at the turn of the tide. Come alone, or don\'t come.\n\n— A friend\n');
+	assert.ok(!notes.some((n) => n.title === 'Unsent Note' || n.title === 'The Hidden Thread'));
+	assert.equal(counts['files:dm-notes'], 2);
+
+	const policy = '- [[Letter]]: publish verbatim\n- [[Plain]]: publish verbatim\n';
+	const vault = await fakeVault({
+		'DM Notes/Portal Policy.md': policy,
+		'DM Notes/Letter.md': '# Letter\n\n> [!note] Status\n\n---\n\n*From the drive.*\n**Source:** invented-drive/x.docx\n\nText.\n\n> [!tip] An aside\n> inside\nlazy\n\nMore.\n- Source: drive/x.docx\n> **Status:** handed out in Session 03.\n\n*Handed out in Session 03; written by the villain.*\n',
+		'DM Notes/Plain.md': '# Plain\n\nNo break, so no way to tell the banner from the text.\n',
+	});
+	const out = sanitizeVault(vault);
+	assert.equal(parsePage(out.notes.find((n) => n.title === 'Letter').text).body, 'Text.\n\nMore.\n');
+	assert.ok(!out.notes.some((n) => n.title === 'Plain'));
+	assert.equal(out.counts['files:handout-unsplit'], 1);
 });
 
 test('callouts: secret of any case and fold, nested at any depth, with lazy continuation', () => {

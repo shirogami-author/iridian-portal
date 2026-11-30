@@ -7,7 +7,7 @@ const today = '2026-11-28';
 const ally = (body, extra = {}) => source({ title: 'Test Page', category: 'ally', ...extra }, body);
 
 /** Compile one page `Test` next to a published `Target` page. */
-function compileOne(body, { registry = registryOf(['Target Name', 'Known']), manifest = {}, status = 'published', previous, extra } = {}) {
+function compileOne(body, { registry = registryOf([{ name: 'Target Name', note: 'Target Name' }, 'Known']), manifest = {}, status = 'published', previous, extra } = {}) {
 	const result = compileSources({
 		sources: [
 			{ note: 'Test', text: ally(body, extra) },
@@ -242,4 +242,16 @@ test('a page held for a possible leak, or taken down in the manifest, is dropped
 		assert.deepEqual(run('Old text.', { status, slug: 'people/test-page' }), [], status);
 		assert.deepEqual(run(null, { status, slug: 'people/test-page' }, new Set(['Test'])), [], `${status}, excluded`);
 	}
+});
+
+test('bare links are note-aware: a name known for one note is not known for another', () => {
+	const registry = registryOf([{ name: 'Mara', note: 'Mara the Baker' }, { name: 'Target Name', note: 'Target Name' }, 'Plain Known']);
+	// "Mara" is a vault note's title too (the villain's), and known only for the baker.
+	const sources = (body) => [{ note: 'Test', text: ally(body) }];
+	const compile = (body, noteTitles = ['Mara', 'Mara the Baker', 'Target Name']) =>
+		compileSources({ sources: sources(body), manifest: { Test: { status: 'published', slug: 'people/test-page' } }, registry, today, noteTitles });
+	assert.deepEqual(compile('Met [[Mara]].').failures.map((f) => f.issues.map((i) => i.code)), [['links:bare-hidden']]);
+	assert.deepEqual(compile('Met [[Target Name]] and [[Plain Known]].').failures, []);
+	// Without knowing that "Mara" is a note title, the name alone decides (it's registered).
+	assert.deepEqual(compile('Met [[Mara]].', []).failures, []);
 });

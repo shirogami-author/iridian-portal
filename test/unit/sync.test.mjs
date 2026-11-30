@@ -10,7 +10,7 @@ import { parsePage } from '../../src/lib/frontmatter.mjs';
 import { readCompiled } from '../../scripts/compile.mjs';
 import { SYNC_TRAILER, commitAll, deletedBySync } from '../../scripts/lib/git.mjs';
 import { finish, generate, pendingPersister, prepare } from '../../scripts/sync.mjs';
-import { fixtureVault } from '../helpers.mjs';
+import { fakeClaudeBin, fixtureVault } from '../helpers.mjs';
 
 const WELCOME = '---\ntitle: "Welcome"\ndescription: "A landing page."\n---\n\nHello.\n';
 const SHA = 'a'.repeat(40);
@@ -62,13 +62,15 @@ async function world() {
 		content: content.clone,
 		state: state.clone,
 		remotes: { content: content.remote, state: state.remote },
-		async run({ mode = 'direct', requeue = 'none', simulate = 'none', today = '2026-12-01', tooling = SHA, generator } = {}) {
+		async run({ mode = 'direct', requeue = 'none', simulate = 'none', today = '2026-12-01', tooling = SHA, generator, claude } = {}) {
 			n += 1;
 			const work = path.join(dir, `work-${n}`);
-			const run = await prepare({ raw: vault, state: w.state, content: w.content, work, toolingSha: tooling, mode, requeue, simulate, today, runId: `run-${n}` });
+			// `claude`: the real generator wrapper, with the fake CLI steered by `claude.fake`.
+			if (claude) process.env.FAKE_CLAUDE = JSON.stringify(claude.fake ?? {});
+			const run = await prepare({ raw: vault, state: w.state, content: w.content, work, toolingSha: tooling, mode, requeue, simulate, today, runId: `run-${n}`, ...(claude ? { generator: 'claude' } : {}) });
 			if (!run.gate.proceed) return run;
 			if (generator) run.actionable = run.items.filter((i) => !i.waitsOnPending && generator.accepts(i)).map((i) => i.note);
-			await generate(run, { persist: pendingPersister({ stateDir: w.state, mode }), ...(generator ? { generator } : {}) });
+			await generate(run, { work, persist: pendingPersister({ stateDir: w.state, mode }), ...(generator ? { generator } : {}), ...(claude ? { bin: await fakeClaudeBin() } : {}) });
 			await finish(run, { raw: vault, state: w.state, content: w.content, work });
 			return run;
 		},
@@ -98,15 +100,18 @@ test('a first run publishes the sessions and pushes content, then state', async 
 	const w = await world();
 	const run = await w.run();
 	assert.ok(run.gate.proceed);
-	assert.deepEqual(run.pushed, { content: true, state: true });
-	assert.equal(run.content.added.length, 5);
+	assert.deepEqual(run.pushed, { content: true, state: true, pr: null });
+	// Five sessions, and the allowlisted handout, published verbatim without Claude.
+	assert.equal(run.content.added.length, 6);
+	assert.ok(run.content.added.includes('handouts/harbor-letter'));
 	// The hand-written landing page gains its lastUpdated.
 	assert.deepEqual(run.content.updated, ['index']);
 	assert.deepEqual(run.content.removed, []);
 	// The stub regenerated the landing page from its source, and the stub auditor passed it.
-	assert.deepEqual(run.generated, ['Home']);
-	assert.deepEqual(run.audited, ['Home']);
-	assert.equal(run.pendingPushes, 1);
+	assert.deepEqual(run.generated.sort(), ['Harbor Letter', 'Home']);
+	assert.deepEqual(run.audited.sort(), ['Harbor Letter', 'Home']);
+	// One mid-run push per batch: the two notes aren't related, so two batches.
+	assert.equal(run.pendingPushes, 2);
 
 	const manifest = JSON.parse(w.remoteFile('state', 'manifest.json'));
 	assert.equal(manifest.Home.status, 'published');
@@ -126,13 +131,13 @@ test('a first run publishes the sessions and pushes content, then state', async 
 
 	// Every sync commit carries the trailer; the content commit names counts only.
 	const contentLog = w.remoteLog('content');
-	assert.match(contentLog, /^sync: 5 added, 1 updated, 0 removed\n+Portal-Sync-Run: run-1/);
+	assert.match(contentLog, /^sync: 6 added, 1 updated, 0 removed\n+Portal-Sync-Run: run-1/);
 	assert.match(w.remoteLog('state'), new RegExp(`^sync: state\\n+${SYNC_TRAILER}: run-1`));
 	assert.match(w.remoteLog('state'), new RegExp(`sync: pending sources\\n+${SYNC_TRAILER}: run-1`));
 	assert.doesNotMatch(contentLog, /Session|Wren|Harrowgate/);
 
 	const report = await readFile(path.join(w.dir, 'work-1', 'report.md'), 'utf8');
-	assert.match(report, /Added 5, updated 1, removed 0/);
+	assert.match(report, /Added 6, updated 1, removed 0/);
 	assert.match(report, /\*\*Outcome:\*\* finished/);
 });
 
@@ -287,7 +292,7 @@ test('off mode writes nothing, anywhere', async () => {
 	const run = await w.run({ mode: 'off', requeue: 'kind:index' });
 	assert.ok(run.gate.proceed);
 	assert.deepEqual(run.content.updated, ['sessions/act-1/session-02']);
-	assert.deepEqual(run.pushed, { content: false, state: false });
+	assert.deepEqual(run.pushed, { content: false, state: false, pr: null });
 	assert.equal(run.pendingPushes, 0);
 	assert.deepEqual([w.remoteLog('content'), w.remoteLog('state')], logs);
 	assert.equal(git(w.content, 'status', '--porcelain'), '');
@@ -318,7 +323,7 @@ test('a page held for a formatting problem keeps its last version; a leak drops 
 	for (const f of await readdir(sources)) published[f.slice(0, -3)] = await readFile(path.join(sources, f), 'utf8');
 	const manifest = JSON.parse(await readFile(path.join(w.state, 'manifest.json'), 'utf8'));
 	const previous = await readCompiled(w.content);
-	const result = compileAndCheck({ published, manifest, registry: loadRegistry({ names: [], structural: Object.keys(manifest) }), previous, today: '2026-12-02', vaultNames: [], vaultFolders: [] });
+	const result = compileAndCheck({ published, manifest, registry: loadRegistry({ names: [], structural: Object.keys(manifest) }), previous, today: '2026-12-02', vaultNames: [], vaultFolders: [], hidden: [], realNames: [] });
 	const outcome = Object.fromEntries(result.failures.map((f) => [f.note, f.outcome]));
 	assert.equal(outcome['Session 02'], 'kept at its last version');
 	assert.equal(outcome[s03.slice(0, -3)], 'left out');
@@ -332,13 +337,13 @@ test('generate refuses to run while the raw vault is on disk (CLI)', async () =>
 	const w = await world();
 	const work = path.join(w.dir, 'work-cli');
 	const script = path.resolve('scripts', 'sync.mjs');
-	execFileSync(process.execPath, [script, 'prepare', '--raw', w.vault, '--state', w.state, '--content', w.content, '--work', work, '--portal-ref', SHA, '--mode', 'off'], { stdio: 'ignore' });
+	execFileSync(process.execPath, [script, 'prepare', '--raw', w.vault, '--state', w.state, '--content', w.content, '--work', work, '--portal-ref', SHA, '--mode', 'off', '--generator', 'stub'], { stdio: 'ignore' });
 	assert.throws(
 		() => execFileSync(process.execPath, [script, 'generate', '--work', work, '--state', w.state, '--raw', w.vault, '--mode', 'off'], { stdio: 'pipe', encoding: 'utf8' }),
 		(err) => /FAIL \(raw-vault-present\)/.test(err.stderr),
 	);
 	const out = execFileSync(process.execPath, [script, 'generate', '--work', work, '--state', w.state, '--raw', path.join(w.dir, 'gone'), '--mode', 'off'], { encoding: 'utf8' });
-	assert.match(out, /generate \(stub\): 1 generated/);
+	assert.match(out, /generate \(stub\): 2 generated/);
 	await rm(work, { recursive: true });
 });
 
@@ -389,7 +394,7 @@ test('generate and finish refuse a run.json whose mode disagrees with the workfl
 	const w = await world();
 	const work = path.join(w.dir, 'work-mode');
 	const script = path.resolve('scripts', 'sync.mjs');
-	execFileSync(process.execPath, [script, 'prepare', '--raw', w.vault, '--state', w.state, '--content', w.content, '--work', work, '--portal-ref', SHA, '--mode', 'off'], { stdio: 'ignore' });
+	execFileSync(process.execPath, [script, 'prepare', '--raw', w.vault, '--state', w.state, '--content', w.content, '--work', work, '--portal-ref', SHA, '--mode', 'off', '--generator', 'stub'], { stdio: 'ignore' });
 	assert.throws(
 		() => execFileSync(process.execPath, [script, 'generate', '--work', work, '--state', w.state, '--raw', path.join(w.dir, 'gone'), '--mode', 'direct'], { stdio: 'pipe', encoding: 'utf8' }),
 		(err) => /FAIL \(mode-mismatch\)/.test(err.stderr),
@@ -433,4 +438,199 @@ test('only the newest deletion of a file decides who deleted it', async () => {
 	git(dir, 'commit', '--quiet', '-m', 'main moved');
 	git(dir, 'merge', '--quiet', '--no-ff', '--no-edit', 'sync/local');
 	assert.equal(deletedBySync(dir, base, 'docs/x.md'), true);
+});
+
+// ---------------------------------------------------------------------------
+// M5: Policy rulings, PR mode, and the Claude generator (with a fake CLI).
+
+const policyFile = (w) => path.join(w.vault, 'DM Notes', 'Portal Policy.md');
+async function addRuling(w, line) {
+	await edit(policyFile(w), '## Handouts', `${line}\n\n## Handouts`);
+	w.vaultCommit('policy');
+}
+
+test('an exclude ruling takes a page down without Claude; removing the ruling brings it back', async () => {
+	const w = await world();
+	const first = await w.run();
+	assert.ok(first.content.added.includes('handouts/harbor-letter'));
+	await addRuling(w, '- [[Harbor Letter]]: exclude');
+	const second = await w.run();
+	assert.deepEqual(second.content.removed, ['handouts/harbor-letter']);
+	assert.deepEqual(second.excludedByPolicy, ['Drowned Chapel', 'Harbor Letter']);
+	const manifest = JSON.parse(w.remoteFile('state', 'manifest.json'));
+	assert.equal(manifest['Harbor Letter'].status, 'excluded');
+	assert.equal(manifest['Harbor Letter'].policy_excluded, true);
+	assert.equal(w.remoteFile('state', 'sources/published/Harbor Letter.md'), null);
+
+	// The landing page can't be excluded.
+	await addRuling(w, '- [[Home]]: exclude');
+	const home = await w.run();
+	assert.ok(home.warnings.some((x) => /excludes the landing page/.test(x)));
+	assert.ok(!home.content.removed.includes('index'));
+	await edit(policyFile(w), '- [[Harbor Letter]]: exclude\n', '');
+	w.vaultCommit('policy');
+	const third = await w.run();
+	assert.deepEqual(third.content.added, ['handouts/harbor-letter']);
+	assert.equal(JSON.parse(w.remoteFile('state', 'manifest.json'))['Harbor Letter'].status, 'published');
+});
+
+test('a ruling that names a session taken down by hand restores it; an exclude ruling keeps it down', async () => {
+	const w = await world();
+	await w.run();
+	git(w.content, 'pull', '--quiet', 'origin', 'main');
+	git(w.content, 'rm', '--quiet', 'docs/sessions/act-1/session-02.md');
+	git(w.content, 'commit', '--quiet', '-m', 'take down');
+	git(w.content, 'push', '--quiet', 'origin', 'HEAD:main');
+	const down = await w.run();
+	assert.deepEqual(down.notes.handDeleted, ['Session 02']);
+	await addRuling(w, '- [[Session 02]]: publish');
+	const back = await w.run();
+	assert.deepEqual(back.content.added, ['sessions/act-1/session-02']);
+	assert.equal(JSON.parse(w.remoteFile('state', 'manifest.json'))['Session 02'].status, 'deterministic');
+	await addRuling(w, '- [[Session 02]]: exclude');
+	const excluded = await w.run();
+	assert.deepEqual(excluded.content.removed, ['sessions/act-1/session-02']);
+});
+
+test('the Claude generator may not publish straight to main before the auditor exists', async () => {
+	const w = await world();
+	await assert.rejects(
+		prepare({ raw: w.vault, state: w.state, content: w.content, work: path.join(w.dir, 'work-x'), toolingSha: SHA, mode: 'direct', generator: 'claude' }),
+		(err) => err.code === 'pr-mode-until-m6',
+	);
+});
+
+test('PR mode: content goes to the rolling sync/pending branch; main, and the hand-deletion baseline, stay put', async () => {
+	const w = await world();
+	const mainBefore = git(w.remotes.content, 'rev-parse', 'main');
+	const run = await w.run({ mode: 'pr' });
+	assert.equal(run.pushed.pr, 'updated');
+	assert.equal(run.pushed.content, false);
+	assert.equal(run.pushed.state, true);
+	assert.equal(git(w.remotes.content, 'rev-parse', 'main'), mainBefore);
+	assert.match(git(w.remotes.content, 'log', '-1', '--format=%B', 'sync/pending'), /^sync: 6 added, 1 updated, 0 removed\n+Portal-Sync-Run: run-1/);
+	assert.equal(JSON.parse(w.remoteFile('state', 'state.json')).content_sha, mainBefore);
+	// The content checkout is left on main, clean.
+	assert.equal(git(w.content, 'rev-parse', '--abbrev-ref', 'HEAD'), 'main');
+	assert.equal(git(w.content, 'status', '--porcelain'), '');
+	const report = await readFile(path.join(w.dir, 'work-1', 'report.md'), 'utf8');
+	assert.match(report, /\*\*PR mode:\*\*.*sync PR.*was updated/);
+
+	// A quiet night leaves the PR alone; a forced re-run on a later date doesn't touch it either.
+	assert.equal((await w.run({ mode: 'pr' })).gate.proceed, false);
+	git(w.content, 'fetch', '--quiet', 'origin');
+	const again = await w.run({ mode: 'pr', requeue: 'sessions', today: '2026-12-05' });
+	assert.equal(again.pushed.pr, 'unchanged');
+
+	// The DM merges the PR with a merge commit; GitHub deletes the branch.
+	const dm = path.join(w.dir, 'dm-clone');
+	execFileSync('git', ['clone', '--quiet', w.remotes.content, dm], { stdio: 'ignore' });
+	git(dm, 'merge', '--quiet', '--no-ff', '-m', 'Merge pull request #1 from sync/pending', 'origin/sync/pending');
+	git(dm, 'push', '--quiet', 'origin', 'main');
+	git(dm, 'push', '--quiet', 'origin', '--delete', 'sync/pending');
+	git(w.content, 'pull', '--quiet', 'origin', 'main');
+	git(w.content, 'fetch', '--quiet', '--prune', 'origin');
+	const merged = await w.run({ mode: 'pr' });
+	assert.ok(merged.gate.reasons.includes('content'));
+	assert.deepEqual(merged.notes.handDeleted, []);
+	assert.deepEqual([merged.content.added, merged.content.updated, merged.content.removed], [[], [], []]);
+	assert.equal(merged.pushed.pr, null);
+	assert.equal(JSON.parse(w.remoteFile('state', 'state.json')).content_sha, git(w.remotes.content, 'rev-parse', 'main'));
+});
+
+test('PR mode: when nothing differs from main any more, the stale branch is deleted', async () => {
+	const w = await world();
+	await w.run({ mode: 'pr' });
+	// Main catches up by hand (a fast-forward), but the branch is left behind.
+	git(w.content, 'fetch', '--quiet', 'origin');
+	git(w.content, 'merge', '--quiet', '--ff-only', 'origin/sync/pending');
+	git(w.content, 'push', '--quiet', 'origin', 'HEAD:main');
+	const run = await w.run({ mode: 'pr' });
+	assert.equal(run.pushed.pr, 'closed (nothing left to merge)');
+	assert.throws(() => git(w.remotes.content, 'rev-parse', '--verify', 'sync/pending'));
+});
+
+test('the Claude generator: decisions, questions, check holds, and measured usage (fake CLI)', async () => {
+	const w = await world();
+	const fake = {
+		default: { decision: 'exclude', reason: 'not met' },
+		decisions: {
+			'Wren Ashdown': { decision: 'publish', reason: 'hero', held: [{ question: 'Is her childhood known?', proposed_ruling: '- [[Wren Ashdown]]#Backstory: publish' }] },
+			'Silas Grimmond': { decision: 'publish', reason: 'oops' },
+			'Maelis Corrow': { decision: 'hold', held: [{ question: 'Should the stranger have a page?', proposed_ruling: '- [[Maelis Corrow]]: exclude' }] },
+		},
+		pages: {
+			'Wren Ashdown': '---\ntitle: "Wren Ashdown"\ndescription: "A cartographer."\ncategory: "hero"\n---\n\nLeads [[The Lantern Company]] ([[Session 02]]).\n',
+			// A hidden title: the checks hold it, whatever the generator thought.
+			'Silas Grimmond': '---\ntitle: "Silas Grimmond"\ncategory: "foe"\n---\n\nA smuggler.\n',
+		},
+	};
+	const run = await w.run({ mode: 'pr', claude: { fake } });
+	assert.equal(run.generator, 'claude');
+	assert.ok(run.content.added.includes('party/wren-ashdown'));
+	assert.ok(!run.content.added.some((s) => s.includes('silas')));
+	const held = JSON.parse(w.remoteFile('state', 'held.json')).items;
+	const byNote = (note) => held.filter((h) => h.note === note);
+	assert.deepEqual(byNote('Wren Ashdown').map((h) => [h.partial, h.question]), [[true, 'Is her childhood known?']]);
+	assert.deepEqual(byNote('Maelis Corrow').map((h) => [h.partial ?? false, h.proposed_ruling]), [[false, '- [[Maelis Corrow]]: exclude']]);
+	assert.ok(byNote('Silas Grimmond')[0].codes.includes('registry:title'));
+	const manifest = JSON.parse(w.remoteFile('state', 'manifest.json'));
+	assert.equal(manifest['Wren Ashdown'].status, 'published');
+	assert.equal(manifest['Maelis Corrow'].status, 'held');
+	assert.equal(manifest['Silas Grimmond'].status, 'held');
+	assert.equal(manifest['Orla Venn'].status, 'excluded');
+	// Excluding the landing page is never taken: it's held, and the page stays.
+	assert.equal(manifest.Home.status, 'published');
+	assert.match(byNote('Home')[0].question, /wanted to leave the landing page out/);
+	assert.ok(!run.content.removed.includes('index'));
+	// Usage is measured per batch and kept for the estimates.
+	assert.ok(run.batchUsage.length > 0 && run.batchUsage.every((b) => b.tokens === 3500));
+	const usage = JSON.parse(w.remoteFile('state', 'state.json')).usage.measured.generator;
+	assert.equal(usage.tokens, 3500 * run.batchUsage.length);
+	const report = await readFile(path.join(w.dir, 'work-1', 'report.md'), 'utf8');
+	assert.match(report, /### Open questions[\s\S]*Is her childhood known\?/);
+	assert.match(report, /\*\*Maelis Corrow\*\* \(generator\): Should the stranger have a page\?\n  - Proposed ruling: `- \\\[\\\[Maelis Corrow\\\]\\\]: exclude`/);
+	assert.match(report, /Batch 1: \d item\(s\), 3500 tokens/);
+
+	// A ruling that names a held note re-queues it.
+	await addRuling(w, '- [[Maelis Corrow]]: known name');
+	git(w.content, 'fetch', '--quiet', 'origin');
+	const next = await w.run({ mode: 'pr', claude: { fake } });
+	assert.ok(next.items.find((i) => i.note === 'Maelis Corrow')?.reasons.includes('policy'));
+});
+
+test('a note the generator keeps failing on is held after three attempts', async () => {
+	const w = await world();
+	const fake = { mode: 'error' };
+	let run;
+	for (let i = 0; i < 3; i += 1) {
+		git(w.content, 'fetch', '--quiet', 'origin');
+		run = await w.run({ mode: 'pr', claude: { fake } });
+		assert.ok(run.batchFailures.length > 0);
+		// A failed batch is charged its estimate, so the budget still runs out.
+		assert.ok(run.usage.generator > 0);
+	}
+	// A hero comes first in the queue, so every run tried it.
+	const held = JSON.parse(w.remoteFile('state', 'held.json')).items;
+	assert.ok(held.some((h) => h.note === 'Wren Ashdown' && /failed on this note 3 times/.test(h.question)));
+	const state = JSON.parse(w.remoteFile('state', 'state.json'));
+	assert.equal(state.queue['Wren Ashdown'], undefined);
+	// Failed batches count against the budget, not toward the per-item estimate.
+	assert.deepEqual(state.usage, { measured: {} });
+});
+
+test('held items from the checks ask a usable question, with a ruling that would settle it', async () => {
+	const { checkQuestion } = await import('../../scripts/sync.mjs');
+	const alias = checkQuestion('Orla Venn', [{ code: 'names:hidden', detail: 'The Grey Widow', note: 'Orla Venn' }, { code: 'registry:alias', detail: 'The Grey Widow' }], 'was not published');
+	assert.match(alias.question, /hasn't heard: “The Grey Widow”\. If the party knows it/);
+	assert.match(alias.question, /aren't names the party knows for this note/);
+	assert.equal(alias.proposed_ruling, '- [[Orla Venn|The Grey Widow]]: known name');
+	// A DM Notes title can never be made known, so the ruling leaves it out instead.
+	const dm = checkQuestion('Wren Ashdown', [{ code: 'names:hidden', detail: 'Hidden Thread', note: 'The Hidden Thread', dm: true }], 'was not published');
+	assert.match(dm.question, /also the name of a DM Notes note, so it can never be published/);
+	assert.equal(dm.proposed_ruling, '- [[Wren Ashdown]]: leave out Hidden Thread');
+	// Real names: no detail, no proposal.
+	const real = checkQuestion('Wren Ashdown', [{ code: 'names:real', detail: '' }, { code: 'links:broken', detail: '/x/' }], 'was left out');
+	assert.match(real.question, /real-world name.*Other check failures: links:broken\./);
+	assert.equal(real.proposed_ruling, null);
 });

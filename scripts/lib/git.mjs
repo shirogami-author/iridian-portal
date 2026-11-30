@@ -92,3 +92,28 @@ export function deletedBySync(repo, since, file) {
 	const newest = entries.find((e) => !e.merge) ?? entries[0];
 	return Boolean(newest?.sync);
 }
+
+/** The `docs/` pages at a ref: Map(slug → text). */
+export function pagesAt(repo, ref) {
+	const pages = new Map();
+	for (const slug of slugsAt(repo, ref)) pages.set(slug, git(repo, ['show', `${ref}:docs/${slug}.md`]) + '\n');
+	return pages;
+}
+
+/** The tree hash of a ref, or null if the ref doesn't exist. */
+export const treeOf = (repo, ref) => git(repo, ['rev-parse', '--verify', '--quiet', `${ref}^{tree}`], { allowFail: true });
+
+/**
+ * Force-push HEAD to a rolling branch on origin (PR mode's `sync/pending`,
+ * SPEC §5.12). Only ever used for that branch, never for main.
+ */
+export function forcePushBranch(repo, branch) {
+	if (branch === 'main' || !/^sync\/[\w.-]+$/.test(branch)) throw new GitError('git-bad-branch');
+	return git(repo, ['push', '--quiet', '--force', 'origin', `HEAD:refs/heads/${branch}`], { allowFail: true }) !== null;
+}
+
+/** Delete a rolling branch on origin. Returns true on success. */
+export function deleteRemoteBranch(repo, branch) {
+	if (branch === 'main' || !/^sync\/[\w.-]+$/.test(branch)) throw new GitError('git-bad-branch');
+	return git(repo, ['push', '--quiet', 'origin', '--delete', branch], { allowFail: true }) !== null;
+}

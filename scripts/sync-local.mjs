@@ -1,22 +1,32 @@
 #!/usr/bin/env node
 // Local mode (SPEC §5.13): the sync pipeline on the DM's machine, the same
-// phases as the nightly workflow (scripts/sync.mjs), in one process. The
-// generator and auditor are still the M4 stubs; Claude joins in M5.
+// phases as the nightly workflow (scripts/sync.mjs), in one process, with
+// the DM's own Claude login for the generator. The auditor is still the
+// stub until M6; the DM's review of the `sync/local` branches is the audit.
 //
 //   node scripts/sync-local.mjs --vault <vault> --content <content> \
 //     --state <state> [--out <private-dir>] [--date YYYY-MM-DD] \
-//     [--requeue <value>] [--preflight] [--branch sync/local] [--no-git]
+//     [--requeue <value>] [--budget <tokens>] [--generator claude|stub] \
+//     [--model sonnet] [--preflight] [--branch sync/local] [--no-git]
 //
 // - The vault is read, never written. It is sanitized into `<out>/sanitized`.
+// - The generator (`--generator claude`, the default) runs with the same
+//   lockdown as in CI (scripts/lib/generator.mjs). It may read the portal
+//   checkout, `<out>/sanitized`, and its scratch folder in `<out>/work`,
+//   and nothing else: the vault, content, and state checkouts are denied
+//   by name as well. `--generator stub` runs without Claude.
 // - The state repo gets the manifest, state, held items, and page sources;
 //   the content repo gets the compiled pages.
 // - Both are written on a local branch (`sync/local` by default), created
 //   fresh from `main` and committed, never on `main` itself. Review the result
 //   with `git diff main..sync/local`, then merge and push by hand.
-// - `<out>` (a new temporary folder unless given) receives the private
-//   outputs: the sanitized view, the registry, the hidden-name, real-name,
-//   and candidate lists, the hidden corpus, `review.md` for the DM,
-//   `report.md` (the sync report), and `run.json`.
+// - `<out>` (a new temporary folder unless given) holds two folders, as
+//   in CI: `sanitized/` (the sanitized view, which the generator may read)
+//   and `work/` (which it may not, apart from its scratch folders): the
+//   registry, the hidden-name, real-name, and candidate lists, the hidden
+//   corpus, `review.md` for the DM, `hygiene.md` (the vault hygiene list and
+//   a draft backstory table for the Policy), `report.md` (the sync report),
+//   and `run.json`.
 // - `--preflight` also runs the private preflight build. It stages the
 //   compiled pages into this checkout's git-ignored `src/content/docs/`.
 //
@@ -113,10 +123,12 @@ function checkRepo(repo, branch, label) {
  * Run the pipeline: prepare, generate, and finish, in local mode. Returns
  * the run (see scripts/sync.mjs). Everything private goes to `out`.
  */
-export async function syncLocal({ vault, content, state, out, today = todayUtc(), vaultSha = null, requeue = 'none', preflight = false }) {
-	const run = await prepare({ raw: vault, state, content, work: out, toolingSha: 'local', mode: 'local', requeue, today, vaultSha, force: true });
-	await generate(run);
-	await finish(run, { raw: vault, state, content, work: out, preflight, privateOutputs: true });
+export async function syncLocal({ vault, content, state, out, today = todayUtc(), vaultSha = null, requeue = 'none', budget, preflight = false, generator = 'stub', model = 'sonnet', bin }) {
+	const work = path.join(out, 'work');
+	const sanitized = path.join(out, 'sanitized');
+	const run = await prepare({ raw: vault, state, content, work, sanitized, toolingSha: 'local', mode: 'local', requeue, budget, today, vaultSha, generator, model, force: true });
+	await generate(run, { work, bin, deny: [vault, content, state] });
+	await finish(run, { raw: vault, state, content, work, preflight, privateOutputs: true });
 	return run;
 }
 
@@ -139,6 +151,9 @@ async function main() {
 			branch: { type: 'string', default: 'sync/local' },
 			'no-git': { type: 'boolean', default: false },
 			requeue: { type: 'string', default: 'none' },
+			budget: { type: 'string' },
+			generator: { type: 'string', default: 'claude' },
+			model: { type: 'string', default: 'sonnet' },
 			preflight: { type: 'boolean', default: false },
 		},
 	});
@@ -161,6 +176,11 @@ async function main() {
 
 	let vaultSha = null;
 	let vaultDirty = false;
+	// Claude runs from this checkout, and the checks that follow too: it must
+	// be exactly a commit, so nothing uncommitted steers either.
+	if (values.generator === 'claude' && git(paths.portal, ['status', '--porcelain'], { allowFail: true }) !== '') {
+		throw new LocalError('the portal checkout has uncommitted changes; commit or stash them first (or use --generator stub)');
+	}
 	if (!values['no-git']) {
 		vaultSha = git(paths.vault, ['rev-parse', 'HEAD']);
 		vaultDirty = git(paths.vault, ['status', '--porcelain']) !== '';
@@ -177,6 +197,9 @@ async function main() {
 		today: values.date ?? todayUtc(),
 		vaultSha,
 		requeue: values.requeue,
+		budget: values.budget,
+		generator: values.generator,
+		model: values.model,
 		preflight: values.preflight,
 	});
 
@@ -185,11 +208,12 @@ async function main() {
 	console.log(`registry: ${run.registryCounts.names} name(s), ${run.registryCounts.hidden} hidden, ${run.registryCounts.candidates} candidate(s), ${run.registryCounts.realNames} real name(s)`);
 	console.log(`sessions: ${s.pages} page(s), ${s.written} source(s) changed, ${s.removed} removed, ${s.kept} left as ruled, ${s.skipped.length} skipped`);
 	for (const line of countsLine(run).filter((l) => !l.startsWith('pushed:'))) console.log(line);
+	if (run.batchUsage.length) console.log(`generator usage: ${run.batchUsage.map((b) => `${b.items} item(s) ${b.tokens} tokens`).join('; ')}`);
 	if (run.preflight) console.log(`preflight build: ${run.preflight}`);
 	if (vaultDirty) console.log('note: the vault has uncommitted changes; they were included');
 
 	if (!values['no-git']) {
-		const message = `sync-local: ${s.pages} session page(s)`;
+		const message = `sync-local: ${s.pages} session page(s), ${run.generated.length} generated`;
 		const contentChanged = commitAll(paths.content, message, { runId: run.id, asSync: false });
 		const stateChanged = commitAll(paths.state, `${message}\n\nVault ${vaultSha}${vaultDirty ? ' (with uncommitted changes)' : ''}.`, { runId: run.id, asSync: false });
 		console.log(`git: content ${contentChanged ? 'committed' : 'unchanged'}, state ${stateChanged ? 'committed' : 'unchanged'}, on ${values.branch}`);

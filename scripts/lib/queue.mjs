@@ -83,11 +83,12 @@ export function sourceCategory(text) {
  * @param {{ type, value? }} o.requeue
  * @param {Record<string, string>} o.published  published sources (for categories)
  * @param {Set<string>} o.heroes  notes the raw vault marks as heroes or the party
+ * @param {Set<string>} [o.excluded]  notes an `exclude` ruling keeps off the site
  * @returns {{ queue: Record<string, { reasons: string[] }>, items: object[], discardPending: string[] }}
  *   `items` sorted by priority; `discardPending` lists pending sources a
  *   new reason makes stale.
  */
-export function buildQueue({ notes, manifest, persisted = {}, pending = {}, deterministic, recapLinks = new Set(), policyNotes = new Set(), requeue = { type: 'none' }, published = {}, heroes = new Set() }) {
+export function buildQueue({ notes, manifest, persisted = {}, pending = {}, deterministic, recapLinks = new Set(), policyNotes = new Set(), requeue = { type: 'none' }, published = {}, heroes = new Set(), excluded = new Set() }) {
 	const sessionTitles = new Set(notes.filter((n) => n.data.kind === 'session').map((n) => n.title.toLowerCase()));
 	const queue = {};
 	const items = [];
@@ -95,6 +96,8 @@ export function buildQueue({ notes, manifest, persisted = {}, pending = {}, dete
 	for (const note of notes) {
 		if (!isEligible(note, deterministic)) continue;
 		const title = note.title;
+		// An `exclude` ruling wins over every other reason.
+		if (excluded.has(title)) continue;
 		const entry = Object.hasOwn(manifest, title) ? manifest[title] : undefined;
 		// A page taken down by hand stays down until a ruling names the note
 		// (SPEC §7), whatever else changes.
@@ -141,7 +144,9 @@ export function buildQueue({ notes, manifest, persisted = {}, pending = {}, dete
 		const party = heroes.has(title) || PARTY_CATEGORIES.has(category);
 		const priority = reasons.has('policy') ? PRIORITY.policy : reasons.has('recap-link') ? PRIORITY.recap : party ? PRIORITY.party : citations > 0 ? PRIORITY.cited : PRIORITY.other;
 		const sorted = [...reasons].sort();
-		queue[title] = { reasons: sorted };
+		// Failed generator attempts carry over, so a note that keeps failing is held.
+		const attempts = persisted[title]?.attempts;
+		queue[title] = { reasons: sorted, ...(attempts ? { attempts } : {}) };
 		items.push({ note: title, reasons: sorted, priority, citations, kind: note.data.kind, ...(waitsOnPending ? { waitsOnPending } : {}) });
 	}
 	items.sort((a, b) => a.priority - b.priority || b.citations - a.citations || (a.note < b.note ? -1 : a.note > b.note ? 1 : 0));
@@ -277,7 +282,7 @@ export function policyChanges(before = [], after = []) {
 	const a = new Set(before);
 	const b = new Set(after);
 	const changed = [...after.filter((l) => !a.has(l)), ...before.filter((l) => !b.has(l))];
-	return { changed: changed.length, targets: new Set(changed.flatMap(linkTargets)) };
+	return { changed: changed.length, lines: changed, targets: new Set(changed.flatMap(linkTargets)) };
 }
 
 /**

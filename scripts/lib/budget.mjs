@@ -1,6 +1,11 @@
 // The per-run Claude budget (SPEC §5.7, §5.8): a token cap and a time cap,
-// with a share reserved for the auditor. M5 measures real costs and sets the
-// defaults; until then these are placeholders.
+// with a share reserved for the auditor.
+//
+// Tokens are counted as input + output + cache creation; cache reads are
+// left out (they're cheap, and about ten times the rest). Measured in M5 on
+// the real vault (2026-11-30, Sonnet): two batches of three character notes
+// took 111k and 105k tokens (36k a note), plus about 1M cache reads each,
+// in 23 and 38 turns, 1.5 and 2 minutes. The defaults below follow.
 
 /** Tokens per run when the caller doesn't set `budget`. */
 export const DEFAULT_BUDGET = 1_000_000;
@@ -10,8 +15,10 @@ export const AUDITOR_SHARE = 0.4;
 export const TIME_CAP_MINUTES = 60;
 /** Minutes of the time cap kept back for the auditor. */
 export const AUDITOR_MINUTES = 20;
-/** Per-item estimates until a run has measured some. */
-export const DEFAULT_ESTIMATE = { generator: 60_000, auditor: 40_000 };
+/** Per-item estimates until a run has measured some (the auditor's is still a guess). */
+export const DEFAULT_ESTIMATE = { generator: 40_000, auditor: 40_000 };
+/** No estimate goes below this, whatever was measured. */
+export const MIN_ESTIMATE = 10_000;
 
 /** Parse the `budget` input: a positive whole number of tokens. */
 export function parseBudget(input) {
@@ -21,10 +28,14 @@ export function parseBudget(input) {
 	return value;
 }
 
-/** Per-item cost estimate for a role, from measured usage. */
+/**
+ * Per-item cost estimate for a role, from measured usage. Only real Claude
+ * runs are measured (`usage.measured`); anything else in `usage` (an M4
+ * stub's made-up counts) is ignored.
+ */
 export function estimate(usage, role) {
-	const u = usage?.[role];
-	return u && u.items > 0 ? Math.ceil(u.tokens / u.items) : DEFAULT_ESTIMATE[role];
+	const u = usage?.measured?.[role];
+	return u && u.items > 0 ? Math.max(MIN_ESTIMATE, Math.ceil(u.tokens / u.items)) : DEFAULT_ESTIMATE[role];
 }
 
 /**
@@ -44,6 +55,8 @@ export class Meter {
 		this.now = now;
 		this.spent = 0;
 		this.items = 0;
+		// What successful calls used: the measurement behind later estimates.
+		this.measured = { items: 0, tokens: 0 };
 	}
 
 	/** True if `cost` more tokens fit and there is time left. */
@@ -51,15 +64,22 @@ export class Meter {
 		return this.spent + cost <= this.limit && this.now() < this.deadline;
 	}
 
-	charge(tokens, items = 1) {
+	/** Charge tokens; `measured: false` (a failed call) counts against the budget only. */
+	charge(tokens, items = 1, { measured = true } = {}) {
 		this.spent += Math.max(0, tokens);
 		this.items += items;
+		if (measured) {
+			this.measured.items += items;
+			this.measured.tokens += Math.max(0, tokens);
+		}
 	}
 }
 
-/** Add a run's measured usage to the running totals. */
+/** Add a real Claude run's measured usage to the running totals (`usage.measured`). */
 export function recordUsage(usage = {}, role, meter) {
-	if (!meter || meter.items === 0) return usage;
-	const before = usage[role] ?? { items: 0, tokens: 0 };
-	return { ...usage, [role]: { items: before.items + meter.items, tokens: before.tokens + meter.spent } };
+	const measured = usage.measured ?? {};
+	const m = meter?.measured ?? (meter ? { items: meter.items, tokens: meter.spent } : null);
+	if (!m || m.items === 0) return { measured };
+	const before = measured[role] ?? { items: 0, tokens: 0 };
+	return { measured: { ...measured, [role]: { items: before.items + m.items, tokens: before.tokens + m.tokens } } };
 }

@@ -15,13 +15,17 @@
 //    bare links, and vault titles and aliases that appear in the prose,
 //    capitalized as names;
 // 2. Session Index summaries, the same way;
-// 4. `known` rulings in the Portal Policy.
+// 4. `known` rulings in the Portal Policy;
+// 5. Policy global rules: `known-names` lists, and `known-folder` rules,
+//    which the sync expands from the raw tree at step 1 (`extraKnown`;
+//    the CLI's `build` reads the sanitized view only, so it can't).
+//
+// Allowlisted handouts are registered under their titles.
 //
 // It also lists source-3 **candidates**: titles and aliases that appear as
 // prose words in clauses carrying a session citation, outside sections that
 // a provenance line marks. Candidates aren't registered; the DM approves them
-// with `known` rulings. (Source 5, Policy global rules, arrives with the
-// global-rule grammar in M5.)
+// with `known` rulings.
 //
 // `finalize` (step 5, after the generator has exited) reads the raw vault.
 // It drops any registered name that is a `DM Notes/` title or alias, adds
@@ -327,7 +331,7 @@ export function citedClauses(body, isSession) {
  * @param {{ notes: { title, data, body }[], policy: ReturnType<typeof parsePolicy> }} options
  * @returns {{ names: object[], structural: string[], candidates: object[], counts: object }}
  */
-export function buildRegistry({ notes, policy }) {
+export function buildRegistry({ notes, policy, extraKnown = [] }) {
 	const entities = notes.filter((n) => ENTITY_KINDS.has(n.data.kind));
 	const resolver = new Map();
 	const entries = [];
@@ -382,8 +386,25 @@ export function buildRegistry({ notes, policy }) {
 	// Rows for sessions that aren't in the sanitized view (pending ones) don't count.
 	const summaries = index ? [...parseSessionIndex(index.body)].filter(([target]) => played.has(target.toLowerCase())).map(([, s]) => s) : [];
 	for (const summary of summaries) heard(summary, 'index');
-	// Source 4: known rulings.
-	for (const { name, target } of policy?.known ?? []) add(name, resolve(target), 'policy');
+	// Source 4: known rulings. A plain name in a `known-names` list belongs to
+	// the one note with that title or alias; if several share it, to none, so
+	// it makes none of them known.
+	const owners = new Map();
+	for (const e of entries) {
+		const key = normalizeName(e.name);
+		if (!owners.has(key)) owners.set(key, new Set());
+		owners.get(key).add(e.note);
+	}
+	const soleOwner = (name) => {
+		const set = owners.get(normalizeName(name));
+		return set?.size === 1 ? [...set][0] : null;
+	};
+	for (const { name, target } of policy?.known ?? []) add(name, target ? resolve(target) : soleOwner(name), 'policy');
+	// Source 5: Policy global rules, expanded from the raw tree at step 1
+	// (`known-folder`), so folder names never reach this file.
+	for (const { name, note } of extraKnown) add(name, note, 'policy');
+	// Allowlisted handouts are published under their titles (SPEC §5.5).
+	for (const note of notes) if (note.data.kind === 'handout') add(note.title, note.title, 'handout');
 
 	const names = [...registered.values()].sort((a, b) => byText(a.name, b.name) || byText(a.note ?? '', b.note ?? ''));
 	const reg = loadRegistry({ names });
@@ -430,10 +451,13 @@ export function buildRegistry({ notes, policy }) {
  *
  * @param {{ registry: { names: object[], structural: string[] }, vault: Awaited<ReturnType<typeof readVault>> }} options
  */
-export function finalizeRegistry({ registry, vault }) {
+export function finalizeRegistry({ registry, vault, handouts = [] }) {
 	const namesOf = (note) => [note.title, ...note.aliases];
 	const dmNotes = vault.notes.filter((n) => n.cls === 'dm-notes' || n.cls === 'policy');
-	const dmNames = new Set(dmNotes.flatMap(namesOf).map(normalizeName));
+	// An allowlisted handout's title is published, so it stays registered
+	// for that note; its aliases stay hidden.
+	const handoutTitles = new Set(handouts);
+	const dmNames = new Set(dmNotes.flatMap((n) => (handoutTitles.has(n.title) ? n.aliases : namesOf(n))).map(normalizeName));
 	const names = registry.names.filter((e) => !dmNames.has(normalizeName(e.name)));
 	const structuralRaw = vault.notes.filter((n) => n.cls === 'session' || n.cls === 'index').flatMap(namesOf);
 	const structural = [...new Set([...registry.structural, ...structuralRaw])].sort(byText);
@@ -444,7 +468,7 @@ export function finalizeRegistry({ registry, vault }) {
 	const hidden = [];
 	for (const note of vault.notes) {
 		for (const name of new Set(namesOf(note))) {
-			if (reg.notesFor(name).has(note.title) || reg.isStructural(name)) continue;
+			if (reg.knownFor(name, note.title) || reg.isStructural(name)) continue;
 			hidden.push({ name, note: note.title, ...(note.cls === 'dm-notes' || note.cls === 'policy' ? { dm: true } : {}) });
 		}
 	}
@@ -460,11 +484,14 @@ export function finalizeRegistry({ registry, vault }) {
 	const realNames = [...new Set([...players, ...(policy?.realNames ?? [])])].sort(byText);
 
 	const vaultNames = [...new Set(vault.notes.flatMap(namesOf))].sort(byText);
+	// The same names with their notes, for the note-aware title check.
+	const vaultEntries = vault.notes.flatMap((n) => [...new Set(namesOf(n))].map((name) => ({ name, note: n.title })));
 	return {
 		registry: { names, structural },
 		hidden,
 		realNames,
 		vaultNames,
+		vaultEntries,
 		vaultFolders: [...vault.folders].sort(byText),
 		counts: { names: names.length, dropped: registry.names.length - names.length, structural: structural.length, hidden: hidden.length, realNames: realNames.length },
 	};

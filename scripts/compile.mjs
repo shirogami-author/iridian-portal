@@ -19,7 +19,9 @@
 // - Bare `[[Target]]` resolves the same way when Target is a registry name
 //   or a structural title (a session citation such as `[[Session 4]]`).
 //   Otherwise it's a failure that holds the page (`links:bare-hidden`),
-//   except on deterministic (verbatim recap) pages.
+//   except on deterministic (verbatim recap) pages. When Target is a vault
+//   note's title, it must be registered for that very note: a name the
+//   party knows for one note doesn't make another note's title known.
 // - `[[Target#Heading]]` gets an anchor only if the heading exists on the
 //   compiled target page.
 // - `> [!note]`, `[!tip]`, and `[!warning]` callouts become Starlight
@@ -200,11 +202,23 @@ export function collectHeadings(lines) {
  * @param {Map<string, string>} [options.previous]  slug → previously compiled text
  * @param {string} options.today  YYYY-MM-DD, for `lastUpdated`
  * @param {Set<string>} [options.exclude]  notes to leave out (held this run)
+ * @param {Iterable<string>} [options.noteTitles]  every vault note title the
+ *   caller knows of (the sanitized view), for the note-aware bare-link rule.
+ *   Manifest keys are used as well.
  * @returns {{ pages: object[], failures: object[], stats: object }} `pages`
  *   includes held pages kept at their previous version (`reverted: true`).
  */
-export function compileSources({ sources, manifest, registry, previous = new Map(), today, exclude = new Set() }) {
+export function compileSources({ sources, manifest, registry, previous = new Map(), today, exclude = new Set(), noteTitles = [], datesFrom = new Map() }) {
 	const index = manifestIndex(manifest);
+	// Which note a bare link's target is the title of, case-insensitively.
+	const titleOf = new Map();
+	for (const title of [...noteTitles, ...Object.keys(manifest).filter((k) => manifest[k]?.status !== 'renamed')]) {
+		if (!titleOf.has(title.toLowerCase())) titleOf.set(title.toLowerCase(), title);
+	}
+	const knownTarget = (target) => {
+		const note = titleOf.get(String(target).toLowerCase());
+		return note ? registry.knownFor(target, note) : registry.has(target);
+	};
 	const drafts = [];
 	const failures = [];
 	const stats = { embedsStripped: 0, reverted: 0 };
@@ -232,7 +246,7 @@ export function compileSources({ sources, manifest, registry, previous = new Map
 			if (link.label !== null || exempt) return;
 			if (link.target === '') {
 				if (link.heading) selfHeadings.push(link.heading);
-			} else if (!registry.has(link.target) && !registry.isStructural(link.target)) {
+			} else if (!registry.isStructural(link.target) && !knownTarget(link.target)) {
 				fail('links:bare-hidden', link.target);
 			}
 		};
@@ -357,18 +371,26 @@ export function compileSources({ sources, manifest, registry, previous = new Map
 		let lastUpdated = new Date(`${today}T00:00:00Z`);
 		const before = previous.get(draft.slug);
 		const candidate = formatPage(draft.data, body, PAGE_FIELDS);
-		let changed = true;
-		if (before !== undefined) {
+		const sameAs = (text) => {
+			if (text === undefined) return null;
 			try {
-				const old = parsePage(before);
+				const old = parsePage(text);
 				const { lastUpdated: oldDate, ...oldData } = old.data;
-				if (formatPage(oldData, old.body, PAGE_FIELDS) === candidate && oldDate instanceof Date) {
-					lastUpdated = oldDate;
-					changed = false;
-				}
+				return formatPage(oldData, old.body, PAGE_FIELDS) === candidate && oldDate instanceof Date ? oldDate : null;
 			} catch (err) {
 				if (!(err instanceof FrontmatterError)) throw err;
+				return null;
 			}
+		};
+		let changed = true;
+		const kept = sameAs(before);
+		if (kept) {
+			lastUpdated = kept;
+			changed = false;
+		} else {
+			// PR mode: a page already waiting in the open pull request keeps
+			// its date there, so an unchanged night doesn't touch the PR.
+			lastUpdated = sameAs(datesFrom.get(draft.slug)) ?? lastUpdated;
 		}
 		const data = { ...draft.data, lastUpdated };
 		pages.push({

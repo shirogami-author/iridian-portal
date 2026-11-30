@@ -11,7 +11,13 @@ name: Portal sync (reusable)
 # The raw vault is deleted right after it is sanitized, and checked out
 # again, at the same commit, only after the generator has finished. Private
 # working files go to $RUNNER_TEMP/work, and the sanitized view (which the
-# generator is granted from M5) to $RUNNER_TEMP/sanitized, next to it.
+# generator is granted) to $RUNNER_TEMP/sanitized, next to it. The generator
+# (Claude, through the /sync-portal skill) is granted the sanitized view and
+# its own scratch folder in work/, and nothing else (scripts/lib/generator.mjs).
+#
+# Until the auditor arrives (M6), publish_mode must be pr: the DM reviews and
+# merges every content change (SPEC §6, M5). direct is refused once Claude
+# generates pages.
 #
 # The write keys are on disk from the state and content checkouts on. The
 # vault's secrets are repo-level, so the main-only rule for runs that
@@ -29,14 +35,15 @@ on:
         type: string
         required: true
       publish_mode:
-        description: "direct | pr | off. pr arrives in M5. Runs from branches other than main must use off."
+        description: "pr | direct | off. Runs from branches other than main must use off. direct is refused until M6."
         type: string
-        default: direct
+        default: pr
       budget:
         description: Per-run Claude budget, in tokens (SPEC §5.8). Empty for the default.
         type: string
         default: ""
       generator_model:
+        description: The model the generator runs on (sonnet, or opus if the plan allows).
         type: string
         default: sonnet
       auditor_model:
@@ -86,12 +93,17 @@ jobs:
         env:
           PORTAL_REF: ${{ inputs.portal_ref }}
           REF: ${{ github.ref }}
+          GENERATOR_MODEL: ${{ inputs.generator_model }}
         run: |
           case "$MODE" in
-            direct|off) ;;
-            pr) echo "::error::publish_mode pr arrives in M5."; exit 1 ;;
-            *) echo "::error::publish_mode must be direct, pr, or off."; exit 1 ;;
+            pr|off) ;;
+            direct) echo "::error::publish_mode direct is refused until the auditor arrives (M6). Use pr."; exit 1 ;;
+            *) echo "::error::publish_mode must be pr or off (direct from M6)."; exit 1 ;;
           esac
+          if ! [[ "$GENERATOR_MODEL" =~ ^[a-z0-9.-]+$ ]]; then
+            echo "::error::generator_model must be a model name such as sonnet."
+            exit 1
+          fi
           if [ "$MODE" != off ] && [ "$REF" != refs/heads/main ]; then
             echo "::error::Runs from a branch other than main must use publish_mode: off."
             exit 1
@@ -125,6 +137,14 @@ jobs:
       - name: Install dependencies
         working-directory: portal
         run: npm ci --ignore-scripts --no-audit --no-fund --loglevel=error
+
+      # Also before any write key is on disk: the CLI's own install steps run
+      # here, with nothing to read. Pinned, with the updater off.
+      - name: Install the Claude Code CLI
+        run: |
+          npm install --global --no-audit --no-fund --loglevel=error @anthropic-ai/claude-code@2.1.326 > "$RUNNER_TEMP/claude-install.log" 2>&1 \
+            || { echo "::error::Could not install the Claude Code CLI."; exit 1; }
+          echo "Claude Code CLI installed ($(claude --version 2>/dev/null | head -c 40))."
 
       # Not actions/checkout: it logs "HEAD is now at <sha> <subject>", and a
       # vault commit subject can name a note. The token goes in a header for
@@ -173,9 +193,11 @@ jobs:
           BUDGET: ${{ inputs.budget }}
           SIMULATE: ${{ inputs.simulate }}
           EXPIRES: ${{ inputs.tokens_expire_on }}
+          GENERATOR_MODEL: ${{ inputs.generator_model }}
         run: |
           node scripts/sync.mjs prepare --raw "$GITHUB_WORKSPACE/raw" --state "$GITHUB_WORKSPACE/state" \
             --content "$GITHUB_WORKSPACE/content" --work "$WORK" --sanitized "$SANITIZED" --portal-ref "$PORTAL_REF" --mode "$MODE" \
+            --generator claude --model "$GENERATOR_MODEL" \
             --requeue "$REQUEUE" --budget "$BUDGET" --simulate "$SIMULATE" --tokens-expire-on "$EXPIRES" \
             --run-id "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --run-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
 
@@ -185,12 +207,6 @@ jobs:
           rm -rf "$GITHUB_WORKSPACE/raw"
           test ! -e "$GITHUB_WORKSPACE/raw"
           echo "Raw vault deleted."
-
-      - name: Install the Claude Code CLI
-        if: inputs.cli_spike
-        run: |
-          npm install --global --no-audit --no-fund --loglevel=error @anthropic-ai/claude-code@2.1.326 > "$RUNNER_TEMP/claude-install.log" 2>&1
-          echo "Claude Code CLI installed ($(claude --version 2>/dev/null | head -c 40))."
 
       - name: CLI auth spike
         if: inputs.cli_spike
@@ -206,10 +222,19 @@ jobs:
           unset ANTHROPIC_API_KEY
           node scripts/sync.mjs spike --work "$WORK" --model "$MODEL"
 
+      # Claude's output and stderr go to scratch files in $WORK, never here.
       - name: Generate (step 4)
         if: steps.prepare.outputs.continue == 'true'
         working-directory: portal
-        run: node scripts/sync.mjs generate --work "$WORK" --state "$GITHUB_WORKSPACE/state" --raw "$GITHUB_WORKSPACE/raw" --mode "$MODE"
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          if [ -z "$CLAUDE_CODE_OAUTH_TOKEN" ]; then
+            echo "::error::CLAUDE_CODE_OAUTH_TOKEN is not set on the vault repo."
+            exit 1
+          fi
+          unset ANTHROPIC_API_KEY
+          node scripts/sync.mjs generate --work "$WORK" --state "$GITHUB_WORKSPACE/state" --raw "$GITHUB_WORKSPACE/raw" --mode "$MODE"
 
       # Not actions/checkout: it logs "HEAD is now at <sha> <subject>", and a
       # vault commit subject can name a note. The token goes in a header for

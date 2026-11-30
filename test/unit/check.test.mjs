@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkPages, checkSources } from '../../scripts/check.mjs';
+import { slugify } from '../../src/lib/model.mjs';
 import { loadBad, loadWorld, registryOf } from '../helpers.mjs';
 
 const today = '2026-11-28';
@@ -81,7 +82,7 @@ test('schema: two pages may not share a title or alias', () => {
 		compiled('places/twin', { title: 'Twin', category: 'place' }),
 		ally('people/other', 'Other', 'x', { aliases: ['Twins'] }),
 		ally('people/alone', 'Alone'),
-	], { registry: registryOf(['Twins']) });
+	], { registry: registryOf([{ name: 'Twins', note: 'people/other' }]) });
 	for (const note of ['people/the-twin', 'places/twin', 'people/other']) assert.deepEqual(codesOf(results, note), ['schema:duplicate-name']);
 	assert.deepEqual(codesOf(results, 'people/alone'), []);
 });
@@ -161,7 +162,7 @@ test('links: internal links and anchors must resolve', () => {
 });
 
 test('registry: titles may not contain hidden names; aliases must be registry names', () => {
-	const registry = registryOf(['Orla', 'Known Alias', 'Harbor'], ['Session 9']);
+	const registry = registryOf(['Orla', { name: 'Known Alias', note: 'people/the-hooded-stranger' }, 'Harbor'], ['Session 9']);
 	const vaultNames = ['Orla Venn', 'Maelis Corrow', 'Harbor', 'Session 9'];
 	const manifest = { recap: { status: 'deterministic' } };
 	const results = check(
@@ -185,10 +186,12 @@ test('registry: titles may not contain hidden names; aliases must be registry na
 	assert.deepEqual(codesOf(results, 'recap'), [], 'deterministic pages are exempt');
 });
 
-test('generator mode and full mode run the M2 checks; unknown modes are refused', () => {
+test('generator mode and full mode run; full mode needs both name lists; unknown modes are refused', () => {
 	const pages = [ally('people/a', 'A')];
 	assert.deepEqual(codesOf(check(pages, { mode: 'generator' }), 'people/a'), []);
-	assert.deepEqual(codesOf(check(pages, { mode: 'full' }), 'people/a'), []);
+	assert.deepEqual(codesOf(check(pages, { mode: 'full', hidden: [], realNames: [] }), 'people/a'), []);
+	assert.throws(() => check(pages, { mode: 'full' }), /hidden-name and real-name/);
+	assert.throws(() => check(pages, { mode: 'full', hidden: [] }), /hidden-name and real-name/);
 	assert.throws(() => check(pages, { mode: 'oracle' }));
 });
 
@@ -231,4 +234,140 @@ test('structure: a backslash-escaped < is literal text, not HTML', () => {
 
 test('the vault lists are required, so no check is skipped silently', () => {
 	assert.throws(() => checkPages({ pages: [], manifest: {}, registry: registryOf([]) }), /required/);
+});
+
+// ---------------------------------------------------------------------------
+// M5: the full-mode name checks, warnings, and note-aware titles.
+
+const NAMES = registryOf(
+	[
+		{ name: 'Orla Venn', note: 'Orla Venn' },
+		{ name: 'Orla', note: 'Orla Venn' },
+		{ name: 'Mara', note: 'Mara the Baker' },
+		{ name: 'Harrowgate', note: 'Harrowgate' },
+		{ name: 'the Hooded Stranger', note: 'Maelis Corrow' },
+	],
+	['Session 3'],
+);
+const HIDDEN = [
+	{ name: 'Maelis Corrow', note: 'Maelis Corrow' },
+	{ name: 'Captain Orla Venn', note: 'Orla Venn' },
+	{ name: 'Mara', note: 'Maelis Corrow' },
+	{ name: 'Saltglass Coast', note: 'Saltglass Coast' },
+	{ name: 'Gilded Hands', note: 'The Gilded Hands' },
+	{ name: 'Vex', note: 'Vex' },
+	{ name: 'Saint-Clair Isle', note: 'Saint-Clair Isle' },
+];
+const full = (pages, extra = {}) => {
+	const warnings = new Map();
+	const results = check(pages, { mode: 'full', registry: NAMES, hidden: HIDDEN, realNames: ['Casey Invented'], warnings, ...extra });
+	return { results, warnings };
+};
+const warningsOf = (warnings, note) => (warnings.get(note) ?? []).map((w) => `${w.code}:${w.detail}`);
+
+/** An ally page whose slug follows its title; `note` defaults to the title. */
+const pg = (title, body = 'Text.', { note = title, ...extra } = {}) => ({ ...ally(`people/${slugify(title)}`, title, body, extra), note });
+
+test('hidden names: whole words, any case, possessives and plurals, anywhere on the page', () => {
+	const bodies = {
+		A: 'They saw maelis corrow at dawn.',
+		B: "Maelis Corrow's ship sailed.",
+		C: 'Two Maelis Corrows argued.',
+		D: 'The gilded hand was there.',
+		E: 'Text.',
+		F: 'Maelis\nCorrow split over a line.',
+		G: 'A Maelis-Corrow pact: hyphens split words.',
+		I: 'Maelis <mark>Corrow</mark> and <sup>more</sup>.',
+		J: 'Maelis<br>Corrow.',
+		K: 'Maelis&nbsp;Corrow and Mael&#105;s.',
+		L: 'Mae*lis* Corrow.',
+		M: 'An escaped stage direction: \\<Maelis Corrow enters>.',
+		N: 'Maelis Corrowmancer is a different word.',
+		O: 'Maelis_Corrow and Maelis~Corrow.',
+		P: 'Maelis\\Corrow.',
+		Q: 'Maelis&#x200B;Corrow.',
+		H: 'See [the friend](/iridian-portal/people/a/).',
+	};
+	const pages = Object.entries(bodies).map(([k, body]) => pg(k, body));
+	pages.push(pg('Friend of Maelis Corrow'), pg('Desc', 'Text.', { description: 'Kin of Maelis Corrow.' }));
+	const { results } = full(pages);
+	for (const k of ['A', 'B', 'C', 'D', 'F', 'G', 'I', 'J', 'K', 'L', 'M', 'O', 'P', 'Q', 'Friend of Maelis Corrow', 'Desc']) assert.ok(codesOf(results, k).includes('names:hidden'), k);
+	for (const k of ['E', 'H', 'N']) assert.deepEqual(codesOf(results, k), [], k);
+});
+
+test('hidden names: a registered variant of the same note is not a hit; a longer hidden form is', () => {
+	const { results } = full([pg('Orla Venn', 'Orla Venn and Orla sailed.'), pg('P', 'Captain Orla Venn sailed.')]);
+	assert.deepEqual(codesOf(results, 'Orla Venn'), []);
+	assert.deepEqual(codesOf(results, 'P'), ['names:hidden']);
+});
+
+test('hidden names: a name the party knows for another note is a warning elsewhere, and holds on its own page', () => {
+	const { results, warnings } = full([
+		pg('Other', 'Mara baked bread.'),
+		pg('Mara', 'Mara baked bread.', { note: 'Mara the Baker' }),
+		pg('The Hooded Stranger', 'Some call her Mara.', { note: 'Maelis Corrow' }),
+	]);
+	assert.deepEqual(codesOf(results, 'Other'), []);
+	assert.deepEqual(warningsOf(warnings, 'Other'), ['warning:shared-name:Mara']);
+	assert.deepEqual(codesOf(results, 'Mara the Baker'), []);
+	assert.deepEqual(warningsOf(warnings, 'Mara the Baker'), [], 'no warning on the page of the note it is known for');
+	assert.deepEqual(codesOf(results, 'Maelis Corrow'), ['names:hidden']);
+});
+
+test('hidden names: hyphenated words and names match either way', () => {
+	const place = compiled('places/saint-clair-isle/harbor', { title: 'Harbor', category: 'place', region: 'saint-clair-isle' });
+	const { results } = full([pg('Knight', 'A Vex-sworn knight.'), pg('Isle', 'They sailed to Saint Clair Isle.'), place]);
+	assert.deepEqual(codesOf(results, 'Knight'), ['names:hidden']);
+	assert.deepEqual(codesOf(results, 'Isle'), ['names:hidden']);
+	assert.deepEqual(codesOf(results, 'places/saint-clair-isle/harbor'), ['names:hidden']);
+});
+
+test('hidden names: a region is matched as words; recaps are exempt; generator mode never runs it', () => {
+	const place = compiled('places/saltglass-coast/harbor', { title: 'Harbor', category: 'place', region: 'saltglass-coast' });
+	const recap = compiled('sessions/act-1/session-3', { title: 'Session 3', category: 'session', session: 3, campaign: 'main', act: 'Act 1' }, 'We met Maelis Corrow.');
+	const { results } = full([place, recap], { manifest: { 'sessions/act-1/session-3': { status: 'deterministic' } } });
+	assert.deepEqual(codesOf(results, 'places/saltglass-coast/harbor'), ['names:hidden']);
+	assert.deepEqual(codesOf(results, 'sessions/act-1/session-3'), []);
+	assert.deepEqual(codesOf(check([ally('people/a', 'A', 'Maelis Corrow.')], { registry: NAMES }), 'people/a'), []);
+});
+
+test('real names: any page, recaps included, with no detail in the issue', () => {
+	const recap = compiled('sessions/act-1/session-3', { title: 'Session 3', category: 'session', session: 3, campaign: 'main', act: 'Act 1' }, "Casey Invented's character fell asleep.");
+	const { results } = full([recap, pg('A', 'Written by casey invented.'), pg('B', 'Casey went home.')], {
+		manifest: { 'sessions/act-1/session-3': { status: 'deterministic' } },
+	});
+	assert.deepEqual(results.get('sessions/act-1/session-3'), [{ code: 'names:real', detail: '' }]);
+	assert.deepEqual(codesOf(results, 'A'), ['names:real']);
+	assert.deepEqual(codesOf(results, 'B'), []);
+});
+
+test('proper-noun warnings: capitalized phrases that are not registry names, outside cited clauses', () => {
+	const body = [
+		'## Important Past Events',
+		'',
+		'- Sailed with the Grey Fleet to Harrowgate.',
+		'- Met the Order of the Silver Lamp ([Session 3](/iridian-portal/sessions/act-1/session-3/)).',
+		'- Orla Venn drinks at the Salt Cellar. Afterwards she left.',
+		'',
+		'`Code Name` and I stay quiet.',
+	].join('\n');
+	const { warnings } = full([pg('A', body)]);
+	assert.deepEqual(warningsOf(warnings, 'A').sort(), ['warning:proper-noun:Grey Fleet', 'warning:proper-noun:Salt Cellar']);
+});
+
+test('registry: a title or alias known only for another note fails; a plain description passes', () => {
+	const vaultNames = [{ name: 'Mara', note: 'Maelis Corrow' }, { name: 'Maelis Corrow', note: 'Maelis Corrow' }, { name: 'Mara', note: 'Mara the Baker' }];
+	const results = check(
+		[pg('Mara of the Coast', 'x', { note: 'Maelis Corrow' }), pg('Baker', 'x', { note: 'Mara the Baker', aliases: ['Mara'] }), pg('The Hooded Stranger', 'x', { note: 'Some Note', aliases: ['Orla'] })],
+		{ registry: NAMES, vaultNames },
+	);
+	assert.deepEqual(codesOf(results, 'Maelis Corrow'), ['registry:title']);
+	assert.deepEqual(codesOf(results, 'Mara the Baker'), []);
+	assert.deepEqual(codesOf(results, 'Some Note'), ['registry:alias']);
+});
+
+test('structure: named entities other than the plain ones are refused', () => {
+	const results = check([pg('Ent', '&Eacute;lan and Maelis&ZeroWidthSpace;Corrow.'), pg('Plain', 'Salt &amp; smoke, &lt;3, and a&nbsp;space.')]);
+	assert.deepEqual(codesOf(results, 'Ent'), ['structure:entity', 'structure:entity']);
+	assert.deepEqual(codesOf(results, 'Plain'), []);
 });

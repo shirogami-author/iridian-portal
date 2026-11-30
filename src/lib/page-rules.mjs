@@ -16,6 +16,8 @@ export const ASIDE_TYPES = ['note', 'tip', 'caution', 'danger'];
 const ALLOWED_TAGS = new Set(['br', 'hr', 'sup', 'sub', 'kbd', 'mark']);
 
 const issue = (code, detail = '') => ({ code, detail });
+/** Named entities a page may use. */
+const PLAIN_ENTITIES = new Set(['amp', 'lt', 'gt', 'quot', 'apos', 'nbsp']);
 
 /**
  * Remove fenced code blocks and inline code spans, so the prose rules don't
@@ -116,6 +118,11 @@ function proseIssues(prose) {
 	}
 	// Comments, processing instructions, declarations, and CDATA all hide text.
 	if (/<[!?]/.test(markup)) found.push(issue('structure:html', 'comment'));
+	// Named entities other than the plain ones could spell or split a name
+	// that the name checks then miss (`&Eacute;`, `&ZeroWidthSpace;`).
+	for (const match of prose.matchAll(/&([A-Za-z][A-Za-z0-9]*);/g)) {
+		if (!PLAIN_ENTITIES.has(match[1])) found.push(issue('structure:entity', match[1]));
+	}
 	if (/\]\(\s*<?[^)\s>]*>?\s+["'(]/.test(prose)) found.push(issue('links:title'));
 	const withoutHrefs = prose.replace(/\]\([^)\n]*\)/g, ']()');
 	if (/(^|\s)#[\p{L}_][\p{L}\p{N}_/-]*/mu.test(withoutHrefs)) found.push(issue('structure:tag'));

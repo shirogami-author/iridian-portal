@@ -3,9 +3,13 @@
 // which is fine because the issue is private. It is never printed to a log.
 
 import { INDEX_SLUG } from '../../src/lib/model.mjs';
+import { hygieneMarkdown } from './hygiene.mjs';
 
 export const SITE_URL = 'https://shirogami-author.github.io/iridian-portal';
 export const REPORT_TITLE = 'Portal sync report';
+export const CONTENT_PULLS = 'https://github.com/shirogami-author/iridian-portal-content/pulls';
+/** Hygiene notes shown in a report; the full list is in local mode's private output. */
+export const HYGIENE_LIMIT = 150;
 /** GitHub's comment limit is 65,536 characters; stay well under it. */
 export const COMMENT_LIMIT = 60_000;
 /** Warn this many days before `tokens_expire_on`. */
@@ -43,6 +47,11 @@ export function renderReport(r) {
 	out.push(`## Portal sync, ${r.date} (${r.mode})`, '');
 	out.push(`Run ${r.runUrl ? `[${r.runId}](${r.runUrl})` : r.runId}. Vault \`${short(r.vaultSha)}\`, tooling \`${short(r.toolingSha)}\`.`);
 	if (r.mode === 'off') out.push('', '**Off mode:** nothing was pushed and no state was written.');
+	if (r.mode === 'pr') {
+		const pr = r.pushed?.pr;
+		const what = pr === 'updated' ? `The [sync PR](${CONTENT_PULLS}) was updated. Review it, then merge it with a merge commit (not squash).` : pr ? `Sync PR branch: ${pr}.` : 'Nothing new to review.';
+		out.push('', `**PR mode:** content goes to the \`sync/pending\` branch for review. ${what}`);
+	}
 	out.push('', `**Outcome:** ${r.outcome}`);
 	if (r.error) out.push('', `**Error:** \`${r.error}\``);
 	for (const warning of r.warnings ?? []) out.push('', `> [!warning]\n> ${warning}`);
@@ -64,20 +73,52 @@ export function renderReport(r) {
 	];
 	if (moved.length) out.push('', '### Notes', '', ...moved);
 
+	if ((r.excludedByPolicy ?? []).length) out.push('', `Excluded by Policy rulings: ${r.excludedByPolicy.length}.`);
+
+	const item = (h) => `- **${esc(h.note)}** (${h.source}${h.codes?.length ? `: ${h.codes.join(', ')}` : ''}): ${esc(h.question)}${h.proposed_ruling ? `\n  - Proposed ruling: \`${esc(h.proposed_ruling)}\`` : ''}`;
+	const blocking = (r.held ?? []).filter((h) => !h.partial);
+	const partial = (r.held ?? []).filter((h) => h.partial);
 	out.push('', '### Held items', '');
-	out.push(...list(r.held ?? [], (h) => `- **${esc(h.note)}** (${h.source}${h.codes?.length ? `: ${h.codes.join(', ')}` : ''}): ${esc(h.question)}${h.proposed_ruling ? `\n  - Proposed ruling: \`${esc(h.proposed_ruling)}\`` : ''}`));
+	if (blocking.length) out.push('Each needs a ruling in `DM Notes/Portal Policy.md`. The next run picks it up.', '');
+	out.push(...list(blocking, item));
+	if (partial.length) {
+		out.push('', '### Open questions', '');
+		out.push('Claims left out of pages that were published without them. A ruling brings them back.', '');
+		out.push(...partial.map(item));
+	}
 
 	if ((r.checkFailures ?? []).length) {
 		out.push('', '### Check failures', '');
 		out.push(...r.checkFailures.map((f) => `- ${esc(f.note)}: ${codes(f.issues)}; ${f.outcome}`));
 	}
 
+	if ((r.checkWarnings ?? []).length) {
+		out.push('', '### Check warnings', '');
+		out.push('Not held. Proper nouns that are neither registry names nor in a cited clause, and hidden names the party knows for another note. Check each one in the PR.', '');
+		const kind = { 'warning:proper-noun': 'proper noun', 'warning:shared-name': 'shared name' };
+		out.push(...r.checkWarnings.map((w) => `- ${esc(w.note)}: ${w.warnings.map((x) => `${kind[x.code] ?? x.code} “${esc(x.detail)}”`).join(', ')}`));
+	}
+
+	if (r.hygiene) {
+		out.push('', `### Vault hygiene (${r.hygiene.length} item(s), changed since the last report)`, '');
+		out.push('Main-body text the pipeline treats as unverified. Moving it into callouts in the vault makes the portal simpler and safer. Advisory only.', '');
+		out.push('<details><summary>The list</summary>', '');
+		out.push(...hygieneMarkdown(r.hygiene, { limit: HYGIENE_LIMIT }).map((line) => line.replace(/</g, '\\<')));
+		out.push('', '</details>');
+	}
+
 	const q = r.queue ?? {};
 	out.push('', '### Queue and budget', '');
-	out.push(`- Queue: ${q.actionable ?? 0} for the generator, ${q.waiting ?? 0} waiting (the ${r.generator ?? 'stub'} generator can't take them yet).`);
+	const waiting = r.generator === 'stub' ? " (the stub generator can't take them)" : ' (behind a pending source)';
+	out.push(`- Queue: ${q.actionable ?? 0} for the generator, ${q.waiting ?? 0} waiting${waiting}.`);
 	out.push(`- Generated ${r.generated ?? 0}, audited ${r.audited ?? 0} (${r.auditedCarried ?? 0} carried over), pending ${r.pendingLeft ?? 0}.`);
 	if (r.budget) out.push(`- Budget: ${r.budget.total} tokens; generator ${r.budget.generatorSpent}/${r.budget.generator}, auditor ${r.budget.auditorSpent}/${r.budget.auditor}.`);
 	if (r.stopped) out.push(`- Stopped early: ${r.stopped}.`);
+	if ((r.batchFailures ?? []).length) out.push(`- Failed generator batches: ${r.batchFailures.length} (${[...new Set(r.batchFailures)].join(', ')}). Their notes stay on the queue.`);
+	for (const [i, b] of (r.batchUsage ?? []).entries()) {
+		const cost = b.costUsd ? `, about $${Number(b.costUsd).toFixed(2)} at API prices` : '';
+		out.push(`- Batch ${i + 1}: ${b.items} item(s), ${b.tokens ?? 0} tokens (+${b.cacheRead ?? 0} cache reads), ${b.turns ?? 0} turn(s)${cost}.`);
+	}
 	if (r.preflight) out.push(`- Preflight build: ${r.preflight}.`);
 	if (r.deploy) out.push(`- Portal deploy: ${r.deploy}.`);
 	out.push('');

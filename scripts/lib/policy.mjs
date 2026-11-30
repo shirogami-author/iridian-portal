@@ -3,50 +3,82 @@
 // match the ruling grammar and drops everything else, so free text (and the
 // DM's reasons, kept in a `[!secret]` callout) never reaches the generator.
 //
-// M3 handles three line types:
+// The grammar, one top-level bullet per line:
 //
-//   - [[Note]]: known name            the note's title is a known name
-//   - [[Note|Alias]]: known name      the alias (the label) is a known name
-//   - real-names: Name, Other Name    names that must never appear
-//   - sweep-allow: term               a generic word the leak sweep allows
+//   - common: <statement>                 a common-knowledge rule (global)
+//   - known-folder: <vault folder>        every note in the folder (and its
+//                                         subfolders) is known by its title
+//                                         and aliases (global; registry
+//                                         source 5). Never shown to the
+//                                         generator, since folder names can
+//                                         be spoilers.
+//   - known-names: [[Note]], [[Note|Alias]], Plain Name
+//                                         several known names at once
+//   - real-names: Name, Other Name        names that must never appear
+//   - sweep-allow: term                   a generic word the leak sweep allows
+//   - [[Note]]: known name                the note's title is a known name
+//   - [[Note|Alias]]: known name          the alias (the label) is known
+//   - [[Note]]: exclude                   never publish the note
+//   - [[Note]]: publish verbatim …        a handout (a `DM Notes/` note)
+//                                         published as written
+//   - image <file>: <ruling>              an image ruling (used from M7)
+//   - [[Note]]: <ruling>                  any other ruling about a note, for
+//   - [[Note]]#Section: <ruling>          the generator: "backstory known as
+//   - [[Note#Section]]: <ruling>          of [[Session 29]]", "publish", …
 //
-// `known` may be written for `known name`. The other ruling types (`exclude`,
-// `publish`, backstory rulings, `image`, handouts, and the `common` global
-// rules) arrive in M5; until then such lines are counted as `other`.
-//
-// Only top-level bullets count: lines inside callouts, blockquotes, fences,
-// or nested lists are ignored.
+// `known` may be written for `known name`. Rulings are one line each. Only
+// top-level bullets count: lines inside callouts, blockquotes, fences, or
+// nested lists are ignored, and so is anything that isn't ruling-shaped.
 
 import { fenceCloses, fenceOpen } from './markdown.mjs';
 
 const BULLET = /^[-*+][ \t]+(.*?)[ \t]*$/;
-const KNOWN = /^\[\[([^[\]|#\n]+?)(?:\|([^[\]\n]+?))?\]\][ \t]*:[ \t]*known(?:[ \t]+name)?[ \t]*\.?$/i;
-const REAL_NAMES = /^real-names[ \t]*:[ \t]*(.+)$/i;
-const SWEEP_ALLOW = /^sweep-allow[ \t]*:[ \t]*(.+)$/i;
-// Lines shaped like a ruling that M3 doesn't read yet.
+// [[Target#Heading|Label]]#Heading: text
+const NOTE_RULING = /^\[\[([^[\]|#\n]+?)(?:#([^[\]|\n]+?))?(?:\|([^[\]\n]+?))?\]\](?:#([^:\n]+?))?[ \t]*:[ \t]*(\S.*)$/;
+const KNOWN_TEXT = /^known(?:[ \t]+name)?[ \t]*\.?$/i;
+const EXCLUDE_TEXT = /^exclude[ \t]*\.?$/i;
+const VERBATIM_TEXT = /^publish[ \t]+verbatim\b/i;
+const GLOBAL = /^(common|known-folder|known-names|real-names|sweep-allow)[ \t]*:[ \t]*(\S.*)$/i;
+const IMAGE = /^image[ \t]+([^:\n]+?)[ \t]*:[ \t]*(\S.*)$/i;
+// Lines shaped like a ruling that the grammar doesn't accept.
 const RULING_SHAPE = /^(?:\[\[|[A-Za-z][\w-]*[ \t]*:|image[ \t])|:[ \t]*known\b/i;
+const LIST_LINK = /^\[\[([^[\]|#\n]+?)(?:\|([^[\]\n]+?))?\]\]$/;
+
+const splitList = (text) => text.split(/[,;]/).map((n) => n.trim()).filter(Boolean);
+/** A link target as a note title: a path-form target (`Folder/Note.md`) names its last part. */
+export const noteOf = (target) => String(target).trim().split('/').at(-1).replace(/\.md$/i, '').trim();
 
 /**
- * Parse a Policy note's text (frontmatter allowed). Returns
- * `{ known: [{ name, target }], realNames, sweepAllow, lines, counts }`:
+ * Parse a Policy note's text (frontmatter allowed). Returns:
  *
- * - `known`: `name` is the display text (the label, else the target), and
- *   `target` is the note the link points to;
- * - `lines`: the accepted ruling lines, verbatim;
+ * - `known`: `[{ name, target }]`; `name` is the display text (the label,
+ *   else the target), `target` the note the link points to (null for a plain
+ *   name in `known-names`);
+ * - `knownFolders`: vault folder paths whose notes are known;
+ * - `common`: common-knowledge statements;
+ * - `exclude`: notes never to publish;
+ * - `handouts`: `[{ target, text }]`, notes to publish verbatim;
+ * - `rulings`: `[{ target, heading, text, line }]`, every other note ruling;
+ * - `images`: `[{ file, text }]`;
+ * - `realNames`, `sweepAllow`;
+ * - `lines`: the accepted ruling lines, verbatim, with their `type`s in
+ *   `types` (same order);
  * - `counts`: accepted lines by type, and `other` for ruling-shaped lines
- *   that weren't read.
+ *   that weren't accepted.
  */
 export function parsePolicy(text) {
-	const known = [];
-	const realNames = [];
-	const sweepAllow = [];
-	const lines = [];
-	const counts = { known: 0, 'real-names': 0, 'sweep-allow': 0, other: 0 };
-	let body = String(text).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+	const out = { known: [], knownFolders: [], common: [], exclude: [], handouts: [], rulings: [], images: [], realNames: [], sweepAllow: [], lines: [], types: [] };
+	const counts = { known: 0, 'known-folder': 0, 'known-names': 0, common: 0, exclude: 0, handout: 0, ruling: 0, image: 0, 'real-names': 0, 'sweep-allow': 0, other: 0 };
+	let body = String(text).replace(/^﻿/, '').replace(/\r\n?/g, '\n');
 	if (body.startsWith('---\n')) {
 		const end = body.indexOf('\n---', 3);
 		body = end === -1 ? '' : body.slice(end + 4);
 	}
+	const accept = (line, type) => {
+		counts[type] += 1;
+		out.lines.push(line);
+		out.types.push(type);
+	};
 	let fence = null;
 	for (const line of body.split('\n')) {
 		if (fence) {
@@ -62,35 +94,101 @@ export function parsePolicy(text) {
 		if (!bullet) continue;
 		const item = bullet[1];
 		let match;
-		if ((match = KNOWN.exec(item))) {
-			const target = match[1].trim();
-			const name = (match[2] ?? match[1]).trim();
-			if (!name) continue;
-			known.push({ name, target });
-			counts.known += 1;
-			lines.push(line);
-		} else if ((match = REAL_NAMES.exec(item))) {
-			const names = match[1].split(/[,;]/).map((n) => n.trim()).filter(Boolean);
-			realNames.push(...names);
-			counts['real-names'] += 1;
-			lines.push(line);
-		} else if ((match = SWEEP_ALLOW.exec(item))) {
-			sweepAllow.push(match[1].trim());
-			counts['sweep-allow'] += 1;
-			lines.push(line);
+		if ((match = NOTE_RULING.exec(item))) {
+			const target = noteOf(match[1]);
+			const heading = (match[2] ?? match[4] ?? '').trim() || null;
+			const label = match[3]?.trim() || null;
+			const rest = match[5].trim();
+			if (!target) {
+				counts.other += 1;
+			} else if (KNOWN_TEXT.test(rest)) {
+				out.known.push({ name: label ?? target, target });
+				accept(line, 'known');
+			} else if (label) {
+				// A labeled link only means something in a known ruling.
+				counts.other += 1;
+			} else if (!heading && EXCLUDE_TEXT.test(rest)) {
+				out.exclude.push(target);
+				accept(line, 'exclude');
+			} else if (!heading && VERBATIM_TEXT.test(rest)) {
+				out.handouts.push({ target, text: rest });
+				accept(line, 'handout');
+			} else {
+				out.rulings.push({ target, heading, text: rest, line });
+				accept(line, 'ruling');
+			}
+		} else if ((match = GLOBAL.exec(item))) {
+			const key = match[1].toLowerCase();
+			const value = match[2].trim();
+			if (key === 'common') out.common.push(value);
+			else if (key === 'known-folder') {
+				const folder = value.replace(/^\/+|\/+$/g, '');
+				if (!folder) {
+					counts.other += 1;
+					continue;
+				}
+				out.knownFolders.push(folder);
+			} else if (key === 'known-names') {
+				for (const entry of splitList(value)) {
+					const link = LIST_LINK.exec(entry);
+					if (link) out.known.push({ name: (link[2] ?? noteOf(link[1])).trim(), target: noteOf(link[1]) });
+					else if (!/[[\]]/.test(entry)) out.known.push({ name: entry, target: null });
+				}
+			} else if (key === 'real-names') out.realNames.push(...splitList(value));
+			else out.sweepAllow.push(value);
+			accept(line, key);
+		} else if ((match = IMAGE.exec(item))) {
+			out.images.push({ file: match[1].trim(), text: match[2].trim() });
+			accept(line, 'image');
 		} else if (RULING_SHAPE.test(item)) {
 			counts.other += 1;
 		}
 	}
-	return { known, realNames, sweepAllow, lines, counts };
+	return { ...out, counts };
+}
+
+/** Line types the generator never sees: real names, and folder names. */
+const PRIVATE_TYPES = new Set(['real-names', 'known-folder']);
+
+/** The accepted lines minus real names and folder rules (for the state's ruling diff too). */
+export function publicLines(parsed) {
+	return parsed.lines.filter((_, i) => !PRIVATE_TYPES.has(parsed.types[i]));
 }
 
 /**
  * The Policy as the sanitized view carries it: the accepted ruling lines
  * only, minus `real-names` (real names go to the private real-name list,
- * never to the generator; SPEC §5.3).
+ * never to the generator; SPEC §5.3) and `known-folder` (folder names can be
+ * spoilers; SPEC §5.5). Path-form links (`[[Folder/Note]]`) lose their
+ * folders. `hiddenTargets` (lowercased titles) drops any line with a link,
+ * anywhere in it, to a `DM Notes/` note that isn't a published handout,
+ * since its title is always a hidden name.
  */
-export function policyForGenerator(parsed) {
-	const kept = parsed.lines.filter((line) => !REAL_NAMES.test(BULLET.exec(line)?.[1] ?? ''));
+export function policyForGenerator(parsed, { hiddenTargets = new Set() } = {}) {
+	const kept = [];
+	parsed.lines.forEach((line, i) => {
+		if (PRIVATE_TYPES.has(parsed.types[i])) return;
+		const targets = [...line.matchAll(/\[\[([^[\]|#\n]+)/g)].map((m) => noteOf(m[1]).toLowerCase());
+		if (targets.some((t) => hiddenTargets.has(t))) return;
+		// A Markdown link can carry a path; an image ruling's file keeps only its name.
+		if (/\]\(/.test(line)) return;
+		if (parsed.types[i] === 'image') {
+			kept.push(line.replace(/^([-*+][ \t]+image[ \t]+)([^:\n]*\/)/i, '$1'));
+			return;
+		}
+		kept.push(line.replace(/\[\[([^[\]|#\n]*\/)([^[\]|#\n]+)/g, (_, _dir, note) => `[[${noteOf(note)}`));
+	});
 	return `# Portal Policy\n\n${kept.length > 0 ? `${kept.join('\n')}\n` : ''}`;
+}
+
+/** Rulings (of any type that names notes) for one note: the lines a generator batch sees. */
+export function rulingsFor(parsed, note) {
+	const key = String(note).toLowerCase();
+	return parsed.lines.filter((line, i) => {
+		if (PRIVATE_TYPES.has(parsed.types[i])) return false;
+		const subject = /^[-*+][ \t]+\[\[([^[\]|#\n]+)/.exec(line)?.[1];
+		if (subject && noteOf(subject).toLowerCase() === key) return true;
+		// known-names lists name several notes.
+		return parsed.types[i] === 'known-names' && [...line.matchAll(/\[\[([^[\]|#\n]+)/g)].some((m) => noteOf(m[1]).toLowerCase() === key);
+	});
 }
