@@ -73,11 +73,13 @@ export function slugsAt(repo, sha) {
 }
 
 /**
- * True if a commit in `since..HEAD` that carries the sync trailer deleted
- * `file`. Merge commits are split (`-m`), so a deletion brought in by a merge
- * is seen on the commit that made it.
+ * True if the newest commit in `since..HEAD` that deleted `file` carries the
+ * sync trailer. Merge commits are split (`-m`), so a deletion brought in by a
+ * merge is seen on the commit that made it. Only the newest deletion counts:
+ * a page the sync removed, re-created, and the DM then deleted is the DM's.
  */
 export function deletedBySync(repo, since, file) {
 	const out = git(repo, ['log', '-m', '--diff-filter=D', `--format=%x1e%(trailers:key=${SYNC_TRAILER},valueonly,separator=%x2c)`, `${since}..HEAD`, '--', file]);
-	return out.split('\x1e').some((t) => t.trim() !== '');
+	const newest = out.split('\x1e').slice(1)[0];
+	return newest !== undefined && newest.trim() !== '';
 }

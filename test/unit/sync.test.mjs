@@ -8,7 +8,7 @@ import path from 'node:path';
 import { before, test } from 'node:test';
 import { parsePage } from '../../src/lib/frontmatter.mjs';
 import { readCompiled } from '../../scripts/compile.mjs';
-import { SYNC_TRAILER } from '../../scripts/lib/git.mjs';
+import { SYNC_TRAILER, commitAll, deletedBySync } from '../../scripts/lib/git.mjs';
 import { finish, generate, pendingPersister, prepare } from '../../scripts/sync.mjs';
 import { fixtureVault } from '../helpers.mjs';
 
@@ -398,4 +398,23 @@ test('generate and finish refuse a run.json whose mode disagrees with the workfl
 		() => execFileSync(process.execPath, [script, 'finish', '--raw', w.vault, '--state', w.state, '--content', w.content, '--work', work, '--mode', 'direct'], { stdio: 'pipe', encoding: 'utf8' }),
 		(err) => /FAIL \(mode-mismatch\)/.test(err.stderr),
 	);
+});
+
+test('only the newest deletion of a file decides who deleted it', async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'portal-git-'));
+	git(dir, 'init', '--quiet');
+	await mkdir(path.join(dir, 'docs'), { recursive: true });
+	const file = path.join(dir, 'docs', 'x.md');
+	await writeFile(file, 'a\n');
+	git(dir, 'add', '--all');
+	git(dir, 'commit', '--quiet', '-m', 'seed');
+	const since = git(dir, 'rev-parse', 'HEAD');
+	await rm(file);
+	commitAll(dir, 'sync: removed', { runId: 'r1' });
+	assert.equal(deletedBySync(dir, since, 'docs/x.md'), true);
+	await writeFile(file, 'b\n');
+	commitAll(dir, 'sync: added', { runId: 'r2' });
+	git(dir, 'rm', '--quiet', 'docs/x.md');
+	git(dir, 'commit', '--quiet', '-m', 'Take it down');
+	assert.equal(deletedBySync(dir, since, 'docs/x.md'), false);
 });

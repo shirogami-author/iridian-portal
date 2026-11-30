@@ -51,7 +51,11 @@ export async function waitForDeploy(since, { wait = DEPLOY_WAIT_MS, poll = POLL_
 	const deadline = Date.now() + wait;
 	for (;;) {
 		const runs = await api('GET', `/repos/${PORTAL}/actions/workflows/deploy.yml/runs?per_page=20&event=workflow_dispatch&created=${encodeURIComponent(`>=${since}`)}`);
-		const first = (runs.workflow_runs ?? []).sort((a, b) => (a.created_at < b.created_at ? -1 : 1))[0];
+		// A newer dispatch can replace a pending deploy, which then ends
+		// cancelled; the one after it carries the content.
+		const first = (runs.workflow_runs ?? [])
+			.sort((a, b) => (a.created_at < b.created_at ? -1 : 1))
+			.find((r) => !(r.status === 'completed' && r.conclusion === 'cancelled'));
 		if (first?.status === 'completed') return first;
 		if (Date.now() >= deadline) return null;
 		await sleep(poll);

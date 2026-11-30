@@ -98,10 +98,10 @@ export function buildQueue({ notes, manifest, persisted = {}, pending = {}, dete
 		const entry = Object.hasOwn(manifest, title) ? manifest[title] : undefined;
 		// A page taken down by hand stays down until a ruling names the note
 		// (SPEC §7), whatever else changes.
-		if (entry?.hand_deleted) {
-			if (!policyNotes.has(title)) continue;
-		}
-		const reasons = new Set(entry?.hand_deleted ? [] : (persisted[title]?.reasons ?? []));
+		// A ruling seen on an earlier run that stopped before the item is kept.
+		const persistedReasons = persisted[title]?.reasons ?? [];
+		if (entry?.hand_deleted && !policyNotes.has(title) && !persistedReasons.includes('policy')) continue;
+		const reasons = new Set(entry?.hand_deleted ? persistedReasons.filter((r) => r === 'policy') : persistedReasons);
 		if (!entry || entry.status === 'renamed') reasons.add('new');
 		// A held version of the note waits for a change or a ruling.
 		else if (entry.sanitized_hash !== note.hash && entry.held_hash !== note.hash) reasons.add('changed');
@@ -201,10 +201,27 @@ export function applyRenames({ manifest, notes, previousRaw = {}, published, pen
 		const news = byNew.get(hash) ?? [];
 		return hash && olds.length === 1 && news.length === 1 && !taken.has(news[0].title) ? news[0].title : null;
 	};
+	// Two passes: every raw-text match first, then the sanitized fallback for
+	// what's left, so a fallback never takes a note that matches by raw text.
+	const targets = new Map();
 	for (const old of gone) {
-		const to = unique(goneByHash, freshByHash, previousRaw[old] ?? manifest[old]?.raw_hash) ?? unique(goneBySanitized, freshBySanitized, manifest[old]?.sanitized_hash);
+		const to = unique(goneByHash, freshByHash, previousRaw[old] ?? manifest[old]?.raw_hash);
 		if (to) {
+			targets.set(old, to);
 			taken.add(to);
+		}
+	}
+	for (const old of gone) {
+		if (targets.has(old)) continue;
+		const to = unique(goneBySanitized, freshBySanitized, manifest[old]?.sanitized_hash);
+		if (to) {
+			targets.set(old, to);
+			taken.add(to);
+		}
+	}
+	for (const old of gone) {
+		const to = targets.get(old);
+		if (to) {
 			manifest[to] = { ...manifest[old] };
 			manifest[old] = { status: 'renamed', renamed_to: to };
 			move(published, old, to);

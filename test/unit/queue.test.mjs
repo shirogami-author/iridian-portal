@@ -124,6 +124,17 @@ test('renames keep the page; removals drop it; ambiguous matches are removals', 
 	assert.equal(manifest.Earlier, undefined);
 });
 
+test('a raw-text rename wins over a sanitized-text fallback', () => {
+	const manifest = {
+		Old1: { status: 'excluded', sanitized_hash: 's1', raw_hash: 'x' },
+		Old2: { status: 'published', slug: 'people/n', sanitized_hash: 's9', raw_hash: 'r1' },
+	};
+	const result = applyRenames({ manifest, notes: [{ title: 'N', rawHash: 'r1', hash: 's1' }], previousRaw: {}, published: { Old2: 'src' }, pending: {}, queue: {}, held: [] });
+	assert.deepEqual(result.renamed, [['Old2', 'N']]);
+	assert.deepEqual(result.removed, ['Old1']);
+	assert.equal(manifest.N.status, 'published');
+});
+
 test('renames use last run’s raw hashes when the manifest’s are older, then the sanitized text', () => {
 	const manifest = { A: { status: 'published', slug: 'items/a', raw_hash: 'decided' } };
 	const result = applyRenames({ manifest, notes: [{ title: 'B', rawHash: 'latest' }], previousRaw: { A: 'latest' }, published: {}, pending: {}, queue: {}, held: [] });
@@ -159,6 +170,8 @@ test('a page taken down by hand stays off the queue until a ruling names it', ()
 	assert.deepEqual(buildQueue(base).items, []);
 	assert.deepEqual(buildQueue({ ...base, requeue: parseRequeue('all') }).items, []);
 	assert.deepEqual(buildQueue({ ...base, policyNotes: new Set(['Ada']) }).items.map((i) => i.reasons), [['changed', 'policy']]);
+	// A ruling seen by a run that stopped before the item is kept.
+	assert.deepEqual(buildQueue({ ...base, persisted: { Ada: { reasons: ['policy', 'recap-link'] } } }).items.map((i) => i.reasons), [['changed', 'policy']]);
 });
 
 test('a held version of a published note isn’t queued again', () => {

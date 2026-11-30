@@ -150,10 +150,8 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 	let baseline = live;
 	if (contentSha && state.content_sha) {
 		if (isAncestor(content, state.content_sha)) baseline = slugsAt(content, state.content_sha);
-		else {
-			baseline = null;
-			prepWarnings.push('Content main’s history was rewritten since the last run, so every page missing from it was treated as taken down by hand.');
-		}
+		else if (mode === 'local') throw new SyncError('content-behind-last-run');
+		else baseline = null;
 	}
 	const handDeleted = findHandDeletions({
 		manifest,
@@ -161,6 +159,9 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 		baseline,
 		deletedBySync: (slug) => deletedBySync(content, state.content_sha, `docs/${slug}.md`),
 	});
+	if (baseline === null && handDeleted.length > 0) {
+		prepWarnings.push(`Content main’s history was rewritten since the last run, so the ${handDeleted.length} page(s) missing from it were treated as taken down by hand.`);
+	}
 	for (const note of handDeleted) {
 		manifest[note] = {
 			...manifest[note],
@@ -193,6 +194,16 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 		const entry = manifest[note.title];
 		if (!entry || entry.reason === 'not a page') {
 			manifest[note.title] = { sanitized_hash: note.hash, raw_hash: note.rawHash, status: 'excluded', reason: 'not a page', ...(vaultSha ? { decided_at: vaultSha } : {}) };
+		}
+	}
+
+	// A held note put back to its published version: the hold is moot.
+	for (const note of notes) {
+		const entry = manifest[note.title];
+		if (entry?.held_hash && COMPILED_STATUSES.has(entry.status) && entry.sanitized_hash === note.hash) {
+			delete entry.held_hash;
+			const keep = held.filter((h) => !(h.note === note.title && h.source !== 'check'));
+			held.splice(0, held.length, ...keep);
 		}
 	}
 

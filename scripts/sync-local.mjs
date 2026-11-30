@@ -95,6 +95,13 @@ export function checkIsolation(paths) {
 function checkRepo(repo, branch, label) {
 	if (dirty(repo)) throw new LocalError(`${label} has uncommitted changes`);
 	if (!hasRef(repo, 'refs/heads/main')) throw new LocalError(`${label} has no main branch`);
+	// A stale clone would look like pages deleted by hand. Compare with origin.
+	if (git(repo, ['remote', 'get-url', 'origin'], { allowFail: true }) !== null) {
+		if (git(repo, ['fetch', '--quiet', 'origin', 'main'], { allowFail: true }) === null) throw new LocalError(`${label}: can't fetch origin main`);
+		if (git(repo, ['rev-parse', 'refs/heads/main']) !== git(repo, ['rev-parse', 'FETCH_HEAD'])) {
+			throw new LocalError(`${label}: main isn't the same as origin/main; pull (or push) first`);
+		}
+	}
 	if (hasRef(repo, `refs/heads/${branch}`)) {
 		if (git(repo, ['merge-base', '--is-ancestor', `refs/heads/${branch}`, 'refs/heads/main'], { allowFail: true }) === null) {
 			throw new LocalError(`${label}: ${branch} has commits that aren't on main; merge or delete it first`);

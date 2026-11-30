@@ -72,6 +72,11 @@ Policy to keep it down for good. The landing page is the exception: the sync
 always re-creates it. If content `main`'s history is rewritten (a
 force-push), every page missing from it is treated as taken down.
 
+To bring back a page taken down by hand, remove `"hand_deleted": true` and
+its `excluded` status from the note's entry in the state repo's
+`manifest.json` (for a session page, delete the entry), and push. From M5, a
+Policy ruling that names the note also restores it.
+
 **Only deletions stick.** Editing a page in the content repo by hand, to
 redact a sentence say, does *not* last: the next sync recompiles every page
 from the state repo's sources and overwrites the edit. Delete the page
