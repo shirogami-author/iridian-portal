@@ -126,13 +126,22 @@ jobs:
         working-directory: portal
         run: npm ci --ignore-scripts --no-audit --no-fund --loglevel=error
 
+      # Not actions/checkout: it logs "HEAD is now at <sha> <subject>", and a
+      # vault commit subject can name a note. The token goes in a header for
+      # this command only; nothing is stored in the clone.
       - name: Check out the vault (raw)
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          path: raw
-          persist-credentials: false
-          show-progress: false
+        env:
+          TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          rm -rf "$GITHUB_WORKSPACE/raw"
+          git init --quiet "$GITHUB_WORKSPACE/raw"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -C "$GITHUB_WORKSPACE/raw" -c http.extraHeader="$auth" fetch --quiet --no-tags --depth 1 \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$SHA" > /dev/null 2>&1 \
+            || { echo "::error::Could not fetch the vault."; exit 1; }
+          git -C "$GITHUB_WORKSPACE/raw" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
+          echo "Vault checked out at ${SHA:0:7}."
 
       - name: Check out state
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -202,14 +211,23 @@ jobs:
         working-directory: portal
         run: node scripts/sync.mjs generate --work "$WORK" --state "$GITHUB_WORKSPACE/state" --raw "$GITHUB_WORKSPACE/raw" --mode "$MODE"
 
+      # Not actions/checkout: it logs "HEAD is now at <sha> <subject>", and a
+      # vault commit subject can name a note. The token goes in a header for
+      # this command only; nothing is stored in the clone.
       - name: Check out the vault again (raw)
         if: steps.prepare.outputs.continue == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          path: raw
-          persist-credentials: false
-          show-progress: false
+        env:
+          TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          rm -rf "$GITHUB_WORKSPACE/raw"
+          git init --quiet "$GITHUB_WORKSPACE/raw"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -C "$GITHUB_WORKSPACE/raw" -c http.extraHeader="$auth" fetch --quiet --no-tags --depth 1 \
+            "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$SHA" > /dev/null 2>&1 \
+            || { echo "::error::Could not fetch the vault."; exit 1; }
+          git -C "$GITHUB_WORKSPACE/raw" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
+          echo "Vault checked out at ${SHA:0:7}."
 
       - name: Compile, check, audit, and publish (steps 5-10)
         if: steps.prepare.outputs.continue == 'true'
