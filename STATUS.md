@@ -1045,6 +1045,13 @@ copies of the fixture vault and bare git remotes:
   tight.
 - **Proper-noun warnings are noisy** on character pages (deity epithets,
   spell names, sentence-initial words). They're advisory.
+- **The vault-path check held every place page with a nested region**
+  (2026-12-01). It scanned the whole compiled page, frontmatter included, so
+  a two-segment `region` (`coast/old-town`) matched the vault folder it was
+  taken from, and the full check held the page. The generator couldn't see
+  it, since generator mode has no folder list. Three place pages were held in
+  a real nightly run. The check now blanks the frontmatter `region` value
+  before matching; the rest of the frontmatter is still checked.
 
 ### Review
 
