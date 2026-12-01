@@ -1201,6 +1201,25 @@ because their pages used ordinary phrases that are also `DM Notes/` titles
   sources were updated by hand to the new name (the review skill's path),
   and the rerun held none.
 
+### Update (2026-12-01): the party page and "On this page"
+
+Two navigation fixes the DM asked for after the second sync PR was merged
+(`src/route-middleware.mjs`):
+
+- **The party page sits under the campaign itself.** A campaign's `party`
+  page was listed among its heroes. The route middleware now lifts it out
+  of the heroes group and lists it first under the campaign, ahead of "The
+  Party" (or "The Heroes"); a heroes group left empty is dropped. URLs and
+  folders are unchanged.
+- **No second "Overview" in "On this page".** Starlight labels the
+  table of contents' first entry, the link to the top of the page,
+  "Overview", and most pages open with an `## Overview` heading of their
+  own. The middleware labels that entry with the page's title instead.
+- **Tests:** 11 site tests (up from 10): the sidebar test now expects the
+  party page above the heroes, and a new test checks the first table of
+  contents entry. Checked against a build of content `main` as well:
+  `check-site` passed on all 97 pages.
+
 ### Still to do before M5 closes
 
 The exit check needs the DM and real nightly runs.
@@ -1325,6 +1344,9 @@ From M5, to fold in when M5 closes:
     `party/<campaign>/`; each campaign's sidebar group lists its heroes
     first; the `disguise` category is gone. Add a line to §2: disguises get
     no pages of their own (DM, 2026-12-01).
+16. **§5.2 (navigation):** a campaign's party page is listed directly
+    under the campaign, above its heroes group, and the first "On this
+    page" entry carries the page's title rather than "Overview".
 
 ### Folded in from M4 (2026-11-30)
 

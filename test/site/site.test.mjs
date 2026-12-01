@@ -161,12 +161,20 @@ test('search is indexed', { skip }, async () => {
 	assert.match(all, /"url":"\/people\/captain-orla-venn\/"/);
 });
 
-test('each campaign lists its own heroes in the sidebar, before its sessions', { skip }, async () => {
+test('each campaign lists its party page, then its own heroes, before its sessions', { skip }, async () => {
 	const page = await html('people/captain-orla-venn');
 	const sidebar = text(page.slice(page.indexOf('starlight__sidebar'), page.indexOf('<main')));
-	assert.match(sidebar, /The Dueling Fates The Party (?:[^]*?)Wren Ashdown(?:[^]*?) All sessions Act 1 /);
+	assert.match(sidebar, /The Dueling Fates The Lantern Company The Party Tamsin Reed Wren Ashdown All sessions Act 1 /);
 	assert.match(sidebar, /Prison Break The Heroes Kestrel Vane All sessions Sessions /);
-	assert.doesNotMatch(sidebar.slice(sidebar.indexOf('The Dueling Fates The Party'), sidebar.indexOf('Prison Break The Heroes')), /Kestrel Vane/);
+	assert.doesNotMatch(sidebar.slice(sidebar.indexOf('The Dueling Fates The Lantern'), sidebar.indexOf('Prison Break The Heroes')), /Kestrel Vane/);
+	assert.ok(existsSync(path.join(dist, 'party', 'main', 'the-lantern-company', 'index.html')));
 	assert.ok(existsSync(path.join(dist, 'party', 'main', 'wren-ashdown', 'index.html')));
 	assert.ok(existsSync(path.join(dist, 'party', 'prison-break', 'kestrel-vane', 'index.html')));
+});
+
+test('the first "On this page" entry is the page title, not a second Overview', { skip }, async () => {
+	const page = await html('people/captain-orla-venn');
+	const toc = page.slice(page.indexOf('<starlight-toc'), page.indexOf('</starlight-toc>'));
+	assert.match(toc, /href="#_top"[^>]*>\s*<span[^>]*>Captain Orla Venn<\/span>/);
+	assert.equal(text(toc).match(/\bOverview\b/g)?.length, 1);
 });
