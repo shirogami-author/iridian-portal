@@ -196,6 +196,8 @@ test('budget: the auditor’s share grows to cover carry-overs', () => {
 	assert.equal(parseBudget(''), DEFAULT_BUDGET);
 	assert.equal(parseBudget('200_000'), 200000);
 	assert.throws(() => parseBudget('-5'), { code: 'bad-budget' });
+	assert.equal(parseBudget('0'), 0);
+	assert.deepEqual(planBudget({ budget: 0 }), { generator: 0, auditor: 0 });
 	assert.deepEqual(planBudget({ budget: 100_000 }), { generator: 60_000, auditor: 40_000 });
 	const usage = { measured: { auditor: { items: 2, tokens: 30_000 } } };
 	assert.deepEqual(planBudget({ budget: 100_000, carryOvers: 4, usage }), { generator: 40_000, auditor: 60_000 });

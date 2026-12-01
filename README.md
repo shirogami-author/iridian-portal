@@ -164,7 +164,16 @@ branch to the content repo, whose `open-sync-pr.yml` opens a pull request
 for it. The DM reviews it and merges it **with a merge commit** (the only
 kind the content repo allows), and the merge deploys. Closing the PR rejects
 nothing; to keep a page off the site, add an `exclude` ruling to the Portal
-Policy.
+Policy. The PR's description links to the report of the run that built it.
+
+**Reviewing the PR.** The DM leaves review comments, then runs
+`/portal-review <PR URL>` in a Claude session in the vault (the skill lives
+in the vault). It answers questions, interviews the DM about corrections,
+fixes the vault and the page **sources** in the state repo, then dispatches
+the sync with `budget: 0`, which uses no Claude: it recompiles and checks
+every page and force-pushes the PR branch. It replies to each thread.
+Never edit the PR branch itself: every sync recompiles every page from the
+state's sources, so the edit would be lost.
 
 **The generator's lockdown** (SPEC §4.4). Claude runs from this repo's
 checkout with `--setting-sources project`, `--strict-mcp-config`, and
@@ -177,11 +186,13 @@ commands. A change to this checkout during a batch stops the run.
 
 Dispatch inputs: `publish_mode` (`pr`, or `off` to run everything and write
 nothing; runs from vault branches must use `off`), `requeue` (`none`, `all`,
-`sessions`, a category, or `kind:<kind>`), `budget`, `generator_model`,
+`sessions`, a category, or `kind:<kind>`), `budget` (`0` for a run with
+no Claude), `generator_model`,
 `simulate` (test hooks for usage-limit stops), and `cli_spike`.
 
 Every run that does anything comments on the vault's pinned **Portal sync
-report** issue: pages added, updated, and removed, with links; renamed,
+report** issue (the comment is posted when the gate opens and filled in at
+the end, so the PR can link to it): pages added, updated, and removed, with links; renamed,
 removed, and hand-deleted notes; **held items** (each with a question and a
 proposed Policy ruling); open questions about claims left out of published
 pages; check failures and warnings; the vault hygiene list when it changes;

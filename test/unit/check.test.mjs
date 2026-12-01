@@ -333,12 +333,28 @@ test('hidden names: a region is matched as words; recaps are exempt; generator m
 
 test('real names: any page, recaps included, with no detail in the issue', () => {
 	const recap = compiled('sessions/act-1/session-3', { title: 'Session 3', category: 'session', session: 3, campaign: 'main', act: 'Act 1' }, "Casey Invented's character fell asleep.");
-	const { results } = full([recap, pg('A', 'Written by casey invented.'), pg('B', 'Casey went home.')], {
+	const { results } = full([recap, pg('A', 'Written by Casey Invented.'), pg('B', 'Casey went home.')], {
 		manifest: { 'sessions/act-1/session-3': { status: 'deterministic' } },
 	});
 	assert.deepEqual(results.get('sessions/act-1/session-3'), [{ code: 'names:real', detail: '' }]);
 	assert.deepEqual(codesOf(results, 'A'), ['names:real']);
 	assert.deepEqual(codesOf(results, 'B'), []);
+});
+
+test('real names: only capitalized words match, so a name that is an ordinary word passes', () => {
+	const pages = [
+		pg('Lower', 'A tense rush through the docks, then a long rush home.'),
+		pg('Mixed', 'Written by Casey invented, mostly.'),
+		pg('Name', 'Thanks to Rush for the snacks.'),
+		pg('Start', 'Rush hour came early.'),
+		pg('Caps', 'THE PARTY THANKS RUSH.'),
+		pg('Markup', 'Thanks to R*ush* for the snacks.'),
+		pg('Possessive', "Rush's character slept."),
+	];
+	const { results } = full(pages, { realNames: ['Rush', 'Casey Invented'] });
+	for (const note of ['Lower', 'Mixed']) assert.deepEqual(codesOf(results, note), [], note);
+	// A sentence-initial word can't be told from a name, so it fails closed.
+	for (const note of ['Name', 'Start', 'Caps', 'Markup', 'Possessive']) assert.deepEqual(codesOf(results, note), ['names:real'], note);
 });
 
 test('proper-noun warnings: capitalized phrases that are not registry names, outside cited clauses', () => {

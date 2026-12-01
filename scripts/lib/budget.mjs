@@ -20,11 +20,16 @@ export const DEFAULT_ESTIMATE = { generator: 40_000, auditor: 40_000 };
 /** No estimate goes below this, whatever was measured. */
 export const MIN_ESTIMATE = 10_000;
 
-/** Parse the `budget` input: a positive whole number of tokens. */
+/**
+ * Parse the `budget` input: a whole number of tokens. `0` is a run with no
+ * Claude at all: it rebuilds pages from the sources already in the state
+ * repo (after a hand edit by the review skill, say), and leaves the queue
+ * for a later run.
+ */
 export function parseBudget(input) {
 	if (input === undefined || input === null || String(input).trim() === '') return DEFAULT_BUDGET;
 	const value = Number(String(input).replace(/[_,]/g, ''));
-	if (!Number.isInteger(value) || value <= 0) throw Object.assign(new Error('bad budget'), { code: 'bad-budget' });
+	if (!Number.isInteger(value) || value < 0) throw Object.assign(new Error('bad budget'), { code: 'bad-budget' });
 	return value;
 }
 

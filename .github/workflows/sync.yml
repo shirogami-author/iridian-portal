@@ -39,7 +39,7 @@ on:
         type: string
         default: pr
       budget:
-        description: Per-run Claude budget, in tokens (SPEC §5.8). Empty for the default.
+        description: Per-run Claude budget, in tokens (SPEC §5.8). Empty for the default; 0 for a run with no Claude, which rebuilds pages from the state's sources.
         type: string
         default: ""
       generator_model:
@@ -253,6 +253,15 @@ jobs:
             || { echo "::error::Could not fetch the vault."; exit 1; }
           git -C "$GITHUB_WORKSPACE/raw" -c advice.detachedHead=false checkout --quiet FETCH_HEAD
           echo "Vault checked out at ${SHA:0:7}."
+
+      # Posted now, so the content commit can carry the comment's URL and the
+      # sync PR can link to this run's report. The report fills it in later.
+      - name: Reserve the report comment
+        if: steps.prepare.outputs.continue == 'true'
+        working-directory: portal
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/post-report.mjs --work "$WORK" --repo "$GITHUB_REPOSITORY" --reserve
 
       - name: Compile, check, audit, and publish (steps 5-10)
         if: steps.prepare.outputs.continue == 'true'

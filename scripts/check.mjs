@@ -16,7 +16,7 @@
 // | links        | a bare link targets a non-registry name; an internal link or anchor doesn't resolve; an external link |
 // | registry     | a title contains a hidden vault name and isn't registered for its note; an alias isn't registered for its note |
 // | hidden names | (full mode) a hidden-name entry appears as whole words on a non-recap page |
-// | real names   | (full mode) a real-name entry appears as whole words on any page |
+// | real names   | (full mode) a real-name entry appears as whole, capitalized words on any page |
 //
 // Warnings don't hold a page. They go to the report (and, from M6, the
 // auditor's evidence): capitalized proper-noun phrases on generated pages
@@ -86,14 +86,22 @@ export function readerText(text) {
  * characters and invisible characters dropped (`Mae*lis*` is "Maelis"), and
  * with them as spaces (`Maelis_Corrow` shows both words). The name checks
  * count a hit in either.
+ *
+ * With `capitalizedOnly`, a word that starts with a lowercase letter is
+ * replaced by a marker that matches no name, so only capitalized words can
+ * match (the real-name check: a real name that is also an ordinary word).
  */
-export function readerWordLists(text) {
+export function readerWordLists(text, { capitalizedOnly = false } = {}) {
 	const marked = readerText(text);
-	const words = (t) => [...t.matchAll(WORD)].map((m) => normWord(m[0])).filter(Boolean);
+	const word = (w) => (capitalizedOnly && /^\p{Ll}/u.test(w) ? LOWERCASE_WORD : normWord(w));
+	const words = (t) => [...t.matchAll(WORD)].map((m) => word(m[0])).filter(Boolean);
 	const joined = words(marked.replace(/\u0000/g, ''));
 	const apart = words(marked.replace(/\u0000/g, ' '));
 	return joined.join(' ') === apart.join(' ') ? [joined] : [joined, apart];
 }
+
+/** Stands in for a lowercase word when only capitalized words may match. */
+const LOWERCASE_WORD = '\u0001';
 
 /** One word as names are matched: normalized, with a possessive `'s` or `'` dropped. */
 const normWord = (w) => normalizeName(w.replace(/['’ʼ](?:s)?$/i, ''));
@@ -335,9 +343,13 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
 		const realMatch = nameMatcher(realNames.filter((n) => typeof n === 'string').map((name) => ({ name })));
 		for (const page of pages) {
 			const lists = readerWordLists(pageText(page.text));
-			// Real names (SPEC §5.9): any page, recaps included. The detail
-			// stays empty: issue details reach the report and the logs' counts.
-			if (lists.some((list) => realMatch(list).length > 0)) results.get(page.note).push({ code: 'names:real', detail: '' });
+			// Real names (SPEC §5.9): any page, recaps included, written as a
+			// name: every word capitalized, so a real name that is also an
+			// ordinary word ("a tense rush") passes. The start of a sentence
+			// still counts, which fails closed. The detail stays empty: issue
+			// details reach the report and the logs' counts.
+			const capitalized = readerWordLists(pageText(page.text), { capitalizedOnly: true });
+			if (capitalized.some((list) => realMatch(list).length > 0)) results.get(page.note).push({ code: 'names:real', detail: '' });
 			if (manifest[page.note]?.status === 'deterministic') continue;
 			const hits = lists.flatMap((list) => {
 				const registered = registeredMatch(list);

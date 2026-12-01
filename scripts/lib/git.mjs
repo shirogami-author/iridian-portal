@@ -42,15 +42,17 @@ export function dirty(repo, paths = []) {
 }
 
 /**
- * Commit changes on the current branch as the sync, with the run trailer.
+ * Commit changes on the current branch as the sync, with the run trailer
+ * (and any `trailers`, as `[key, value]` pairs, after it).
  * With `paths`, only those paths are staged and committed. `asSync: false`
  * keeps the user's own git identity (local mode). Returns true if a commit
  * was made.
  */
-export function commitAll(repo, message, { runId = null, paths = null, asSync = true } = {}) {
+export function commitAll(repo, message, { runId = null, paths = null, asSync = true, trailers = [] } = {}) {
 	git(repo, ['add', '--all', '--', ...(paths ?? ['.'])]);
 	if (git(repo, ['diff', '--cached', '--quiet'], { allowFail: true }) !== null) return false;
-	const body = runId ? `${message}\n\n${SYNC_TRAILER}: ${runId}` : message;
+	const lines = [...(runId ? [[SYNC_TRAILER, runId]] : []), ...trailers].map(([key, value]) => `${key}: ${value}`);
+	const body = lines.length > 0 ? `${message}\n\n${lines.join('\n')}` : message;
 	git(repo, [...(asSync ? IDENTITY : []), 'commit', '--quiet', '--no-verify', '-m', body]);
 	return true;
 }

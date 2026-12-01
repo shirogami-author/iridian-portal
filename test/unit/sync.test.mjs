@@ -62,13 +62,15 @@ async function world() {
 		content: content.clone,
 		state: state.clone,
 		remotes: { content: content.remote, state: state.remote },
-		async run({ mode = 'direct', requeue = 'none', simulate = 'none', today = '2026-12-01', tooling = SHA, generator, claude } = {}) {
+		async run({ mode = 'direct', requeue = 'none', simulate = 'none', today = '2026-12-01', tooling = SHA, budget, generator, claude, reportComment } = {}) {
 			n += 1;
 			const work = path.join(dir, `work-${n}`);
 			// `claude`: the real generator wrapper, with the fake CLI steered by `claude.fake`.
 			if (claude) process.env.FAKE_CLAUDE = JSON.stringify(claude.fake ?? {});
-			const run = await prepare({ raw: vault, state: w.state, content: w.content, work, toolingSha: tooling, mode, requeue, simulate, today, runId: `run-${n}`, ...(claude ? { generator: 'claude' } : {}) });
+			const run = await prepare({ raw: vault, state: w.state, content: w.content, work, toolingSha: tooling, mode, requeue, simulate, today, budget, runId: `run-${n}`, ...(claude ? { generator: 'claude' } : {}) });
 			if (!run.gate.proceed) return run;
+			// What `post-report.mjs --reserve` writes before step 10.
+			if (reportComment) await writeFile(path.join(work, 'report-comment.json'), JSON.stringify(reportComment));
 			if (generator) run.actionable = run.items.filter((i) => !i.waitsOnPending && generator.accepts(i)).map((i) => i.note);
 			await generate(run, { work, persist: pendingPersister({ stateDir: w.state, mode }), ...(generator ? { generator } : {}), ...(claude ? { bin: await fakeClaudeBin() } : {}) });
 			await finish(run, { raw: vault, state: w.state, content: w.content, work });
@@ -157,6 +159,47 @@ test('the gate: a quiet night, and a night with only DM-only edits, exit early',
 	const tooling = await w.run({ tooling: 'b'.repeat(40) });
 	assert.deepEqual(tooling.gate.reasons, ['tooling']);
 	assert.equal(tooling.pushed.content, false);
+});
+
+test('budget 0: a hand-edited published source opens the gate and is rebuilt without Claude', async () => {
+	const w = await world();
+	await w.run({ mode: 'pr' });
+	// The queue alone doesn't open the gate when nothing on it can be taken.
+	const idle = await w.run({ mode: 'pr', budget: '0', claude: { fake: { mode: 'error' } } });
+	assert.ok(idle.actionable.length > 0);
+	assert.deepEqual(idle.gate, { proceed: false, reasons: [] });
+
+	// The review skill edits a published source in the state repo by hand.
+	const source = path.join(w.state, 'sources', 'published', 'Home.md');
+	await edit(source, 'Hello.', 'Hello, and welcome back.');
+	git(w.state, 'commit', '--quiet', '-am', 'portal-review: edit a source');
+	git(w.state, 'push', '--quiet', 'origin', 'HEAD:main');
+
+	// A call would fail the batch and charge it; none is made.
+	const run = await w.run({ mode: 'pr', budget: '0', claude: { fake: { mode: 'error' } } });
+	assert.deepEqual(run.gate.reasons, ['sources']);
+	assert.equal(run.usage.generator, 0);
+	assert.deepEqual(run.content.updated, ['index']);
+	assert.equal(run.pushed.pr, 'updated');
+	assert.match(git(w.remotes.content, 'show', 'sync/pending:docs/index.md'), /welcome back/);
+	assert.doesNotMatch(git(w.remotes.content, 'log', '-1', '--format=%B', 'sync/pending'), /Portal-Sync-Report/);
+	// The edit is the state's source now, so the next quiet night keeps it.
+	assert.deepEqual((await w.run({ mode: 'pr' })).gate, { proceed: false, reasons: [] });
+	assert.match(w.remoteFile('state', 'sources/published/Home.md'), /welcome back/);
+});
+
+test('PR mode: the content commit links to the reserved report comment, if its URL is one', async () => {
+	const w = await world();
+	const url = 'https://github.com/example/vault/issues/7#issuecomment-123';
+	await w.run({ mode: 'pr', reportComment: { id: 123, url } });
+	const message = git(w.remotes.content, 'log', '-1', '--format=%B', 'sync/pending');
+	assert.match(message, /^Portal-Sync-Run: run-1$/m);
+	assert.match(message, new RegExp(`^Portal-Sync-Report: ${url.replace(/[.?#/]/g, '\\$&')}$`, 'm'));
+
+	await edit(path.join(w.vault, 'Sessions', 'Act 1', 'Session 02.md'), 'Gull cries filled the harbor.', 'Gull cries filled the grey harbor.');
+	w.vaultCommit('recap edit');
+	await w.run({ mode: 'pr', reportComment: { id: 1, url: 'https://example.com/evil\nPortal-Sync-Run: x' } });
+	assert.doesNotMatch(git(w.remotes.content, 'log', '-1', '--format=%B', 'sync/pending'), /Portal-Sync-Report|evil/);
 });
 
 test('a recap edit reaches the site, and so does its revert', async () => {

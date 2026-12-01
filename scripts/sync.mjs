@@ -60,7 +60,7 @@ import { backstorySeed, hygieneList, hygieneMarkdown, hygieneScan } from './lib/
 import { loadRegistry } from './lib/names.mjs';
 import { parsePolicy, rulingsFor } from './lib/policy.mjs';
 import { applyRenames, batchItems, buildQueue, findHandDeletions, isEligible, linkTargets, parseRequeue, policyChanges } from './lib/queue.mjs';
-import { expiryWarning, renderReport } from './lib/report.mjs';
+import { REPORT_COMMENT_FILE, REPORT_TRAILER, expiryWarning, renderReport, reportCommentUrl } from './lib/report.mjs';
 import { PENDING_PATHS, RUN_HISTORY, loadStateRepo, writePending, writeStateRepo } from './lib/state.mjs';
 import { ENTITY_KINDS, HOME, VaultError, readVault, sha256, stringList } from './lib/vault.mjs';
 import { applySessions, publishSessions, readSanitized as readSanitizedNotes } from './publish-sessions.mjs';
@@ -74,6 +74,9 @@ export const GENERATORS = ['claude', 'stub'];
 export const RUN_VERSION = 2;
 /** PR mode's rolling content branch (SPEC §5.12). */
 export const PR_BRANCH = 'sync/pending';
+
+/** A hash of the published sources ({ note: text }), to notice hand edits between runs. */
+export const sourcesHash = (published) => sha256(Object.keys(published).sort().map((note) => `${note}\u0000${published[note]}`).join('\u0001'));
 
 /** A sync failure. `code` is safe to print. */
 export class SyncError extends Error {
@@ -141,6 +144,9 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 	vaultSha ??= isRepo(raw) ? head(raw) : null;
 
 	const { manifest, state, held, pending, published } = await loadStateRepo(stateDir);
+	// Taken before anything below changes the sources: a hand edit to a
+	// published source (the review skill) opens the gate.
+	const publishedHash = sourcesHash(published);
 	const persisted = { ...state.queue };
 	const sanitizedHash = sha256(notes.map((n) => `${n.title}\u0000${n.hash}`).join('\n'));
 	const policyRaw = vault.notes.find((n) => n.cls === 'policy');
@@ -289,7 +295,9 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 	if (state.policy_hash !== policyHash) reasons.push('policy');
 	if (state.tooling_sha !== toolingSha) reasons.push('tooling');
 	if (requeueSpec.type !== 'none') reasons.push('requeue');
-	if (actionable.length > 0) reasons.push('queue');
+	if (state.published_hash != null && state.published_hash !== publishedHash) reasons.push('sources');
+	// With a budget of 0 nothing on the queue can be taken.
+	if (actionable.length > 0 && budgetTokens > 0) reasons.push('queue');
 	if (Object.keys(pending).length > 0) reasons.push('pending');
 	if (state.content_sha !== contentSha || state.content_stale) reasons.push('content');
 	if (simulate !== 'none') reasons.push('simulate');
@@ -542,7 +550,7 @@ export async function generate(run, { generator, work, bin, deny, persist = asyn
 			await persist(run);
 		}
 	} else if (items.length > 0) {
-		run.stopped = 'carried-over pending sources take the whole budget';
+		run.stopped = run.budget === 0 ? 'budget 0: no Claude this run' : 'carried-over pending sources take the whole budget';
 	}
 	run.usage.generator = meter.spent;
 	run.usageMeter = { ...run.usageMeter, generator: { items: meter.items, spent: meter.spent, measured: meter.measured } };
@@ -784,9 +792,13 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 		// rolling branch. The DM merges the PR (with a merge commit, so the
 		// trailer survives), and the merge deploys. Content main isn't touched.
 		const remote = `refs/remotes/origin/${PR_BRANCH}`;
+		// The run's report comment, reserved before this step, so the PR can
+		// link to it (open-sync-pr.yml reads the trailer).
+		const reportUrl = reportCommentUrl(await readFile(path.join(work, REPORT_COMMENT_FILE), 'utf8').catch(() => null));
+		const trailers = reportUrl ? [[REPORT_TRAILER, reportUrl]] : [];
 		git(content, ['switch', '--quiet', '-C', PR_BRANCH]);
 		try {
-			if (!commitAll(content, message, { runId: run.id, paths: ['docs'] })) {
+			if (!commitAll(content, message, { runId: run.id, paths: ['docs'], trailers })) {
 				// Nothing differs from main: the PR, if any, has nothing left to merge.
 				if (hasRef(content, remote)) {
 					run.pushed.pr = deleteRemoteBranch(content, PR_BRANCH) ? 'closed (nothing left to merge)' : 'stale (could not delete the branch)';
@@ -821,6 +833,7 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 		// telling the DM's deletions from the sync's (SPEC §5.12).
 		content_sha: contentOk && isRepo(content) ? git(content, ['rev-parse', 'refs/heads/main']) : state.content_sha,
 		hygiene_hash: run.hygiene?.hash ?? state.hygiene_hash ?? null,
+		published_hash: sourcesHash(run.published),
 		content_stale: !contentOk,
 		raw_hashes: Object.fromEntries(Object.entries(run.noteInfo).map(([k, v]) => [k, v.rawHash])),
 		queue: run.queue,

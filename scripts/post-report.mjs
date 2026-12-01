@@ -3,10 +3,19 @@
 // "Portal sync report" issue in the private vault repo, creating and pinning
 // the issue if it doesn't exist.
 //
+//   node scripts/post-report.mjs --work <dir> --repo <owner/vault> --reserve
 //   node scripts/post-report.mjs --work <dir> --repo <owner/vault> [--wait-deploy]
 //
-// Reads `<work>/report.md`, or, if a phase failed before writing it,
-// `<work>/error.json`. Posts nothing when neither exists (the gate closed).
+// `--reserve` runs before step 10, once the gate has opened: it posts a
+// placeholder comment and writes its id and URL to
+// `<work>/report-comment.json`. The sync puts that URL in its content commit
+// (a `Portal-Sync-Report` trailer), so the PR can link straight to the run's
+// report (SPEC §5.12).
+//
+// Without it, the script reads `<work>/report.md`, or, if a phase failed
+// before writing it, `<work>/error.json`, and posts it: into the reserved
+// comment if there is one (further parts as new comments). Posts nothing
+// when neither exists and nothing was reserved (the gate closed).
 // With `--wait-deploy`, and if the run pushed content, it first waits up to
 // 10 minutes for the portal deploy that push started and adds its result;
 // a green dispatch only means the deploy was queued.
@@ -14,11 +23,11 @@
 // Needs GITHUB_TOKEN with `issues: write` on the vault repo. Prints counts
 // and the issue number only.
 
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { REPORT_TITLE, splitReport } from './lib/report.mjs';
+import { REPORT_COMMENT_FILE, REPORT_TITLE, splitReport } from './lib/report.mjs';
 
 const API = 'https://api.github.com';
 const PORTAL = 'shirogami-author/iridian-portal';
@@ -85,24 +94,36 @@ async function main() {
 		console.error(`post-report: FAIL (${err?.code ?? err?.name ?? 'unknown'})`);
 		process.exit(1);
 	});
-	const { values } = parseArgs({ options: { work: { type: 'string' }, repo: { type: 'string' }, 'wait-deploy': { type: 'boolean', default: false } } });
+	const { values } = parseArgs({ options: { work: { type: 'string' }, repo: { type: 'string' }, 'wait-deploy': { type: 'boolean', default: false }, reserve: { type: 'boolean', default: false } } });
 	if (!values.work || !values.repo || !process.env.GITHUB_TOKEN) {
-		console.error('usage: GITHUB_TOKEN=… post-report.mjs --work <dir> --repo <owner/name> [--wait-deploy]');
+		console.error('usage: GITHUB_TOKEN=… post-report.mjs --work <dir> --repo <owner/name> [--reserve | --wait-deploy]');
 		process.exit(1);
 	}
 	const read = (name) => readFile(path.join(values.work, name), 'utf8').catch(() => null);
+	const run = JSON.parse((await read('run.json')) ?? '{}');
+	if (values.reserve) {
+		const issue = await reportIssue(values.repo);
+		const comment = await api('POST', `/repos/${values.repo}/issues/${issue.number}/comments`, {
+			body: `## Portal sync, ${run.date ?? 'running'}\n\nRun ${run.url ? `[${run.id}](${run.url})` : (run.id ?? '')} is still running. Its report replaces this comment when it finishes.`,
+		});
+		await writeFile(path.join(values.work, REPORT_COMMENT_FILE), `${JSON.stringify({ id: comment.id, url: comment.html_url })}\n`);
+		console.log(`report: reserved a comment on issue #${issue.number}`);
+		return;
+	}
+	const reserved = JSON.parse((await read(REPORT_COMMENT_FILE)) ?? 'null');
 	let report = await read('report.md');
 	if (!report) {
 		const error = JSON.parse((await read('error.json')) ?? 'null');
-		if (!error) {
+		if (error) {
+			report = `## Portal sync failed\n\nThe \`${error.phase}\` phase failed with \`${error.code}\`.${run.url ? ` See [the run](${run.url}).` : ''} Nothing after that phase ran. Pending sources already pushed are kept.\n`;
+		} else if (reserved) {
+			report = `## Portal sync stopped\n\nThe run stopped before it wrote a report.${run.url ? ` See [the run](${run.url}).` : ''}\n`;
+		} else {
 			console.log('report: nothing to post');
 			return;
 		}
-		const run = JSON.parse((await read('run.json')) ?? '{}');
-		report = `## Portal sync failed\n\nThe \`${error.phase}\` phase failed with \`${error.code}\`.${run.url ? ` See [the run](${run.url}).` : ''} Nothing after that phase ran. Pending sources already pushed are kept.\n`;
 	}
 	if (values['wait-deploy']) {
-		const run = JSON.parse((await read('run.json')) ?? '{}');
 		if (run.pushed?.content && run.pushedAt) {
 			// The report is posted even if the deploy can't be looked up.
 			try {
@@ -117,8 +138,18 @@ async function main() {
 	}
 	const issue = await reportIssue(values.repo);
 	const parts = splitReport(report);
-	for (const part of parts) await api('POST', `/repos/${values.repo}/issues/${issue.number}/comments`, { body: part });
-	console.log(`report: posted ${parts.length} comment(s) to issue #${issue.number}`);
+	let rest = parts;
+	if (reserved?.id) {
+		try {
+			await api('PATCH', `/repos/${values.repo}/issues/comments/${reserved.id}`, { body: parts[0] });
+			rest = parts.slice(1);
+		} catch (err) {
+			// The placeholder was deleted, say: post the whole report afresh.
+			console.log(`report: could not fill the reserved comment (${err?.code ?? 'unknown'}); posting it new`);
+		}
+	}
+	for (const part of rest) await api('POST', `/repos/${values.repo}/issues/${issue.number}/comments`, { body: part });
+	console.log(`report: posted ${parts.length} comment(s) to issue #${issue.number}${rest.length < parts.length ? ', the first into the reserved one' : ''}`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();

@@ -1085,6 +1085,54 @@ invented vaults, a fake CLI, and real builds:
    closed; the held item proposes the labeled ruling), and the entity rule
    would also hold a recap with a named entity (none exist).
 
+### Update (2026-11-30): reviewing the sync PR
+
+The DM reviewed the first sync PR with review comments: some asked why a
+page changed, some asked to check a claim, and some corrected or added
+canon. Re-running the sync to act on them would cost a whole run's Claude
+budget, so the review now has its own path, which needs no Claude:
+
+- **The `/portal-review <PR URL>` skill**, in the **vault**
+  (`.claude/skills/portal-review/`), not here: it edits the vault, and it
+  follows the vault's own conventions. It reads the open threads, traces
+  each claim to its evidence, interviews the DM about corrections (did the
+  party learn it, and when; is the page what the party believes), fixes the
+  vault and the page **sources** in the state repo, rebuilds the PR, and
+  replies to each thread. It never edits the content repo or the PR branch:
+  every sync recompiles every page from `sources/published/`, so a fix made
+  only on the branch would come back on the next run, even after the merge.
+- **`budget: 0`** is a run with no Claude (`scripts/lib/budget.mjs`): it
+  sanitizes, publishes sessions, applies Policy exclusions and names,
+  compiles and checks every page, and force-pushes the PR branch. The queue
+  alone no longer opens the gate when the budget is 0.
+- **A hand-edited source opens the gate** (`sources`): `state.json` records
+  a hash of the published sources (`published_hash`) at the end of every
+  run, and `prepare` compares it with what it reads.
+- **The PR links to its run's report.** A new workflow step,
+  `post-report.mjs --reserve`, posts a placeholder comment on the report
+  issue once the gate opens, and saves its URL. The PR-mode content commit
+  carries it as a `Portal-Sync-Report` trailer. The content repo's
+  `open-sync-pr.yml` now rewrites the PR description on every push, linking
+  the newest trailer's comment (only a URL of the exact expected shape), and
+  mentions the skill. The report fills the reserved comment when the run
+  ends, or says the run stopped.
+- **Real names match only when capitalized** (`scripts/check.mjs`). The
+  check had held two recaps because a real-name entry is also an ordinary
+  English word, used in lowercase. Every word of a real name must now start
+  with a capital letter in the text. A sentence-initial word still matches,
+  which fails closed. A third recap held for a real name was a true hit, and
+  the DM fixed it in the vault.
+- **Tests:** 157 (up from 154): real names by case, a `budget: 0` rebuild of
+  a hand-edited source with a failing fake CLI that is never called, and
+  the report trailer (including a malformed URL, which is left out).
+
+Checked against the real content privately (counts only): of 102 pages,
+the old rule flagged 3 and the new rule flags 1, the recap the DM has since
+fixed; the fixed recap has no hit.
+
+These changes reach the sync only when the vault caller's pin is bumped to
+this commit.
+
 ### Still to do before M5 closes
 
 The exit check needs the DM and real nightly runs.
@@ -1186,6 +1234,24 @@ From M5, to fold in when M5 closes:
    40k tokens a note.
 9. **§5.13 (local mode):** `<out>/sanitized` beside `<out>/work`; Claude is
    the default generator.
+10. **§5.9 (checks), real names:** a real name matches only where each of
+    its words is capitalized in the text, so a name that is also an
+    ordinary word doesn't hold a page. The sentence start still counts.
+11. **§4.3 and §5.8 (budget):** `budget: 0` is a run with no Claude; it
+    rebuilds every page from the state's sources and leaves the queue.
+12. **§5.7 (gate):** a new reason, `sources`: the published sources differ
+    from what the last run wrote (`state.json`'s `published_hash`). With a
+    budget of 0, the queue alone doesn't open the gate.
+13. **§5.11 and §5.12 (report and PR):** the report comment is reserved
+    once the gate opens and filled at the end. The PR-mode content commit
+    carries its URL as a `Portal-Sync-Report` trailer, and
+    `open-sync-pr.yml` rewrites the PR description on every push to link
+    it.
+14. **New §5.14, reviewing a sync PR:** the vault's `/portal-review` skill
+    (see the M5 update of 2026-11-30): the DM comments on the PR; the skill
+    fixes the vault and the state's page sources, never the content repo,
+    and rebuilds the PR with `budget: 0`. Add a line to §2: the DM's review
+    of a sync PR acts through the vault and the sources, not on the branch.
 
 ### Folded in from M4 (2026-11-30)
 
@@ -1447,6 +1513,19 @@ otherwise.
   that used a named entity. None does now. Mention it in the M8 runbook.
 - **`batch.md` lists every linked note** (35 kB for a hero). Trim it if
   budgets get tight.
+- **Sources edited by `/portal-review` skip the auditor.** The skill writes
+  `sources/published/` directly, which is fine while the DM's PR review is
+  the audit. Once the auditor runs, route such edits through
+  `sources/pending/` (with `pending.json` metadata), so they're audited like
+  generated ones.
+- **The leak sweep and real names:** the check now matches real names only
+  when capitalized. Decide whether the sweep (case-folded, SPEC §5.9) should
+  do the same; code and docs use ordinary words in lowercase.
+- **A reviewed note is regenerated anyway.** When `/portal-review` changes a
+  note's main body, the note's sanitized hash changes, so the next run with a
+  budget regenerates it (from the edited source). If that cost matters,
+  consider a way to mark a hand-edited source as current for a vault
+  version.
 
 ### M7
 

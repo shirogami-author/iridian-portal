@@ -8,6 +8,21 @@ import { hygieneMarkdown } from './hygiene.mjs';
 export const SITE_URL = 'https://shirogami-author.github.io/iridian-portal';
 export const REPORT_TITLE = 'Portal sync report';
 export const CONTENT_PULLS = 'https://github.com/shirogami-author/iridian-portal-content/pulls';
+/** The reserved report comment, in the work folder: `{ id, url }` (scripts/post-report.mjs --reserve). */
+export const REPORT_COMMENT_FILE = 'report-comment.json';
+/** The content commit's trailer that links the PR to the run's report comment (SPEC §5.12). */
+export const REPORT_TRAILER = 'Portal-Sync-Report';
+const REPORT_COMMENT_URL = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+#issuecomment-\d+$/;
+
+/** The reserved comment's URL from `report-comment.json`'s text, or null if it isn't one. */
+export function reportCommentUrl(text) {
+	try {
+		const url = JSON.parse(text ?? 'null')?.url;
+		return typeof url === 'string' && REPORT_COMMENT_URL.test(url) ? url : null;
+	} catch {
+		return null;
+	}
+}
 /** Hygiene notes shown in a report; the full list is in local mode's private output. */
 export const HYGIENE_LIMIT = 150;
 /** GitHub's comment limit is 65,536 characters; stay well under it. */
