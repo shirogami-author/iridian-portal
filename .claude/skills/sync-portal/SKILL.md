@@ -93,10 +93,15 @@ category: "ally"
   ("The Hooded Stranger"). Never a hidden name.
 - `description`: one line, a plain identity statement. No links.
 - `aliases`: optional. Only names registered for this note.
-- `category`: one of `hero`, `party`, `disguise`, `ally`, `acquaintance`,
-  `foe`, `deity`, `place`, `organization`, `item`, `event`, `lore`,
-  `session`. Choose by **what the party believes**: a traitor the party
-  still trusts is an `ally`.
+- `category`: one of `hero`, `party`, `ally`, `acquaintance`, `foe`,
+  `deity`, `place`, `organization`, `item`, `event`, `lore`, `session`.
+  Choose by **what the party believes**: a traitor the party still trusts
+  is an `ally`. `hero` and `party` are only for notes that a Portal Policy
+  `party` rule lists (`- party: [[…]]` for the main campaign,
+  `- party prison-break: [[…]]`); `batch.md` shows the rule if it names
+  your note. Use `party` for the party's own note and `hero` for its
+  members. Anyone else who travels with the party is an `ally`. Don't write
+  `campaign` on these pages: the sync adds it from the rule.
 - `region`: places only, and only if the region's names are known: the
   `region_hint` path, each part slugified (`Saltglass Coast/Harrowgate`
   becomes `"saltglass-coast/harrowgate"`). Leave it out if unsure.

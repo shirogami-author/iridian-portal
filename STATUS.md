@@ -1143,6 +1143,40 @@ description linking that run's report comment. All six threads were
 answered and resolved. On that first run the gate opened for `tooling`;
 `sources` can only fire once a run has stored `published_hash`.
 
+### Update (2026-12-01): each campaign's party
+
+The sidebar's one "The Party" group listed every hero, party, and disguise
+page from both campaigns, and missed main-party heroes whose pages were
+held. Now:
+
+- **A roster in the Portal Policy:** `- party: [[…]], …` for the main
+  campaign and `- party prison-break: [[…]], …` (`scripts/lib/policy.mjs`).
+  The first rule that lists a note wins. The rules reach the generator, and
+  each named note's batch shows its rule, but they re-queue nothing: the
+  sync applies them without Claude.
+- **The sync applies the roster to the sources** (`partySource`, in
+  `finish` and in the generator's check): a listed note's page becomes a
+  `hero` page (or keeps `party`, for the party's own note) with that
+  `campaign`; a hero or party page whose note no rule lists loses its
+  `campaign`, and the schema check holds it. A page that moves gets its new
+  slug in the manifest.
+- **Hero and party pages carry `campaign`** (`src/lib/model.mjs`), and live
+  in their campaign's `partyFolder`: `party/main/` and
+  `party/prison-break/`. The sidebar lists each campaign's heroes under the
+  campaign, before its sessions: "The Party" under "The Dueling Fates",
+  "The Heroes" under "Prison Break".
+- **No `disguise` category.** The DM decided disguises get no pages of
+  their own; their notes get `exclude` rulings, and a hero's page mentions
+  the disguise.
+- **Tests:** 160 unit tests (up from 157) and 10 site tests (up from 9): the
+  grammar, `partySource`, a page moving between campaigns with `budget: 0`
+  and no re-queue, a hero off every roster held, and the sidebar.
+
+Found while doing this: the heroes missing from the main party had been held
+because their pages used ordinary phrases that are also `DM Notes/` titles
+(see M5 Findings). The DM is moving the mechanics notes out of `DM Notes/`
+and renaming two others, in the vault.
+
 ### Still to do before M5 closes
 
 The exit check needs the DM and real nightly runs.
@@ -1262,6 +1296,11 @@ From M5, to fold in when M5 closes:
     fixes the vault and the state's page sources, never the content repo,
     and rebuilds the PR with `budget: 0`. Add a line to §2: the DM's review
     of a sync PR acts through the vault and the sources, not on the branch.
+15. **§5.1 and §5.2 (content model and sidebar), §5.11 (Policy):** the
+    `party` rules; hero and party pages carry `campaign` and live in
+    `party/<campaign>/`; each campaign's sidebar group lists its heroes
+    first; the `disguise` category is gone. Add a line to §2: disguises get
+    no pages of their own (DM, 2026-12-01).
 
 ### Folded in from M4 (2026-11-30)
 

@@ -3,6 +3,7 @@ title: "Tamsin Reed"
 description: "A soft-spoken cleric of the Tide Mother, and the party's healer."
 aliases: ["Tamsin"]
 category: "hero"
+campaign: "main"
 ---
 
 ## Overview

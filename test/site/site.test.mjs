@@ -49,11 +49,11 @@ test('labeled links resolve, with the label as their text', { skip }, async () =
 	const page = main(await html('people/captain-orla-venn'));
 	const links = [...page.matchAll(/<a href="([^"]*)"[^>]*>([^<]*)<\/a>/g)].map(([, href, label]) => `${label} -> ${href}`);
 	for (const expected of [
-		`Company -> ${BASE}/party/the-lantern-company/`,
+		`Company -> ${BASE}/party/main/the-lantern-company/`,
 		`the hooded stranger -> ${BASE}/people/the-hooded-stranger/`,
 		`the old tower -> ${BASE}/places/saltglass-coast/harrowgate-lighthouse/`,
 		`the tunnels -> ${BASE}/places/saltglass-coast/harrowgate/`,
-		`the Company’s navigator -> ${BASE}/party/wren-ashdown/#overview`,
+		`the Company’s navigator -> ${BASE}/party/main/wren-ashdown/#overview`,
 		`her early years -> #early-life`,
 		`Session 3 -> ${BASE}/sessions/act-1-5/session-3-between-tides/`,
 	]) {
@@ -159,4 +159,14 @@ test('search is indexed', { skip }, async () => {
 	const all = fragments.map((f) => gunzipSync(readFileSync(path.join(dist, 'pagefind', 'fragment', f))).toString()).join('\n');
 	assert.match(all, /Sunstone Amulet/);
 	assert.match(all, /"url":"\/people\/captain-orla-venn\/"/);
+});
+
+test('each campaign lists its own heroes in the sidebar, before its sessions', { skip }, async () => {
+	const page = await html('people/captain-orla-venn');
+	const sidebar = text(page.slice(page.indexOf('starlight__sidebar'), page.indexOf('<main')));
+	assert.match(sidebar, /The Dueling Fates The Party (?:[^]*?)Wren Ashdown(?:[^]*?) All sessions Act 1 /);
+	assert.match(sidebar, /Prison Break The Heroes Kestrel Vane All sessions Sessions /);
+	assert.doesNotMatch(sidebar.slice(sidebar.indexOf('The Dueling Fates The Party'), sidebar.indexOf('Prison Break The Heroes')), /Kestrel Vane/);
+	assert.ok(existsSync(path.join(dist, 'party', 'main', 'wren-ashdown', 'index.html')));
+	assert.ok(existsSync(path.join(dist, 'party', 'prison-break', 'kestrel-vane', 'index.html')));
 });

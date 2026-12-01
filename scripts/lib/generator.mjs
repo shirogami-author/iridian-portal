@@ -10,8 +10,9 @@
 //     registry.json     the known-names registry (names and structural titles)
 //     previous/         the generator's own last source for each item
 //     check/            inputs for scripts/generator-check.mjs: every
-//                       published source, a reduced manifest, and the
-//                       sanitized view's names
+//                       published source, a reduced manifest, the
+//                       sanitized view's names, and the party rules
+//                       (`party.json`, note → campaign)
 //     out/              the only folder Claude may write: one `<Note>.md`
 //                       source per published item, and decisions.json
 //
@@ -31,7 +32,7 @@ import { mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promi
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatPage, parsePage } from '../../src/lib/frontmatter.mjs';
-import { INDEX_SLUG, SOURCE_FIELDS, expectedSlug } from '../../src/lib/model.mjs';
+import { INDEX_SLUG, PARTY_CATEGORIES, SOURCE_FIELDS, expectedSlug } from '../../src/lib/model.mjs';
 import { ClaudeError, runClaude, tokensUsed } from './claude.mjs';
 import { HOME } from './vault.mjs';
 
@@ -59,6 +60,35 @@ export function slugFor(note, text, entry) {
 	} catch {
 		return null;
 	}
+}
+
+/**
+ * A page source with the Policy's party rules applied (SPEC §5.1): a note on
+ * a campaign's party is a `hero` page (or keeps `party`, for the party's own
+ * note) with that `campaign`; a hero or party page whose note isn't on any
+ * party loses `campaign`, so the schema check holds it. Other pages, and
+ * sources whose frontmatter doesn't parse, come back unchanged.
+ *
+ * @param {string} text
+ * @param {string | undefined} campaign  the note's campaign, if it's on a party
+ */
+export function partySource(text, campaign) {
+	let page;
+	try {
+		page = parsePage(text);
+	} catch {
+		return text;
+	}
+	const { data, body } = page;
+	if (!data || data.category === undefined || data.category === 'session') return text;
+	const next = { ...data };
+	if (campaign) {
+		if (!PARTY_CATEGORIES.has(next.category)) next.category = 'hero';
+		next.campaign = campaign;
+	} else if (PARTY_CATEGORIES.has(next.category)) delete next.campaign;
+	else return text;
+	if (next.category === data.category && next.campaign === data.campaign) return text;
+	return formatPage(next, body, SOURCE_FIELDS);
 }
 
 /**
@@ -224,6 +254,7 @@ export function claudeGenerator({ work, sanitizedDir, context, model = 'sonnet',
 			for (const [note, text] of Object.entries(ctx.published)) await writeFile(path.join(scratch, 'check', 'published', fileName(note)), text);
 			await writeFile(path.join(scratch, 'check', 'manifest.json'), `${JSON.stringify(reducedManifest(ctx.manifest), null, 2)}\n`);
 			await writeFile(path.join(scratch, 'check', 'vault-names.json'), `${JSON.stringify({ names: ctx.sanitizedNames }, null, 2)}\n`);
+			await writeFile(path.join(scratch, 'check', 'party.json'), `${JSON.stringify(ctx.party ?? {}, null, 2)}\n`);
 			await writeFile(path.join(scratch, 'registry.json'), `${JSON.stringify(ctx.registry, null, 2)}\n`);
 			await writeFile(path.join(scratch, 'batch.md'), batchMarkdown({ batch, scratch, sanitizedDir: sanitized, rulings: ctx.rulings, previous, links: ctx.links }));
 

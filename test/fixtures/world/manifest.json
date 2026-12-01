@@ -1,8 +1,9 @@
 {
   "Home": { "status": "published", "slug": "index" },
-  "Wren Ashdown": { "status": "published", "slug": "party/wren-ashdown" },
-  "Tamsin Reed": { "status": "published", "slug": "party/tamsin-reed" },
-  "The Lantern Company": { "status": "published", "slug": "party/the-lantern-company" },
+  "Wren Ashdown": { "status": "published", "slug": "party/main/wren-ashdown" },
+  "Tamsin Reed": { "status": "published", "slug": "party/main/tamsin-reed" },
+  "The Lantern Company": { "status": "published", "slug": "party/main/the-lantern-company" },
+  "Kestrel Vane": { "status": "published", "slug": "party/prison-break/kestrel-vane" },
   "Orla Venn": { "status": "published", "slug": "people/captain-orla-venn" },
   "Maelis Corrow": { "status": "published", "slug": "people/the-hooded-stranger" },
   "Silas Grimmond": { "status": "excluded", "reason": "not yet met by name" },

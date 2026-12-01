@@ -2,6 +2,7 @@
 title: "The Lantern Company"
 description: "The adventuring company at the heart of the main campaign."
 category: "party"
+campaign: "main"
 ---
 
 ## Overview

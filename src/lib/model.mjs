@@ -14,7 +14,6 @@ export const BASE = '/iridian-portal';
 export const CATEGORIES = [
 	'hero',
 	'party',
-	'disguise',
 	'ally',
 	'acquaintance',
 	'foe',
@@ -28,11 +27,13 @@ export const CATEGORIES = [
 	'session',
 ];
 
-/** The top-level content folder for each category. */
+/**
+ * The top-level content folder for each category. Hero and party pages go
+ * in their campaign's `partyFolder` instead (see `expectedFolder`).
+ */
 export const CATEGORY_FOLDER = {
 	hero: 'party',
 	party: 'party',
-	disguise: 'party',
 	ally: 'people',
 	acquaintance: 'people',
 	foe: 'people',
@@ -46,11 +47,18 @@ export const CATEGORY_FOLDER = {
 	session: 'sessions',
 };
 
-/** Both campaigns share the portal (SPEC §2, "Audience"). */
+/**
+ * Both campaigns share the portal (SPEC §2, "Audience"). Each has its own
+ * heroes, listed under the campaign in the sidebar: `partyFolder` holds its
+ * hero and party pages, which the Portal Policy's `party` rules assign.
+ */
 export const CAMPAIGNS = [
-	{ id: 'main', label: 'The Dueling Fates' },
-	{ id: 'prison-break', label: 'Prison Break', folder: 'sessions/prison-break' },
+	{ id: 'main', label: 'The Dueling Fates', partyFolder: 'party/main', partyLabel: 'The Party' },
+	{ id: 'prison-break', label: 'Prison Break', folder: 'sessions/prison-break', partyFolder: 'party/prison-break', partyLabel: 'The Heroes' },
 ];
+
+/** Categories whose pages belong to a campaign's party (and carry `campaign`). */
+export const PARTY_CATEGORIES = new Set(['hero', 'party']);
 
 /** Main-campaign acts, in play order, and the folder for each. */
 export const ACTS = [
@@ -144,7 +152,13 @@ export function pageSchema(z, { index = false } = {}) {
 				if (data.campaign === 'main' && data.act === undefined) issue('main-campaign sessions need an act');
 				if (data.campaign !== 'main' && data.act !== undefined) issue('only main-campaign sessions have an act');
 			} else {
-				for (const key of ['session', 'campaign', 'act', 'summary']) {
+				// Hero and party pages belong to a campaign's party: the sync sets
+				// `campaign` from the Policy's `party` rules, and removes it from
+				// any page they don't list, which then fails here.
+				if (PARTY_CATEGORIES.has(data.category)) {
+					if (data.campaign === undefined) issue('hero and party pages need a campaign (a Portal Policy party rule)');
+				} else if (data.campaign !== undefined) issue('only session, hero, and party pages have campaign');
+				for (const key of ['session', 'act', 'summary']) {
 					if (data[key] !== undefined) issue(`only session pages have ${key}`);
 				}
 			}
@@ -162,6 +176,7 @@ export function expectedFolder(data) {
 		if (data.campaign === 'main') return ACTS.find((a) => a.label === data.act)?.folder ?? null;
 		return CAMPAIGNS.find((c) => c.id === data.campaign)?.folder ?? null;
 	}
+	if (PARTY_CATEGORIES.has(category)) return CAMPAIGNS.find((c) => c.id === data.campaign)?.partyFolder ?? null;
 	if (category === 'place' && data.region) return `places/${data.region}`;
 	return CATEGORY_FOLDER[category] ?? null;
 }

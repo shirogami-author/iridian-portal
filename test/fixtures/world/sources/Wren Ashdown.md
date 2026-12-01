@@ -3,6 +3,7 @@ title: "Wren Ashdown"
 description: "A half-elf cartographer and the Lantern Company's reluctant navigator."
 aliases: ["Wren"]
 category: "hero"
+campaign: "main"
 ---
 
 ## Overview

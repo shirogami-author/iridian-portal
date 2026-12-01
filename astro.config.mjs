@@ -18,14 +18,17 @@ const noSitemap = {
 const folderGroup = (label, directory) => ({ label, collapsed: true, items: [{ autogenerate: { directory, collapsed: true } }] });
 const [main, prisonBreak] = CAMPAIGNS;
 
+/** A campaign's heroes (its `partyFolder`), listed first under the campaign. */
+const partyGroup = (campaign) => ({ label: campaign.partyLabel, items: [{ autogenerate: { directory: campaign.partyFolder } }] });
+
 /**
  * The sidebar follows the content folders (SPEC §5.1). Empty groups are
  * removed per page by the route middleware, so a folder can stay empty until
- * the party learns of something that belongs in it.
+ * the party learns of something that belongs in it. Each campaign lists its
+ * own heroes, then its sessions.
  */
 const sidebar = [
 	{ label: 'Home', link: '/' },
-	{ label: 'The Party', items: [{ autogenerate: { directory: 'party' } }] },
 	folderGroup('People', 'people'),
 	folderGroup('Places', 'places'),
 	folderGroup('Organizations', 'organizations'),
@@ -36,6 +39,7 @@ const sidebar = [
 	{
 		label: main.label,
 		items: [
+			partyGroup(main),
 			{ label: 'All sessions', link: `/sessions/${main.id}/` },
 			...ACTS.map((act) => ({ label: act.label, collapsed: true, items: [{ autogenerate: { directory: act.folder } }] })),
 		],
@@ -43,6 +47,7 @@ const sidebar = [
 	{
 		label: prisonBreak.label,
 		items: [
+			partyGroup(prisonBreak),
 			{ label: 'All sessions', link: `/sessions/${prisonBreak.id}/` },
 			{ label: 'Sessions', collapsed: true, items: [{ autogenerate: { directory: prisonBreak.folder } }] },
 		],

@@ -18,17 +18,21 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkSources } from './check.mjs';
 import { readSources } from './compile.mjs';
-import { slugFor } from './lib/generator.mjs';
+import { partySource, slugFor } from './lib/generator.mjs';
 import { loadRegistry } from './lib/names.mjs';
 
 export async function generatorCheck(scratch) {
 	const json = async (...p) => JSON.parse(await readFile(path.join(scratch, ...p), 'utf8'));
-	const published = await readSources(path.join(scratch, 'check', 'published'));
+	// The sync applies the Policy's party rules to every source (hero pages
+	// get their campaign), so the check does too.
+	const party = await json('check', 'party.json').catch(() => ({}));
+	const withParty = ({ note, text }) => ({ note, text: partySource(text, Object.hasOwn(party, note) ? party[note] : undefined) });
+	const published = (await readSources(path.join(scratch, 'check', 'published'))).map(withParty);
 	// out/ also holds decisions.json: only the Markdown sources are pages.
 	const outDir = path.join(scratch, 'out');
 	const fresh = [];
 	for (const name of (await readdir(outDir)).sort()) {
-		if (name.endsWith('.md') && !name.startsWith('.')) fresh.push({ note: name.slice(0, -3), text: await readFile(path.join(outDir, name), 'utf8') });
+		if (name.endsWith('.md') && !name.startsWith('.')) fresh.push(withParty({ note: name.slice(0, -3), text: await readFile(path.join(outDir, name), 'utf8') }));
 	}
 	const manifest = await json('check', 'manifest.json');
 	const own = new Set(fresh.map((s) => s.note));

@@ -34,7 +34,7 @@ test('MDX, other files, symlinks, bad frontmatter, and leaks fail', async () => 
 		'index.mdx': "---\ntitle: Home\n---\n\nimport X from 'y';\n",
 		'people/notes.txt': 'x',
 		'people/unknown-field.md': page('title: "Unknown Field"\ncategory: "ally"\nhead: []'),
-		'people/hero-folder.md': page('title: "Hero Folder"\ncategory: "hero"'),
+		'people/hero-folder.md': page('title: "Hero Folder"\ncategory: "hero"\ncampaign: "main"'),
 		'people/wikilink.md': page('title: "Wikilink"\ncategory: "ally"', '[[Somebody]]'),
 		'people/secret.md': page('title: "Secret"\ncategory: "ally"', '> [!secret] x'),
 		'people/nested.md': page('title: "Nested"\ncategory: "ally"\nhero:\n  tagline: x'),

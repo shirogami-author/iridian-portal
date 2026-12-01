@@ -15,6 +15,11 @@
 //   - known-names: [[Note]], [[Note|Alias]], Plain Name
 //                                         several known names at once
 //   - real-names: Name, Other Name        names that must never appear
+//   - party: [[Note]], [[Note]]           the main campaign's party: the
+//   - party <campaign>: [[Note]], …        notes whose pages are hero (or
+//                                         party) pages, listed under that
+//                                         campaign (`party prison-break:`).
+//                                         Applied by the sync, without Claude
 //   - sweep-allow: term                   a generic word the leak sweep allows
 //   - [[Note]]: known name                the note's title is a known name
 //   - [[Note|Alias]]: known name          the alias (the label) is known
@@ -30,6 +35,7 @@
 // top-level bullets count: lines inside callouts, blockquotes, fences, or
 // nested lists are ignored, and so is anything that isn't ruling-shaped.
 
+import { CAMPAIGNS } from '../../src/lib/model.mjs';
 import { fenceCloses, fenceOpen } from './markdown.mjs';
 
 const BULLET = /^[-*+][ \t]+(.*?)[ \t]*$/;
@@ -39,6 +45,7 @@ const KNOWN_TEXT = /^known(?:[ \t]+name)?[ \t]*\.?$/i;
 const EXCLUDE_TEXT = /^exclude[ \t]*\.?$/i;
 const VERBATIM_TEXT = /^publish[ \t]+verbatim\b/i;
 const GLOBAL = /^(common|known-folder|known-names|real-names|sweep-allow)[ \t]*:[ \t]*(\S.*)$/i;
+const PARTY = /^party(?:[ \t]+([a-z][a-z-]*))?[ \t]*:[ \t]*(\S.*)$/i;
 const IMAGE = /^image[ \t]+([^:\n]+?)[ \t]*:[ \t]*(\S.*)$/i;
 // Lines shaped like a ruling that the grammar doesn't accept.
 const RULING_SHAPE = /^(?:\[\[|[A-Za-z][\w-]*[ \t]*:|image[ \t])|:[ \t]*known\b/i;
@@ -61,14 +68,16 @@ export const noteOf = (target) => String(target).trim().split('/').at(-1).replac
  * - `rulings`: `[{ target, heading, text, line }]`, every other note ruling;
  * - `images`: `[{ file, text }]`;
  * - `realNames`, `sweepAllow`;
+ * - `party`: `[{ target, campaign }]`, each note on a campaign's party (the
+ *   first rule that lists a note wins);
  * - `lines`: the accepted ruling lines, verbatim, with their `type`s in
  *   `types` (same order);
  * - `counts`: accepted lines by type, and `other` for ruling-shaped lines
  *   that weren't accepted.
  */
 export function parsePolicy(text) {
-	const out = { known: [], knownFolders: [], common: [], exclude: [], handouts: [], rulings: [], images: [], realNames: [], sweepAllow: [], lines: [], types: [] };
-	const counts = { known: 0, 'known-folder': 0, 'known-names': 0, common: 0, exclude: 0, handout: 0, ruling: 0, image: 0, 'real-names': 0, 'sweep-allow': 0, other: 0 };
+	const out = { known: [], knownFolders: [], common: [], exclude: [], handouts: [], rulings: [], images: [], realNames: [], sweepAllow: [], party: [], lines: [], types: [] };
+	const counts = { known: 0, 'known-folder': 0, 'known-names': 0, common: 0, exclude: 0, handout: 0, ruling: 0, image: 0, 'real-names': 0, 'sweep-allow': 0, party: 0, other: 0 };
 	let body = String(text).replace(/^﻿/, '').replace(/\r\n?/g, '\n');
 	if (body.startsWith('---\n')) {
 		const end = body.indexOf('\n---', 3);
@@ -117,6 +126,18 @@ export function parsePolicy(text) {
 				out.rulings.push({ target, heading, text: rest, line });
 				accept(line, 'ruling');
 			}
+		} else if ((match = PARTY.exec(item))) {
+			const campaign = (match[1] ?? 'main').toLowerCase();
+			const links = splitList(match[2]).map((entry) => LIST_LINK.exec(entry));
+			if (!CAMPAIGNS.some((c) => c.id === campaign) || links.length === 0 || links.some((l) => !l || l[2])) {
+				counts.other += 1;
+				continue;
+			}
+			for (const link of links) {
+				const target = noteOf(link[1]);
+				if (!out.party.some((p) => p.target.toLowerCase() === target.toLowerCase())) out.party.push({ target, campaign });
+			}
+			accept(line, 'party');
 		} else if ((match = GLOBAL.exec(item))) {
 			const key = match[1].toLowerCase();
 			const value = match[2].trim();
@@ -146,6 +167,9 @@ export function parsePolicy(text) {
 	}
 	return { ...out, counts };
 }
+
+/** True for a `party` rule line (applied without Claude, so it re-queues nothing). */
+export const isPartyLine = (line) => PARTY.test(BULLET.exec(String(line))?.[1] ?? '');
 
 /** Line types the generator never sees: real names, and folder names. */
 const PRIVATE_TYPES = new Set(['real-names', 'known-folder']);
@@ -188,7 +212,7 @@ export function rulingsFor(parsed, note) {
 		if (PRIVATE_TYPES.has(parsed.types[i])) return false;
 		const subject = /^[-*+][ \t]+\[\[([^[\]|#\n]+)/.exec(line)?.[1];
 		if (subject && noteOf(subject).toLowerCase() === key) return true;
-		// known-names lists name several notes.
-		return parsed.types[i] === 'known-names' && [...line.matchAll(/\[\[([^[\]|#\n]+)/g)].some((m) => noteOf(m[1]).toLowerCase() === key);
+		// known-names and party lists name several notes.
+		return ['known-names', 'party'].includes(parsed.types[i]) && [...line.matchAll(/\[\[([^[\]|#\n]+)/g)].some((m) => noteOf(m[1]).toLowerCase() === key);
 	});
 }

@@ -137,6 +137,7 @@ test('the Policy keeps only ruling lines, and never real names', async () => {
 			'',
 			'- common: The public lore of the coast is common knowledge.',
 			'- known-names: [[Tamsin Reed|Tam]], Grey Fleet',
+			'- party: [[The Lantern Company]], [[Wren Ashdown]], [[Tamsin Reed]]',
 			'- [[Orla Venn|Mistress of the Grey Fleet]]: known name',
 			'- [[The Siege of Harrowgate]]: known',
 			'- [[Drowned Chapel]]: exclude',

@@ -6,7 +6,7 @@
 // vault notes, so none of it is printed.
 
 import { parsePage } from '../../src/lib/frontmatter.mjs';
-import { CATEGORIES, INDEX_SLUG } from '../../src/lib/model.mjs';
+import { CATEGORIES, INDEX_SLUG, PARTY_CATEGORIES } from '../../src/lib/model.mjs';
 import { COMPILED_STATUSES } from '../compile.mjs';
 import { ENTITY_KINDS, HOME } from './vault.mjs';
 import { WIKILINK, parseWikilink } from './wikilinks.mjs';
@@ -18,7 +18,6 @@ export const PRIORITY = { policy: 1, recap: 2, party: 3, cited: 4, other: 5 };
 export const KINDS = ['character', 'location', 'organization', 'item', 'event', 'lore', 'session', 'index', 'handout', 'policy'];
 
 /** Categories that mark a hero or party page, for priority 3. */
-const PARTY_CATEGORIES = new Set(['hero', 'party', 'disguise']);
 
 /**
  * Parse the `requeue` input: `none`, `all`, `sessions`, a category, or

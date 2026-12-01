@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { parsePolicy, policyForGenerator, publicLines, rulingsFor } from '../../scripts/lib/policy.mjs';
+import { isPartyLine, parsePolicy, policyForGenerator, publicLines, rulingsFor } from '../../scripts/lib/policy.mjs';
 
 const POLICY = `---
 tags:
@@ -108,4 +108,30 @@ test('rulings for one note: its own lines, and known-names lists that name it', 
 	assert.ok(rulingsFor(parsed, 'Orla Venn').length >= 4);
 	assert.deepEqual(rulingsFor(parsed, 'Session 03'), []);
 	assert.deepEqual(rulingsFor(parsed, 'Casey Invented'), []);
+});
+
+test("party rules: a campaign's roster of linked notes; the first rule that lists a note wins", () => {
+	const policy = parsePolicy(
+		[
+			'- party: [[Wren Ashdown]], [[Characters/Tamsin Reed]]; [[The Lantern Company]]',
+			'- party prison-break: [[Kestrel Vane]], [[Wren Ashdown]]',
+			'- party nowhere: [[Orla Venn]]',
+			'- party: [[Orla Venn|Captain]]',
+			'- party: Orla Venn',
+			'- party:',
+		].join('\n'),
+	);
+	assert.deepEqual(policy.party, [
+		{ target: 'Wren Ashdown', campaign: 'main' },
+		{ target: 'Tamsin Reed', campaign: 'main' },
+		{ target: 'The Lantern Company', campaign: 'main' },
+		{ target: 'Kestrel Vane', campaign: 'prison-break' },
+	]);
+	assert.equal(policy.counts.party, 2);
+	assert.equal(policy.counts.other, 4);
+	// The generator sees the rules, and each named note's batch lists them.
+	assert.match(policyForGenerator(policy), /^- party prison-break: \[\[Kestrel Vane\]\], \[\[Wren Ashdown\]\]$/m);
+	assert.deepEqual(rulingsFor(policy, 'Kestrel Vane'), ['- party prison-break: [[Kestrel Vane]], [[Wren Ashdown]]']);
+	assert.ok(isPartyLine('- party prison-break: [[Kestrel Vane]]'));
+	assert.ok(!isPartyLine('- [[Kestrel Vane]]: known name'));
 });

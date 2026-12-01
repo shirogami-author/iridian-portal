@@ -14,6 +14,7 @@ tags:
 - real-names: Casey Invented, Morgan Madeup
 - known-folder: Characters/The Lantern Company
 - known-names: [[Tamsin Reed|Tam]], Grey Fleet
+- party: [[The Lantern Company]], [[Wren Ashdown]], [[Tamsin Reed]]
 
 ## Rulings
 

@@ -492,6 +492,36 @@ async function addRuling(w, line) {
 	w.vaultCommit('policy');
 }
 
+test('party rules: a hero page moves between campaigns without Claude, and a hero off every roster is held', async () => {
+	const w = await world();
+	const wren = '---\ntitle: "Wren Ashdown"\ndescription: "A cartographer."\ncategory: "ally"\n---\n\nLeads [[The Lantern Company]] ([[Session 02]]).\n';
+	const fake = { default: { decision: 'exclude', reason: 'not met' }, decisions: { 'Wren Ashdown': { decision: 'publish', reason: 'hero' } }, pages: { 'Wren Ashdown': wren } };
+	const first = await w.run({ mode: 'pr', claude: { fake } });
+	// On the main roster: a hero of the main campaign, though the generator wrote "ally".
+	assert.ok(first.content.added.includes('party/main/wren-ashdown'));
+	assert.match(w.remoteFile('state', 'sources/published/Wren Ashdown.md'), /category: "hero"\ncampaign: "main"/);
+
+	const policy = policyFile(w);
+	await edit(policy, '- party: [[The Lantern Company]], [[Wren Ashdown]], [[Tamsin Reed]]', '- party: [[The Lantern Company]], [[Tamsin Reed]]\n- party prison-break: [[Wren Ashdown]]');
+	w.vaultCommit('Wren joins the Prison Break');
+	const moved = await w.run({ mode: 'pr', budget: '0', claude: { fake: { mode: 'error' } } });
+	assert.deepEqual(moved.gate.reasons, ['sanitized', 'policy']);
+	assert.equal(moved.usage.generator, 0);
+	assert.ok(!(moved.queue['Wren Ashdown']?.reasons ?? []).includes('policy'));
+	// PR mode compares with content main, which this test never merges.
+	assert.ok(moved.content.added.includes('party/prison-break/wren-ashdown'));
+	assert.ok(!moved.content.added.includes('party/main/wren-ashdown'));
+	assert.equal(git(w.remotes.content, 'ls-tree', '--name-only', 'sync/pending', 'docs/party/main/wren-ashdown.md'), '');
+	assert.equal(JSON.parse(w.remoteFile('state', 'manifest.json'))['Wren Ashdown'].slug, 'party/prison-break/wren-ashdown');
+
+	await edit(policy, '- party prison-break: [[Wren Ashdown]]\n', '');
+	w.vaultCommit('Wren leaves every party');
+	const off = await w.run({ mode: 'pr', budget: '0', claude: { fake: { mode: 'error' } } });
+	assert.equal(git(w.remotes.content, 'ls-tree', '--name-only', 'sync/pending', 'docs/party/prison-break/wren-ashdown.md'), '');
+	const held = JSON.parse(w.remoteFile('state', 'held.json')).items.filter((h) => h.note === 'Wren Ashdown' && h.source === 'check');
+	assert.ok(held.length === 1 && held[0].codes.includes('schema:rule'));
+});
+
 test('an exclude ruling takes a page down without Claude; removing the ruling brings it back', async () => {
 	const w = await world();
 	const first = await w.run();
@@ -610,7 +640,7 @@ test('the Claude generator: decisions, questions, check holds, and measured usag
 	};
 	const run = await w.run({ mode: 'pr', claude: { fake } });
 	assert.equal(run.generator, 'claude');
-	assert.ok(run.content.added.includes('party/wren-ashdown'));
+	assert.ok(run.content.added.includes('party/main/wren-ashdown'));
 	assert.ok(!run.content.added.some((s) => s.includes('silas')));
 	const held = JSON.parse(w.remoteFile('state', 'held.json')).items;
 	const byNote = (note) => held.filter((h) => h.note === note);

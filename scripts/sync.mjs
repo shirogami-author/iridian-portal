@@ -54,11 +54,11 @@ import { checkPages, countIssues } from './check.mjs';
 import { COMPILED_STATUSES, REVERTIBLE, compileSources, readCompiled, todayUtc, writeContent } from './compile.mjs';
 import { AUDITOR_MINUTES, Meter, TIME_CAP_MINUTES, estimate, parseBudget, planBudget, recordUsage } from './lib/budget.mjs';
 import { ClaudeError, SIMULATE, UsageLimitError, authSpike, stubAuditor, stubGenerator } from './lib/claude.mjs';
-import { MAX_ATTEMPTS, claudeGenerator, handoutSource, slugFor, withHandouts } from './lib/generator.mjs';
+import { MAX_ATTEMPTS, claudeGenerator, handoutSource, partySource, slugFor, withHandouts } from './lib/generator.mjs';
 import { commitAll, deleteRemoteBranch, deletedBySync, forcePushBranch, git, hasRef, head, isAncestor, isRepo, pagesAt, push, slugsAt, treeOf } from './lib/git.mjs';
 import { backstorySeed, hygieneList, hygieneMarkdown, hygieneScan } from './lib/hygiene.mjs';
 import { loadRegistry } from './lib/names.mjs';
-import { parsePolicy, rulingsFor } from './lib/policy.mjs';
+import { isPartyLine, parsePolicy, rulingsFor } from './lib/policy.mjs';
 import { applyRenames, batchItems, buildQueue, findHandDeletions, isEligible, linkTargets, parseRequeue, policyChanges } from './lib/queue.mjs';
 import { REPORT_COMMENT_FILE, REPORT_TRAILER, expiryWarning, renderReport, reportCommentUrl } from './lib/report.mjs';
 import { PENDING_PATHS, RUN_HISTORY, loadStateRepo, writePending, writeStateRepo } from './lib/state.mjs';
@@ -95,7 +95,7 @@ function isHero(frontmatter) {
 	return stringList(frontmatter.tags).some((t) => ['hero', 'party', 'disguise'].includes(t.toLowerCase()));
 }
 
-export { slugFor };
+export { partySource, slugFor };
 
 /** The registry minus `DM Notes/` titles and aliases (allowlisted handouts keep their titles). */
 function withoutDmNames(built, vault, handouts) {
@@ -202,7 +202,10 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 	// Policy rulings: `exclude` (SPEC §5.11, §7). An excluded note has no
 	// page and never reaches the generator; when its ruling goes, it's
 	// decided again from scratch.
-	const policyDiff = policyChanges(state.policy_lines, policyLines);
+	// Party rules are applied to the sources without Claude (`partySource`),
+	// so they re-queue nothing.
+	const notParty = (line) => !isPartyLine(line);
+	const policyDiff = policyChanges((state.policy_lines ?? []).filter(notParty), policyLines.filter(notParty));
 	const policyNotes = new Set([...policyDiff.targets].map(resolveTitle).filter(Boolean));
 	// A changed `known-folder` rule re-queues the notes in the folder.
 	const inFolder = (folder) => {
@@ -214,6 +217,14 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 	// An exclude ruling that names no note (a typo) fails open, so it's reported.
 	const unresolved = policy.exclude.filter((t) => !resolveTitle(t));
 	if (unresolved.length > 0) prepWarnings.push(`The Portal Policy excludes ${unresolved.length} note(s) that aren't in the vault (a typo, or a DM note?): ${unresolved.map((t) => `[[${t}]]`).join(', ')}. Nothing was excluded for them.`);
+	// Each campaign's party (the Policy's `party` rules), by vault title.
+	const party = {};
+	for (const { target, campaign } of policy.party) {
+		const note = resolveTitle(target);
+		if (note && note !== HOME) party[note] ??= campaign;
+	}
+	const unlisted = policy.party.filter((p) => !resolveTitle(p.target));
+	if (unlisted.length > 0) prepWarnings.push(`The Portal Policy's party rules name ${unlisted.length} note(s) that aren't in the vault (a typo, or a DM note?): ${unlisted.map((p) => `[[${p.target}]]`).join(', ')}.`);
 	// The landing page always exists (SPEC §5.12): a ruling can't exclude it.
 	if (excluded.delete(HOME)) prepWarnings.push('The Portal Policy excludes the landing page, which always exists; the ruling was ignored.');
 	for (const [note, entry] of Object.entries(manifest)) {
@@ -338,6 +349,7 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 		rulings: Object.fromEntries(items.map((i) => [i.note, rulingsFor(sanitizedPolicy, i.note)])),
 		handoutSources,
 		handouts: Object.keys(handoutSources),
+		party,
 		sanitizedNames: notes.flatMap((n) => [...new Set([n.title, ...stringList(n.data.aliases)])].map((name) => ({ name, note: n.title }))),
 		noteInfo: Object.fromEntries(notes.map((n) => [n.title, { hash: n.hash, rawHash: n.rawHash }])),
 		// `DM Notes/` names are dropped here as well as at finalize, so the
@@ -491,6 +503,7 @@ export function generatorFor(run, { work, bin, deny = [] } = {}) {
 				sanitizedNames: run.sanitizedNames,
 				rulings: new Map(Object.entries(run.rulings ?? {})),
 				links: new Map(Object.entries(run.linkNotes ?? {})),
+				party: run.party ?? {},
 			}),
 		});
 		if (run.simulate === 'usage-limit-generator') {
@@ -597,6 +610,22 @@ export function compileAndCheck({ published, manifest, registry, previous, today
 	throw new SyncError('compile-not-stable');
 }
 
+/**
+ * Apply the party rules to every published and pending source, and move a
+ * published page whose folder changed (its manifest slug follows).
+ */
+export function applyParty(run) {
+	const party = run.party ?? {};
+	for (const [note, text] of Object.entries(run.published)) {
+		const next = partySource(text, Object.hasOwn(party, note) ? party[note] : undefined);
+		if (next === text) continue;
+		run.published[note] = next;
+		const entry = run.manifest[note];
+		if (entry?.status === 'published') entry.slug = slugFor(note, next, entry) ?? entry.slug;
+	}
+	for (const [note, p] of Object.entries(run.pending)) p.text = partySource(p.text, Object.hasOwn(party, note) ? party[note] : undefined);
+}
+
 /** Run the private preflight build on a content tree. Output goes to a log file. */
 export function preflightBuild({ portal = portalRoot, content }) {
 	const steps = [
@@ -633,6 +662,7 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 	// PR mode: pages already waiting in the open PR keep their dates there.
 	const datesFrom = run.mode === 'pr' && isRepo(content) && hasRef(content, `refs/remotes/origin/${PR_BRANCH}`) ? pagesAt(content, `refs/remotes/origin/${PR_BRANCH}`) : new Map();
 	const noteTitles = Object.keys(run.noteInfo);
+	applyParty(run);
 	const common = { registry, previous, today: run.date, vaultNames: done.vaultEntries, vaultFolders: done.vaultFolders, hidden: done.hidden, realNames: done.realNames, noteTitles };
 
 	// 6–7 for pending sources: a pending page that fails the checks is held,

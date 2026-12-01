@@ -8,7 +8,7 @@ import path from 'node:path';
 import { after, test } from 'node:test';
 import { generatorCheck } from '../../scripts/generator-check.mjs';
 import { ClaudeError, UsageLimitError } from '../../scripts/lib/claude.mjs';
-import { CHECK_COMMAND, claudeGenerator, handoutSource, readOutputs, reducedManifest, slugFor, withHandouts } from '../../scripts/lib/generator.mjs';
+import { CHECK_COMMAND, claudeGenerator, handoutSource, partySource, readOutputs, reducedManifest, slugFor, withHandouts } from '../../scripts/lib/generator.mjs';
 import { fakeClaudeBin, fixtures, root } from '../helpers.mjs';
 
 const temp = async (name) => mkdtemp(path.join(os.tmpdir(), `portal-gen-${name}-`));
@@ -175,4 +175,22 @@ test('the generator check: the batch pages against every published page, in gene
 	}
 	assert.match(output, /FAIL Bad Friend: links:bare-hidden \(Maelis Corrow\)/);
 	assert.match(output, /PASS Good Friend/);
+});
+
+test("partySource: the Policy's party rules decide hero pages and their campaign", () => {
+	const page = (category, extra = '') => `---\ntitle: "Kestrel Vane"\ndescription: "A lockpick."\ncategory: "${category}"\n${extra}---\n\nA lockpick.\n`;
+	// On a roster: a hero of that campaign, whatever the generator called her.
+	assert.equal(partySource(page('ally'), 'prison-break'), page('hero', 'campaign: "prison-break"\n'));
+	assert.equal(partySource(page('hero'), 'main'), page('hero', 'campaign: "main"\n'));
+	assert.equal(partySource(page('party'), 'main'), page('party', 'campaign: "main"\n'));
+	assert.equal(slugFor('Kestrel Vane', partySource(page('ally'), 'prison-break')), 'party/prison-break/kestrel-vane');
+	// Already right: the text comes back as it was.
+	const done = page('hero', 'campaign: "main"\n');
+	assert.equal(partySource(done, 'main'), done);
+	// Not on a roster: a hero page loses its campaign (the schema check holds it); others are left alone.
+	assert.equal(partySource(done, undefined), page('hero'));
+	assert.equal(partySource(page('ally'), undefined), page('ally'));
+	const session = '---\ntitle: "Session 1"\ncategory: "session"\nsession: 1\ncampaign: "main"\nact: "Act 1"\n---\n\nRecap.\n';
+	assert.equal(partySource(session, 'prison-break'), session);
+	assert.equal(partySource('no frontmatter', 'main'), 'no frontmatter');
 });
