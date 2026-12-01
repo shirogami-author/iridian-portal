@@ -1133,6 +1133,16 @@ fixed; the fixed recap has no hit.
 These changes reach the sync only when the vault caller's pin is bumped to
 this commit.
 
+**First use (2026-12-01).** The vault caller was bumped to `343efbf`. The
+review of the first sync PR followed the skill's steps by hand: six
+threads (three "why was this left out", one check, two corrections). After
+interviewing the DM, three vault notes and two page sources changed, and a
+`budget: 0` run rebuilt the PR: no Claude usage, no new holds, the three
+recaps left out by the real-name check back on the branch, and the PR
+description linking that run's report comment. All six threads were
+answered and resolved. On that first run the gate opened for `tooling`;
+`sources` can only fire once a run has stored `published_hash`.
+
 ### Still to do before M5 closes
 
 The exit check needs the DM and real nightly runs.
