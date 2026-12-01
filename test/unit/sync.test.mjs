@@ -9,6 +9,7 @@ import { before, test } from 'node:test';
 import { parsePage } from '../../src/lib/frontmatter.mjs';
 import { readCompiled } from '../../scripts/compile.mjs';
 import { SYNC_TRAILER, commitAll, deletedBySync } from '../../scripts/lib/git.mjs';
+import { policyChanges } from '../../scripts/lib/queue.mjs';
 import { finish, generate, pendingPersister, prepare } from '../../scripts/sync.mjs';
 import { fakeClaudeBin, fixtureVault } from '../helpers.mjs';
 
@@ -545,6 +546,26 @@ test('an exclude ruling takes a page down without Claude; removing the ruling br
 	const third = await w.run();
 	assert.deepEqual(third.content.added, ['handouts/harbor-letter']);
 	assert.equal(JSON.parse(w.remoteFile('state', 'manifest.json'))['Harbor Letter'].status, 'published');
+});
+
+test('rulings in note frontmatter act as Policy lines: moving one there re-queues nothing, and an exclude takes a page down', async () => {
+	const w = await world();
+	const first = await w.run();
+	// Move a known-name ruling from the Policy into the note's frontmatter.
+	await edit(policyFile(w), '- [[Orla Venn|Mistress of the Grey Fleet]]: known name\n', '');
+	await edit(path.join(w.vault, 'Characters', 'Allies', 'Orla Venn.md'), 'tags:\n', 'portal_known:\n  - "Mistress of the Grey Fleet"\ntags:\n');
+	w.vaultCommit('move a ruling');
+	const moved = await w.run();
+	// The same line comes out of the frontmatter, so no ruling changed and nothing is re-queued for it.
+	assert.equal(policyChanges(first.policyLines, moved.policyLines).changed, 0);
+	assert.ok(moved.policyLines.includes('- [[Orla Venn|Mistress of the Grey Fleet]]: known name'));
+	assert.ok(moved.registryBuilt.names.some((n) => n.name === 'Mistress of the Grey Fleet' && n.note === 'Orla Venn'));
+	// An exclude in a session note's frontmatter takes its page down without Claude.
+	await edit(path.join(w.vault, 'Sessions', 'Act 1', 'Session 02.md'), 'tags:\n', 'portal:\n  - "exclude"\ntags:\n');
+	w.vaultCommit('exclude a session');
+	const excluded = await w.run({ budget: '0' });
+	assert.deepEqual(excluded.content.removed, ['sessions/act-1/session-02']);
+	assert.ok(excluded.excludedByPolicy.includes('Session 02'));
 });
 
 test('a ruling that names a session taken down by hand restores it; an exclude ruling keeps it down', async () => {

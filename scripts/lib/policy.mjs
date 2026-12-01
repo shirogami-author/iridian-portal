@@ -1,5 +1,8 @@
 // The Portal Policy parser (SPEC §5.11). `DM Notes/Portal Policy.md` holds
-// the DM's rulings as structured bullets. The parser keeps only lines that
+// the DM's rulings as structured bullets, and notes may hold their own in
+// frontmatter (`portal_known`, `portal`): the vault reader appends those to
+// the Policy as ordinary lines (`mergeNoteRulings` in ./vault.mjs), so this
+// parser sees one Policy either way. The parser keeps only lines that
 // match the ruling grammar and drops everything else, so free text (and the
 // DM's reasons, kept in a `[!secret]` callout) never reaches the generator.
 //

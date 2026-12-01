@@ -912,7 +912,7 @@ function hygieneFile(notes, { vault, run }) {
 		'',
 		`## Draft backstory table (${new Set(backstory.map((b) => b.note)).size})`,
 		'',
-		'One line per character note with a Backstory, History, or Background section. Edit each to say how much play has revealed, then paste into the `## Rulings` section of the Portal Policy.',
+		'One line per character note with a Backstory, History, or Background section. Edit each to say how much play has revealed, then add it to the note\'s `portal` frontmatter list (or paste it into the Portal Policy).',
 		'',
 		...backstorySeed(backstory),
 		'',

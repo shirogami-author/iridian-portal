@@ -507,7 +507,7 @@ export function reviewMarkdown({ hidden, candidates, counts }) {
 		'',
 		`Registered names: ${counts.names}. Hidden names: ${hidden.length}. Candidates: ${candidates.length}.`,
 		'',
-		'To make a name known, copy its line into the `## Rulings` section of `DM Notes/Portal Policy.md`.',
+		'To make a name known, add it to its note\'s `portal_known` frontmatter list (or copy its line into `DM Notes/Portal Policy.md`).',
 		'',
 	];
 	const section = (title, intro, items) => {

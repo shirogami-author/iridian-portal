@@ -179,7 +179,9 @@ kind of **evidence**:
    - A citation doesn't cover text that a provenance line marks as coming
      from somewhere other than play.
 3. **A DM ruling** in the Portal Policy: "`- [[Wren Ashdown]]: backstory
-   known as of [[Session 05]]`".
+   known as of [[Session 05]]`". (The DM may keep a note's rulings in its
+   own frontmatter; the sync merges them into the Policy, so you see them
+   as ordinary lines.)
 4. **Common knowledge in Iridia**: geography, widely known history, the
    public faces of gods, nations, cities, and organizations; what a
    well-read citizen would know. Two limits:
@@ -255,5 +257,6 @@ text.
 
 If you can't establish evidence for something you'd like to include, leave it
 out, publish the rest, and record a **held item**: a question for the DM with
-a proposed ruling in the Policy grammar. The DM answers with a ruling in
-`DM Notes/Portal Policy.md`, and the next run picks it up.
+a proposed ruling in the Policy grammar. The DM answers with a ruling, in
+`DM Notes/Portal Policy.md` or in the note's frontmatter, and the next run
+picks it up.

@@ -64,7 +64,7 @@ export function fixtureVault() {
  * `{ 'Folder/Note.md': text }`. Saves writing files for small cases.
  */
 export async function fakeVault(filesByPath) {
-	const { classify, parseNote, sha256, stringList } = await import('../scripts/lib/vault.mjs');
+	const { classify, mergeNoteRulings, parseNote, sha256, stringList } = await import('../scripts/lib/vault.mjs');
 	const files = Object.keys(filesByPath).map((rel) => ({ rel, cls: classify(rel) }));
 	const notes = files
 		.filter((f) => !['dot', 'non-markdown', 'claude-md'].includes(f.cls))
@@ -84,6 +84,7 @@ export async function fakeVault(filesByPath) {
 			};
 		});
 	const folders = [...new Set(files.flatMap((f) => f.rel.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/'))))];
+	mergeNoteRulings(notes);
 	return { files, notes, folders };
 }
 

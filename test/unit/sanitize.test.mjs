@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { parsePage } from '../../src/lib/frontmatter.mjs';
-import { readVault, sha256 } from '../../scripts/lib/vault.mjs';
+import { parsePolicy, rulingsFor } from '../../scripts/lib/policy.mjs';
+import { NOTE_RULINGS_HEADING, noteRulings, readVault, sha256 } from '../../scripts/lib/vault.mjs';
 import { SanitizeError, sanitizeBody, sanitizeVault, selfCheck } from '../../scripts/sanitize.mjs';
 import { fakeVault, fixtureVault } from '../helpers.mjs';
 
@@ -391,4 +392,68 @@ test('the vault reader refuses symlinks, duplicate titles, and unreadable frontm
 	const vault = await readVault(dotted);
 	assert.deepEqual(vault.notes.map((n) => n.title), ['Fine']);
 	assert.deepEqual(vault.files.map((f) => [f.rel, f.cls]), [['.trash/Old.md', 'dot'], ['Lore/Fine.md', 'lore']]);
+});
+
+test('frontmatter rulings: each entry becomes the Policy line it stands for, and malformed ones are dropped', () => {
+	const note = (frontmatter, title = 'Orla Venn') => ({ title, frontmatter });
+	assert.deepEqual(
+		noteRulings(
+			note({
+				portal_known: ['Orla Venn', 'Mistress of the Grey Fleet', 'Bad [[Name', 'Bad|Name'],
+				portal: ['exclude', '#Backstory: publish', '# Two Words :  known as of [[Session 03]]', '#No ruling', 'race and class are known'],
+			}),
+		),
+		[
+			'- [[Orla Venn]]: known name',
+			'- [[Orla Venn|Mistress of the Grey Fleet]]: known name',
+			'- [[Orla Venn]]: exclude',
+			'- [[Orla Venn]]#Backstory: publish',
+			'- [[Orla Venn]]#Two Words: known as of [[Session 03]]',
+			'- [[Orla Venn]]: race and class are known',
+		],
+	);
+	// One string works as well as a list; no frontmatter, or no keys, gives nothing.
+	assert.deepEqual(noteRulings(note({ portal: 'exclude', portal_known: 'orla venn' })), ['- [[Orla Venn]]: known name', '- [[Orla Venn]]: exclude']);
+	assert.deepEqual(noteRulings(note(null)), []);
+	assert.deepEqual(noteRulings(note({ aliases: ['Orla'] })), []);
+});
+
+test('the vault reader folds frontmatter rulings into the Policy, and the sanitizer keeps them out of the notes', async () => {
+	const make = async (files) => {
+		const dir = await mkdtemp(path.join(os.tmpdir(), 'portal-vault-'));
+		for (const [rel, text] of Object.entries(files)) {
+			await mkdir(path.dirname(path.join(dir, rel)), { recursive: true });
+			await writeFile(path.join(dir, rel), text);
+		}
+		return dir;
+	};
+	const policyText = '# Portal Policy\n\n- common: The coast is common knowledge.\n\n> [!secret]- Reasons (DM only)\n> Why.\n';
+	const orla = '---\naliases:\n  - Mistress of the Grey Fleet\nportal_known:\n  - "Orla Venn"\n  - "Mistress of the Grey Fleet"\nportal:\n  - "#Backstory: publish"\n---\n\n# Overview\n\nA captain.\n';
+	const letter = '---\ntags:\n  - dm_notes\nportal:\n  - "publish verbatim (given in [[Session 03]])"\n---\n\n# Letter\n\n---\n\nMeet me at the lighthouse.\n';
+	const chapel = '---\nportal: exclude\n---\n\n# Overview\n\nA ruin.\n';
+	const dir = await make({ 'DM Notes/Portal Policy.md': policyText, 'DM Notes/Handouts/Letter.md': letter, 'Characters/Orla Venn.md': orla, 'Locations/Drowned Chapel.md': chapel });
+	const vault = await readVault(dir);
+	const policy = vault.notes.find((n) => n.cls === 'policy');
+	assert.ok(policy.text.startsWith(policyText.trimEnd()));
+	// Path order: Characters/, then DM Notes/, then Locations/.
+	assert.ok(policy.text.endsWith(`\n\n${NOTE_RULINGS_HEADING}\n\n- [[Orla Venn]]: known name\n- [[Orla Venn|Mistress of the Grey Fleet]]: known name\n- [[Orla Venn]]#Backstory: publish\n- [[Letter]]: publish verbatim (given in [[Session 03]])\n- [[Drowned Chapel]]: exclude\n`));
+	assert.equal(policy.hash, sha256(policy.text));
+	const parsed = parsePolicy(policy.text);
+	assert.deepEqual(parsed.exclude, ['Drowned Chapel']);
+	assert.deepEqual(rulingsFor(parsed, 'Orla Venn'), ['- [[Orla Venn]]: known name', '- [[Orla Venn|Mistress of the Grey Fleet]]: known name', '- [[Orla Venn]]#Backstory: publish']);
+	// The secret callout before the merged block still goes; the rulings stay.
+	const { notes } = sanitizeVault(vault);
+	const sanitizedPolicy = notes.find((n) => n.title === 'Portal Policy').text;
+	assert.ok(!sanitizedPolicy.includes('Why.'));
+	assert.match(sanitizedPolicy, /- \[\[Orla Venn\]\]#Backstory: publish/);
+	assert.match(sanitizedPolicy, /- common: The coast is common knowledge\./);
+	// The handout ruling in the DM note's own frontmatter publishes it.
+	assert.equal(parsePage(notes.find((n) => n.title === 'Letter').text).body, 'Meet me at the lighthouse.\n');
+	// No sanitized note keeps the ruling fields.
+	assert.ok(notes.every((n) => !/portal/.test(n.text.split('\n---\n')[0])));
+	// Rulings with no Policy note to hold them stop the run.
+	await assert.rejects(readVault(await make({ 'Locations/Drowned Chapel.md': chapel })), (err) => err.code === 'note-rulings-without-policy');
+	// Without any, the Policy is read as written.
+	const plain = await readVault(await make({ 'DM Notes/Portal Policy.md': policyText, 'Lore/Fine.md': '# Fine\n' }));
+	assert.equal(plain.notes.find((n) => n.cls === 'policy').text, policyText);
 });

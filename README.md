@@ -217,6 +217,28 @@ result; and token-expiry warnings. Logs print counts only.
 | `- [[Note]]: <ruling>`, `- [[Note]]#Section: <ruling>` | Any other ruling, for the generator: `backstory known as of [[Session 29]]`, `publish`, … |
 | `- image <file>: <ruling>` | An image ruling (used from M7). |
 
+**Rulings in a note's frontmatter.** A ruling about one note can live in
+that note instead, as two lists of strings (snake_case keys, because the
+frontmatter reader takes no hyphens):
+
+```yaml
+portal_known: ["Orla Venn", "Mistress of the Grey Fleet"]
+portal:
+  - "#Backstory: publish"
+  - "race and class are known"
+```
+
+`portal_known` entries are known names (`- [[Note]]: known name`, or
+`- [[Note|Name]]: known name` for any name but the title); `portal` entries
+are rulings (`"#Section: …"` becomes `- [[Note]]#Section: …`, anything else
+`- [[Note]]: …`, `exclude` and `publish verbatim …` included). The vault
+reader appends them to the Policy as those lines, under a `## Rulings from
+note frontmatter` heading, so everything downstream sees one Policy, and
+moving a ruling between the two places changes nothing. The sanitizer drops
+both fields from the notes themselves. Global rules (`common`, `real-names`,
+`known-folder`, `known-names`, `party`, `sweep-allow`) stay in the Policy
+file.
+
 A new or changed ruling re-queues the notes it names. A ruling that names a
 session page taken down by hand brings it back. Link targets may be
 path-form (`[[Folder/Note]]`); an `exclude` that names no note is reported.

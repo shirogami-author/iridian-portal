@@ -105,6 +105,70 @@ export function stringList(value) {
 }
 
 /**
+ * Frontmatter keys that hold a note's own Portal Policy rulings (SPEC
+ * §5.11). Both are lists of strings (one string works too):
+ *
+ * - `portal_known`: names the party knows for this note. The note's title
+ *   gives `- [[Note]]: known name`; any other name gives
+ *   `- [[Note|Name]]: known name`.
+ * - `portal`: rulings about this note. `"#Section: ruling"` gives
+ *   `- [[Note]]#Section: ruling`; anything else gives `- [[Note]]: ruling`
+ *   (`exclude`, `publish verbatim (given in [[Session 03]])`, …).
+ *
+ * The sanitizer keeps only its own frontmatter fields, so neither reaches a
+ * sanitized note; they reach the generator as Policy lines, like any other.
+ */
+export const RULING_KEYS = { known: 'portal_known', rulings: 'portal' };
+
+/** The heading the merged rulings go under, at the end of the Policy. */
+export const NOTE_RULINGS_HEADING = '## Rulings from note frontmatter';
+
+/**
+ * A note's frontmatter rulings as Policy lines. Entries that can't make a
+ * well-formed line (a line break, a bracket or pipe in a name, a section
+ * with no ruling) are dropped, as the Policy drops lines outside its
+ * grammar.
+ */
+export function noteRulings(note) {
+	const fm = note.frontmatter;
+	if (!fm || /[[\]|#\n]/.test(note.title)) return [];
+	const lines = [];
+	for (const name of stringList(fm[RULING_KEYS.known])) {
+		if (/[[\]|\n]/.test(name)) continue;
+		lines.push(name.toLowerCase() === note.title.toLowerCase() ? `- [[${note.title}]]: known name` : `- [[${note.title}|${name}]]: known name`);
+	}
+	for (const ruling of stringList(fm[RULING_KEYS.rulings])) {
+		if (/\n/.test(ruling)) continue;
+		if (ruling.startsWith('#')) {
+			const m = /^#([^\n]+?):[ \t]+(\S.*)$/.exec(ruling);
+			if (m && !/[[\]|]/.test(m[1])) lines.push(`- [[${note.title}]]#${m[1].trim()}: ${m[2]}`);
+			continue;
+		}
+		lines.push(`- [[${note.title}]]: ${ruling}`);
+	}
+	return lines;
+}
+
+/**
+ * Fold every note's frontmatter rulings into the Policy note, under one
+ * heading at its end, so everything downstream reads a single Policy. Notes
+ * are taken in path order, so the result is stable. Rulings with no Policy
+ * note to hold them stop the run (an ignored `exclude` would fail open).
+ * Mutates and returns `notes`.
+ */
+export function mergeNoteRulings(notes) {
+	const lines = notes.filter((n) => n.cls !== 'policy').flatMap(noteRulings);
+	if (lines.length === 0) return notes;
+	const policy = notes.find((n) => n.cls === 'policy');
+	if (!policy) throw new VaultError('note-rulings-without-policy');
+	const block = `\n\n${NOTE_RULINGS_HEADING}\n\n${lines.join('\n')}\n`;
+	policy.text = `${policy.text.replace(/\s*$/, '')}${block}`;
+	policy.body = `${policy.body.replace(/\s*$/, '')}${block}`;
+	policy.hash = sha256(policy.text);
+	return notes;
+}
+
+/**
  * Read a vault. Returns:
  *
  * - `files`: every file, `{ rel, cls }`, with `.git/` left out entirely;
@@ -113,6 +177,8 @@ export function stringList(value) {
  * - `folders`: every folder path outside dot folders.
  *
  * Dot folders, `CLAUDE.md`, and non-Markdown files are listed but not read.
+ * The Policy note's `text` and `body` include every note's frontmatter
+ * rulings (`mergeNoteRulings`).
  */
 export async function readVault(root) {
 	const files = [];
@@ -160,5 +226,6 @@ export async function readVault(root) {
 			hash: sha256(text),
 		});
 	}
+	mergeNoteRulings(notes);
 	return { files, notes, folders };
 }

@@ -1220,6 +1220,38 @@ Two navigation fixes the DM asked for after the second sync PR was merged
   contents entry. Checked against a build of content `main` as well:
   `check-site` passed on all 97 pages.
 
+### Update (2026-12-01): rulings in note frontmatter
+
+The DM now publishes pages interactively as well as through the sync (a
+vault skill that runs local mode with no Claude and writes sources itself),
+so rulings pile up faster. A Policy file of a few hundred one-note rulings
+was hard to review next to the notes they unlock, and broke silently when a
+note was renamed from the shell. So a note can now carry its own rulings:
+
+- **Two frontmatter lists** (`scripts/lib/vault.mjs`): `portal_known`
+  (names the party knows for the note) and `portal` (rulings about it;
+  `"#Section: …"` for a section). The keys are snake_case: the frontmatter
+  reader takes no hyphens, and a hyphenated key would stop the run.
+- **Merged at the vault reader.** `readVault` appends them to the Policy
+  note's text and body as the ordinary lines they stand for, under one
+  heading, in path order (`mergeNoteRulings`). The sanitizer, the registry,
+  the queue's ruling diff, and the generator's batches all read that one
+  Policy, unchanged. A ruling moved from the file into its note produces
+  the same line, so it re-queues nothing.
+- **Fails closed:** rulings with no Policy note to hold them stop the run
+  (`note-rulings-without-policy`); an ignored `exclude` would publish. An
+  entry that can't make a well-formed line is dropped, as the Policy drops
+  lines outside its grammar.
+- **The sanitizer already drops both fields**: it keeps only its own
+  frontmatter fields.
+- Global rules stay in the Policy file. The report, `review.md`, and the
+  hygiene draft now point at either place.
+- **Tests:** 165 unit tests (up from 162): the entry-to-line mapping and
+  malformed entries; the reader's merge, the sanitized Policy, a handout
+  allowlisted from its own frontmatter, and the no-Policy failure; and, end
+  to end, a ruling moved into a note with an empty ruling diff, and a
+  session excluded from its frontmatter without Claude.
+
 ### Still to do before M5 closes
 
 The exit check needs the DM and real nightly runs.
@@ -1306,7 +1338,11 @@ From M5, to fold in when M5 closes:
    - link targets may be path-form. The generator's copy drops lines that
      link to hidden DM notes;
    - the report adds open questions, warnings, the hygiene list (when it
-     changes), and per-batch usage.
+     changes), and per-batch usage;
+   - a note may hold its own rulings in frontmatter (`portal_known`,
+     `portal`), which the vault reader appends to the Policy as ordinary
+     lines; global rules stay in the Policy file (see M5's update of
+     2026-12-01).
 7. **§5.12 (PR mode):**
    - the content repo allows merge commits only, and deletes merged
      branches;

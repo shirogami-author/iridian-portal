@@ -108,7 +108,7 @@ export function renderReport(r) {
 	const blocking = (r.held ?? []).filter((h) => !h.partial);
 	const partial = (r.held ?? []).filter((h) => h.partial);
 	out.push('', '### Held items', '');
-	if (blocking.length) out.push('Each needs a ruling in `DM Notes/Portal Policy.md`. The next run picks it up.', '', ...awaitingNote(blocking));
+	if (blocking.length) out.push('Each needs a ruling: in the note\'s frontmatter (`portal_known`, `portal`), or in `DM Notes/Portal Policy.md`. The next run picks it up.', '', ...awaitingNote(blocking));
 	out.push(...list(blocking, item));
 	if (partial.length) {
 		out.push('', '### Open questions', '');
