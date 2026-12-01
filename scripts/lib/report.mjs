@@ -47,6 +47,15 @@ export function expiryWarning(tokensExpireOn, today) {
 	return `Tokens expire on ${tokensExpireOn}, in ${days} day(s). Rotate them (SPEC §7).`;
 }
 
+/**
+ * Mark the held items whose note is still queued for a Policy change
+ * (`awaitingPolicy`). They haven't been asked again since the change, so a
+ * ruling may already answer them. Returns copies; the stored items are untouched.
+ */
+export function markAwaitingPolicy(held, queue) {
+	return (held ?? []).map((h) => (queue?.[h.note]?.reasons?.includes('policy') ? { ...h, awaitingPolicy: true } : h));
+}
+
 const esc = (text) => String(text).replace(/\s*[|\r\n]+\s*/g, ' ').replace(/([\\`*_[\]<>])/g, '\\$1');
 const list = (items, render, empty = 'None.') => (items.length === 0 ? [empty] : items.map(render));
 const codes = (issues) => [...new Set(issues.map((i) => i.code))].join(', ');
@@ -90,15 +99,20 @@ export function renderReport(r) {
 
 	if ((r.excludedByPolicy ?? []).length) out.push('', `Excluded by Policy rulings: ${r.excludedByPolicy.length}.`);
 
-	const item = (h) => `- **${esc(h.note)}** (${h.source}${h.codes?.length ? `: ${h.codes.join(', ')}` : ''}): ${esc(h.question)}${h.proposed_ruling ? `\n  - Proposed ruling: \`${esc(h.proposed_ruling)}\`` : ''}`;
+	const awaiting = '  - ⏳ **Waiting to be regenerated after a Policy change.** Not asked again since the change, so a ruling may already answer it.';
+	const item = (h) => `- **${esc(h.note)}** (${h.source}${h.codes?.length ? `: ${h.codes.join(', ')}` : ''}): ${esc(h.question)}${h.awaitingPolicy ? `\n${awaiting}` : ''}${h.proposed_ruling ? `\n  - Proposed ruling: \`${esc(h.proposed_ruling)}\`` : ''}`;
+	const awaitingNote = (items) => {
+		const n = items.filter((h) => h.awaitingPolicy).length;
+		return n ? [`${n} of these (marked ⏳) are on notes waiting to be regenerated after a Policy change. The next run with a budget asks them again.`, ''] : [];
+	};
 	const blocking = (r.held ?? []).filter((h) => !h.partial);
 	const partial = (r.held ?? []).filter((h) => h.partial);
 	out.push('', '### Held items', '');
-	if (blocking.length) out.push('Each needs a ruling in `DM Notes/Portal Policy.md`. The next run picks it up.', '');
+	if (blocking.length) out.push('Each needs a ruling in `DM Notes/Portal Policy.md`. The next run picks it up.', '', ...awaitingNote(blocking));
 	out.push(...list(blocking, item));
 	if (partial.length) {
 		out.push('', '### Open questions', '');
-		out.push('Claims left out of pages that were published without them. A ruling brings them back.', '');
+		out.push('Claims left out of pages that were published without them. A ruling brings them back.', '', ...awaitingNote(partial));
 		out.push(...partial.map(item));
 	}
 

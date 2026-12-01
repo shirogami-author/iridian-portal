@@ -60,7 +60,7 @@ import { backstorySeed, hygieneList, hygieneMarkdown, hygieneScan } from './lib/
 import { loadRegistry } from './lib/names.mjs';
 import { isPartyLine, parsePolicy, rulingsFor } from './lib/policy.mjs';
 import { applyRenames, batchItems, buildQueue, findHandDeletions, isEligible, linkTargets, parseRequeue, policyChanges } from './lib/queue.mjs';
-import { REPORT_COMMENT_FILE, REPORT_TRAILER, expiryWarning, renderReport, reportCommentUrl } from './lib/report.mjs';
+import { REPORT_COMMENT_FILE, REPORT_TRAILER, expiryWarning, markAwaitingPolicy, renderReport, reportCommentUrl } from './lib/report.mjs';
 import { PENDING_PATHS, RUN_HISTORY, loadStateRepo, writePending, writeStateRepo } from './lib/state.mjs';
 import { ENTITY_KINDS, HOME, VaultError, readVault, sha256, stringList } from './lib/vault.mjs';
 import { applySessions, publishSessions, readSanitized as readSanitizedNotes } from './publish-sessions.mjs';
@@ -979,7 +979,7 @@ export function reportData(run) {
 		content: run.content,
 		pushed: run.pushed,
 		notes: run.notes,
-		held: run.held,
+		held: markAwaitingPolicy(run.held, run.queue),
 		checkFailures: run.checkFailures ?? [],
 		checkWarnings: run.checkWarnings ?? [],
 		excludedByPolicy: run.excludedByPolicy ?? [],

@@ -1347,6 +1347,12 @@ From M5, to fold in when M5 closes:
 16. **§5.2 (navigation):** a campaign's party page is listed directly
     under the campaign, above its heroes group, and the first "On this
     page" entry carries the page's title rather than "Overview".
+17. **§5.11 (report):** a held item or open question whose note is still
+    queued for a Policy change is marked ⏳ ("waiting to be regenerated
+    after a Policy change"), with a count above each list. A held item
+    stays open until its note is regenerated, so without the mark a
+    question a new ruling already answers looks unanswered until a run
+    with a budget reaches the note (DM, 2026-12-01).
 
 ### Folded in from M4 (2026-11-30)
 

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { DEFAULT_BUDGET, DEFAULT_ESTIMATE, MIN_ESTIMATE, Meter, estimate, parseBudget, planBudget, recordUsage } from '../../scripts/lib/budget.mjs';
 import { isUsageLimit } from '../../scripts/lib/claude.mjs';
 import { applyRenames, batchItems, buildQueue, findHandDeletions, parseRequeue, policyChanges } from '../../scripts/lib/queue.mjs';
-import { daysUntil, expiryWarning, renderReport, splitReport } from '../../scripts/lib/report.mjs';
+import { daysUntil, expiryWarning, markAwaitingPolicy, renderReport, splitReport } from '../../scripts/lib/report.mjs';
 import { revertible } from '../../scripts/sync.mjs';
 
 const note = (title, kind, body = '', hash = `h-${title}`) => ({ title, data: { kind }, body, hash });
@@ -233,6 +233,29 @@ test('formatting failures revert; anything that may be a leak drops', () => {
 	assert.ok(!revertible([]));
 });
 
+test('the report marks questions on notes waiting to be regenerated after a Policy change', () => {
+	const held = [
+		{ note: 'Ada', source: 'generator', partial: true, question: 'Is the lantern known?', proposed_ruling: '- [[Ada]]: the lantern is known' },
+		{ note: 'Ada', source: 'generator', partial: true, question: 'Is the ship known?', proposed_ruling: null },
+		{ note: 'Bo', source: 'generator', partial: true, question: 'Is the hat known?', proposed_ruling: null },
+		{ note: 'Cy', source: 'generator', question: 'Hold the page?', proposed_ruling: null },
+	];
+	const queue = { Ada: { reasons: ['new', 'policy'] }, Bo: { reasons: ['changed'] }, Cy: { reasons: ['policy'] } };
+	const marked = markAwaitingPolicy(held, queue);
+	assert.deepEqual(marked.map((h) => Boolean(h.awaitingPolicy)), [true, true, false, true]);
+	assert.ok(held.every((h) => !('awaitingPolicy' in h)), 'the stored items are untouched');
+	assert.deepEqual(markAwaitingPolicy(held, {}).map((h) => Boolean(h.awaitingPolicy)), [false, false, false, false]);
+
+	const text = renderReport({ date: '2026-12-01', mode: 'direct', runId: 'r1', outcome: 'finished', held: marked, queue: { actionable: 2, waiting: 0 } });
+	const open = text.slice(text.indexOf('### Open questions'));
+	assert.match(open, /2 of these \(marked ⏳\) are on notes waiting to be regenerated after a Policy change/);
+	assert.match(open, /\*\*Ada\*\* \(generator\): Is the lantern known\?\n {2}- ⏳ \*\*Waiting to be regenerated after a Policy change\.\*\*.*\n {2}- Proposed ruling:/);
+	assert.match(open, /\*\*Bo\*\* \(generator\): Is the hat known\?(?!\n {2}- ⏳)/);
+	const blocking = text.slice(text.indexOf('### Held items'), text.indexOf('### Open questions'));
+	assert.match(blocking, /1 of these \(marked ⏳\)/);
+	assert.match(blocking, /\*\*Cy\*\*.*\n {2}- ⏳/);
+});
+
 test('the report: expiry warnings, rendering, and splitting', () => {
 	assert.equal(daysUntil('2026-12-31', '2026-12-01'), 30);
 	assert.equal(expiryWarning('2027-06-01', '2026-12-01'), null);
@@ -252,6 +275,7 @@ test('the report: expiry warnings, rendering, and splitting', () => {
 	assert.match(text, /\(https:\/\/shirogami-author\.github\.io\/iridian-portal\/\)/);
 	assert.match(text, /Ada the \\\*bold\\\*/);
 	assert.match(text, /Tokens expire soon/);
+	assert.doesNotMatch(text, /⏳/);
 	const parts = splitReport(`${'line\n'.repeat(50)}`, 60);
 	assert.ok(parts.length > 1 && parts.every((p) => p.length < 120));
 	assert.match(parts.at(-1), /Part \d+ of \d+/);
