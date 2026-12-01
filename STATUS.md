@@ -1174,8 +1174,25 @@ held. Now:
 
 Found while doing this: the heroes missing from the main party had been held
 because their pages used ordinary phrases that are also `DM Notes/` titles
-(see M5 Findings). The DM is moving the mechanics notes out of `DM Notes/`
-and renaming two others, in the vault.
+(see M5 Findings). The DM moved the mechanics notes out of `DM Notes/` (to a
+`Lore/` subfolder, so the sanitizer keeps them) and gave two other DM notes a
+`PRIVATE - ` prefix; the vault's `CLAUDE.md` now asks for that prefix.
+
+**Two more findings (2026-12-01):**
+
+- **The content-model change broke the portal deploy** until the next sync
+  PR is merged. Every push to `main` rebuilds content `main`, and its hero
+  pages had no `campaign` (and one used the removed `disguise` category), so
+  the build-time guard refused them. The live site was unaffected (Pages
+  keeps the last deployment). A local `budget 0` run with the new tooling
+  migrates those pages without Claude, and its preflight build passed.
+- **A vault rename breaks the links in published sources.** The DM renamed
+  a hero's note, which changed its text, so the sync treats it as a removal
+  and a new note. Every published source that linked the old title with a
+  bare link was then dropped by the checks (`links:bare-hidden`), eight
+  pages in the local `budget 0` run, until the generator rewrites them. The
+  sources were updated by hand to the new name (the review skill's path),
+  and the rerun held none.
 
 ### Still to do before M5 closes
 
@@ -1425,6 +1442,16 @@ closed, with a dated note in §2.
 Findings that affect later milestones, grouped by the milestone they affect.
 
 ### General
+
+- **A change to the content model must keep content `main` buildable**, or
+  ship with the run that migrates it: every push to the portal's `main`
+  rebuilds the current content. Before pushing such a change, run
+  `sync-local --generator stub --budget 0 --preflight` against the real
+  repos.
+- **Renames that change a note's text:** the sync could rewrite links to the
+  old title in the published sources when a rename is unambiguous by title
+  (it now detects renames only by identical text). Until then, follow a
+  rename in the sources by hand. Raise with the DM before M8.
 
 - **Credentials need the DM.** Claude can't generate keys or set secrets in
   auto mode. When a milestone needs a credential, give the DM exact,
