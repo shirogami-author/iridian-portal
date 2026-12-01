@@ -151,6 +151,21 @@ test('structure: vault folder paths, but not site URLs', () => {
 	assert.deepEqual(codesOf(results, 'people/b'), []);
 });
 
+test('structure: a place region is not a vault path, but the rest of the frontmatter is checked', () => {
+	const place = (slug, title, extra) => compiled(slug, { title, category: 'place', ...extra });
+	const results = check(
+		[
+			place('places/coast/old-town/the-quay', 'The Quay', { region: 'coast/old-town' }),
+			place('places/coast/old-town/the-mill', 'The Mill', { region: 'coast/old-town', description: 'A mill filed under Coast/Old Town.' }),
+			compiled('people/c', { title: 'C', category: 'ally' }, 'region: coast/old-town'),
+		],
+		{ vaultFolders: ['Places/Coast/Old Town'] },
+	);
+	assert.deepEqual(codesOf(results, 'places/coast/old-town/the-quay'), []);
+	assert.deepEqual(codesOf(results, 'places/coast/old-town/the-mill'), ['structure:vault-path']);
+	assert.deepEqual(codesOf(results, 'people/c'), ['structure:vault-path']);
+});
+
 test('links: internal links and anchors must resolve', () => {
 	const results = check([
 		ally('people/a', 'A', '## Known Heading\n\n[b](/iridian-portal/people/b/) [b2](/iridian-portal/people/b/#their-heading) [self](#known-heading)'),

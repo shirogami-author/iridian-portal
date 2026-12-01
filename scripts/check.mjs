@@ -56,6 +56,8 @@ export const MODES = ['generator', 'full'];
 export const CHECKS = { generator: ['schema', 'structure', 'links', 'registry'], full: ['schema', 'structure', 'links', 'registry', 'hidden-names', 'real-names'] };
 
 const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/** The page with the value of its frontmatter `region` field blanked (only in the frontmatter). */
+const withoutRegion = (text) => text.replace(/^---\n[\s\S]*?\n---(?=\n|$)/, (fm) => fm.replace(/^region:.*$/m, 'region:'));
 const words = (name) => normalizeName(name).split(' ').filter(Boolean);
 // Hyphens split words, on both sides: "Vex-sworn" holds the name "Vex", and a
 // hyphenated name matches its words written apart.
@@ -280,8 +282,10 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
 	const folderPatterns = [...folderNames].map((f) => new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(f)}/`, 'iu'));
 	for (const page of pages) {
 		// Site URLs share words with folder names (`/places/`), so link
-		// destinations are left out.
-		const text = page.text.replace(/\]\([^)\n]*\)/g, ']()');
+		// destinations are left out. So is a place's `region`: it comes from
+		// the vault folder by design, and the schema check already limits it
+		// to slug segments. The rest of the frontmatter is still checked.
+		const text = withoutRegion(page.text).replace(/\]\([^)\n]*\)/g, ']()');
 		if (folderPatterns.some((re) => re.test(text))) results.get(page.note).push({ code: 'structure:vault-path', detail: '' });
 	}
 
