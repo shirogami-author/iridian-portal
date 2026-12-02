@@ -15,10 +15,10 @@ milestones.
 | M2: Content model, compiler, and site rendering | **Done** | 2026-11-28 |
 | M3: Sanitizer, registry, and session recaps, published by hand | **Done** | 2026-11-30 |
 | M4: Nightly pipeline, without Claude | **Done** | 2026-11-30 |
-| M5: Claude generator, with the DM as the gate | **In progress** (built and reviewed; the DM's steps and the exit check remain) | |
-| M6: Auditor and automatic publishing | Not started | |
-| M7: The Iridia look | Not started | |
-| M8: Full bootstrap and operations | Not started | |
+| M5: Claude generator, with the DM as the gate | **Done** | 2026-12-02 |
+| M6: Auditor and automatic publishing | **Deferred** (SPEC §2, 2026-12-02) | |
+| M7: The Iridia look | Not started (**next**) | |
+| M8: Interactive bootstrap and operations | Not started | |
 
 ## M1: Live skeleton, hardened
 
@@ -1281,9 +1281,114 @@ The exit check needs the DM and real nightly runs.
 8. **Budget defaults:** set from the local measurement. Check them against a
    few real nightly runs.
 
+### Update (2026-12-02): interactive publishing
+
+The five sync PRs showed the DM that recaps alone are too thin a source for
+an informative wiki. The DM built a vault skill, `/portal-page`, that
+publishes one note at a time in a live session, and used it through
+2026-12-01 (the `portal-page: …` commits on content `main`). The DM then decided (SPEC §2, 2026-12-02):
+
+- **Interactive publishing is the main path.** The session is the generator
+  and the DM the auditor; approved pages go straight to content `main`
+  (SPEC §5.14). `/ingest-session` gains a step that publishes what a session
+  touched (SPEC §5.15, planned for M8).
+- **The CI sync stays**, on manual dispatch, in PR mode, for when in-session
+  notes are detailed enough for unattended generation.
+- **M6 is deferred**, and M7 is next. M8 becomes the interactive bootstrap.
+
+How the skill uses this repo (read from the vault's skill, nothing copied):
+
+- Its helper imports this repo's modules from the sibling checkout and runs
+  `scripts/sync-local.mjs --generator stub --budget 0 --no-git` on the
+  vault's working copy, then commits state and content to their `main`s
+  locally, with the `Portal-Sync-Run` trailer. So `--no-git`, documented as
+  "for tests", is now a production flag, and the imported modules are an
+  interface this repo's tests can't cover (SPEC §5.14, Carried forward).
+- Its `check` runs the full checks, hidden names included, on each draft.
+  That's no oracle there: the session already has the raw vault.
+- Its `apply` writes straight to `sources/published/` (no `pending/`) and
+  discards any pending CI source for the note.
+- It refuses while a CI run is going or a sync PR is open.
+
+SPEC.md was refactored for this at the DM's request (§1–§8): see
+**Proposed spec changes** below.
+
+### Exit check (2026-12-02)
+
+M5 closes on the DM's decision to move publishing to the interactive path.
+Each criterion, and how it was checked:
+
+| Criterion | Result |
+| --- | --- |
+| At least five sync PRs merged, including the party, a hero, the landing page, and a sample of each category | **Met.** Content PRs #1–#5 were merged (2026-12-01). Content `main` now holds a page in every category but `handout` (counted by frontmatter, counts only): the party page, 7 heroes, 59 sessions, the landing page, and allies, acquaintances, foes, deities, places, organizations, items, events, and lore. No handout page exists yet. |
+| An `off` run on a vault test branch holds an invented unverified-section claim and an invented bare link to a hidden name | **Not run.** Moved to M6's red-team pass (SPEC §6), where it belongs with the auditor. The two checks it would exercise are covered by unit tests with invented fixtures, and the checks held real pages for hidden names and bare hidden links in real runs. |
+| Held items appear in the report with usable questions | **Met.** Ten report comments from real runs (2026-11-30 to 2026-12-02) list held items with proposed rulings; the DM answered them with rulings. 78 held items are open in the state now. |
+| A ruling re-queues its notes | **Met.** The `policy` gate reason opened 23 of the last 60 recorded runs, and `/portal-page` works its queue from it. |
+| The measured per-item cost is recorded, and the budget defaults are set from it | **Met.** `usage.measured` holds 178 real items and 4.3M tokens (about 24k a note). The defaults (40k a note, 1M a run, 40% for the auditor) stay: they're conservative against the measurement. |
+
+The "Still to do" list above: the caller is pinned to `02526de`, with
+`publish_mode` options `pr` and `off` and a `generator_model` input; the
+Policy is seeded (global rules, the real-name list, the rosters, and a
+`known-folder` rule; note rulings now live in note frontmatter); the vault's
+`CLAUDE.md` has its Portal section.
+
+### Review round 4 (2026-12-02)
+
+One independent review (a subagent) of the M5 commits since round 3
+(`3c18c82..02526de`: the zero-Claude PR review, party rosters, the region
+check, navigation, the ⏳ mark, and frontmatter rulings) and of this
+close's doc changes. `npm test` passed. **No leaks**: no vault title or
+real name in the doc diff or in those commits.
+
+- **Doc findings, all fixed:** the planned `/ingest-session` step read as
+  working in a few places; the report comment is reserved after the
+  generator, not when the gate opens; the helper only warns when `gh`
+  can't check for runs and PRs; the skill (not the helper) runs the
+  preflight before a push; `/portal-review` belongs to the CI path; stale
+  "nightly" wording; the deny-rule wording in SPEC §4.4; the red-team count;
+  a "Done when" for M8's rename work; two M5 notes moved to M6. The
+  `--no-git` comment in `scripts/sync-local.mjs` now says the helper uses
+  it.
+- **Code findings, not fixed in this change** (carried forward, General):
+  1. *should-fix:* real names match only when capitalized
+     (`scripts/check.mjs`), so a real name the list itself writes with a
+     lowercase word (a "de" or "van" particle, a lowercase handle) can never
+     hold a page. Latent: no current entry has one.
+  2. *should-fix:* a misspelled or differently cased frontmatter key
+     (`Portal:`, `portals:`) is ignored silently, so an `exclude` there
+     wouldn't apply; a note title with `#`, `[`, `]`, or `|` drops all its
+     rulings; malformed `#Section` entries are dropped without a count
+     (`scripts/lib/vault.mjs`).
+  3. *minor:* the merged rulings sit under an H2, so a future `# DM Notes`
+     H1 at the end of the Policy would hide them from the generator's copy
+     (fails closed), and an unclosed fence at its end would hide them from
+     the raw parse too (fails open for `exclude`). Neither exists today.
+  4. *minor:* if `post-report --reserve` fails on a transient API error,
+     `finish` is skipped and the run publishes nothing, silently
+     (`sync.yml`; `continue-on-error` on that step fixes it).
+  Also minor: code comments in `sync.yml`, `scripts/sync-local.mjs`, and
+  the report issue's body still say "nightly".
+
+**An open sync PR** (content #6, from the run of 2026-12-02) is still open
+at the close. `/portal-page` refuses to run while it is, so the DM merges or
+closes it before the next interactive session.
+
 ## Proposed spec changes
 
-From M5, to fold in when M5 closes:
+None pending.
+
+### Folded in from M5 (2026-12-02)
+
+All of these went into SPEC.md when M5 closed (§2, §4.3, §4.4, §5.1–§5.3,
+§5.5, §5.7–§5.9, §5.11–§5.13, and the new §5.16), with dated notes in §2.
+Item 3's last bullet was superseded by M5's review round 2: a plain
+`known-names` name goes to the one note that has it, or to none, and SPEC
+§5.5 says so. Item 14 became §5.16.
+
+The move to interactive publishing went into SPEC.md directly, at the DM's
+request: §1, §2, §3 (§3.6 now asks before it holds), §4 (the interactive
+data flow and two threat-model rows), the new §5.14 and §5.15, §6 (M5
+closed, M6 deferred, M7 next, M8 rewritten), §7, and §8.
 
 1. **§4.4 (Claude in CI), the lockdown:**
    - the locked-down settings are `.claude/sync-settings.json`, passed with
@@ -1519,6 +1624,20 @@ Findings that affect later milestones, grouped by the milestone they affect.
   rebuilds the current content. Before pushing such a change, run
   `sync-local --generator stub --budget 0 --preflight` against the real
   repos.
+- **The vault's `/portal-page` helper imports this repo's modules** (SPEC
+  §5.14 lists them) and runs `sync-local --generator stub --budget 0
+  --no-git`. This repo's tests can't run it. Before pushing a change to
+  those exports or flags, run the helper's `refresh` and a `check` against
+  the real vault (counts only), or tell the DM what to change in the
+  helper. Treat `--no-git` as a production flag, not a test hook.
+- **Review round 4's code findings** (M5, Review round 4): two
+  should-fix and two minor, all fail-open or silent-failure edges that
+  no current vault data triggers. Fix them, with tests, before M7's first
+  push, or sooner if the DM adds a real name with a lowercase word or a
+  rulings key in another spelling.
+- **The two publishing paths share state.** Anything that changes how a run
+  records itself (`state.json`'s `runs`, the trailer, the manifest) has to
+  keep the helper's commits readable to the CI sync, and the other way round.
 - **Renames that change a note's text:** the sync could rewrite links to the
   old title in the published sources when a rename is unambiguous by title
   (it now detects renames only by identical text). Until then, follow a
@@ -1618,9 +1737,9 @@ otherwise.
 - **The generator replaces the stub:** done; it accepts every eligible note.
 - **Budget defaults:** measured on the real vault and set (40k tokens a
   note; the 1M budget and the auditor's 40% stay). Whether the
-  subscription limit counts cache reads is still unknown: re-check against
-  real nightly runs.
-- **Usage-limit detection:** still unconfirmed against a real limit.
+  subscription limit counts cache reads is still unknown: moved to M6.
+- **Usage-limit detection:** still unconfirmed against a real limit: moved
+  to M6.
 - **The sanitized/work split:** done in `sync-local` too.
 - **Reverted pages and hidden names:** full mode now runs on reverted pages.
 - **PR mode and hand deletions:** merge commits only (a content repo
@@ -1640,6 +1759,18 @@ otherwise.
 
 ### M6
 
+Deferred (SPEC §2, 2026-12-02). These notes wait for it.
+
+- **M5's `off`-run plants** (an unverified-section claim and a bare link to
+  a hidden name) join the red-team pass.
+- **Usage limits** (from M5): confirm usage-limit detection against a real
+  limit, and whether the subscription limit counts cache reads, alongside
+  the usage-limit drill.
+- **Pages approved interactively skip `pending/`.** Decide whether the
+  auditor re-checks them (SPEC §5.10).
+- **The schedule was removed** from the vault caller because GitHub didn't
+  run it reliably on this plan. Decide whether automatic publishing brings
+  it back, or runs on dispatch.
 - **Turn `direct` back on** once the auditor exists:
   - `sync.yml`'s input check;
   - `prepare`'s `pr-mode-until-m6`;
@@ -1676,6 +1807,8 @@ otherwise.
 
 ### M7
 
+- **The vault's `/portal-page` forbids images and embeds** in its drafts.
+  When the compiler takes images, tell the DM what to change in the skill.
 - **Images in recaps:** `extractRecap` treats an embed as unexpected and
   skips the session. Revisit when images arrive.
 - **The landing page needs a component.** The guard refuses `template` and
@@ -1683,6 +1816,18 @@ otherwise.
   should be built in site code.
 - **Images:** the guard and the page rules refuse Markdown images
   (`images:markdown`) until M7 adds them through the compiler.
+
+### M8
+
+- **`/ingest-session`'s publishing step** (SPEC §5.15) is vault work. If it
+  needs a helper command or a queue filter here (say, the notes one session
+  touched), build it with tests.
+- **Renames that change a note's text** (General, above) land in M8.
+- **Token dates:** with the CI sync dormant, nothing warns before
+  `CLAUDE_CODE_OAUTH_TOKEN` or `PORTAL_DISPATCH_TOKEN` expires, and the
+  deploy depends on the second. The runbook records both dates.
+- **A usage-limit drill** moved to M6; M8's runbook covers a session
+  stopped by the limit instead.
 
 ### Tooling notes
 

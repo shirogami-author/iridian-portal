@@ -33,7 +33,8 @@
 // Isolation: the four checkouts (portal, vault, content, state) and `<out>`
 // must be separate, none inside another, so nothing private can land in this
 // public repo and no vault `CLAUDE.md` sits above the portal checkout.
-// `--no-git` skips the branch and commit steps (for tests).
+// `--no-git` skips the branch and commit steps. The vault's /portal-page helper
+// runs it that way and commits itself (SPEC §5.14), so keep it working.
 //
 // Prints counts only. The private outputs name vault notes; keep them out of
 // every public place.

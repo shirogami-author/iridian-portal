@@ -20,7 +20,7 @@ on the DM's Mac and runs in GitHub Actions.
 | `SPEC.md` | **The design, and the source of truth.** What to build and why: the publication policy, architecture, components, milestones, and operations. Its §2 records the decisions and where they came from. | Whoever builds the portal |
 | `STATUS.md` | **The record of the work.** Each milestone gets a row in the table and its own section: what was built, the settings applied outside git, how the exit criteria were checked, and where the build differs from the spec. It also holds the **Proposed spec changes** waiting to go into SPEC.md, and the **Carried forward** notes for later milestones. | Whoever builds the portal, and the DM |
 | `README.md` | What the four repos are, how deploys work, secrets, local development, takedown, and the hardening. Its **Status** section gives the current milestone. | Anyone landing on the repo |
-| `CLAUDE.md` | This file. From M5 it also carries the full publication policy (SPEC §3), because the sync's Claude sessions load it. | Claude |
+| `CLAUDE.md` | This file. It also carries the full publication policy (SPEC §3), because every Claude session that writes pages reads it: the CI sync's generator, and the vault's `/portal-page`. | Claude |
 
 ## How they're used
 
@@ -64,8 +64,8 @@ on the DM's Mac and runs in GitHub Actions.
    - commit and push `main`.
 
 Throwaway branches the spec calls for still apply, for example `off`-mode
-test runs from vault branches (SPEC §5.12) and the M6 red-team branch
-(SPEC §6).
+test runs from vault branches (SPEC §5.12) and, when M6 returns, its
+red-team branch (SPEC §6).
 
 ## Commands
 
@@ -81,7 +81,7 @@ npm run dev                                  # http://localhost:4321/iridian-por
 
 `npm run compile` and `npm run check` run `scripts/compile.mjs` and
 `scripts/check.mjs`; each prints its flags when run without them.
-`npm run sync` is the nightly orchestrator (`scripts/sync.mjs prepare |
+`npm run sync` is the CI sync's orchestrator (`scripts/sync.mjs prepare |
 generate | finish | spike`, run by `.github/workflows/sync.yml` in the
 vault's context), and `npm run sync-local` runs the same phases locally
 (with Claude as the generator; `--generator stub` runs without it). The
@@ -104,8 +104,13 @@ at `../iridian-portal-content`.
 - **Nothing from the vault enters this repo.** No real note titles, names,
   quotes, or paths, even while debugging. Tests against the real vault run
   only in the private sync job, and report counts (SPEC §4.5). Before every
-  commit, read the diff and the commit message with that in mind. From M6,
-  the leak sweep (SPEC §5.9) checks it mechanically as well.
+  commit, read the diff and the commit message with that in mind. The leak
+  sweep (SPEC §5.9) would check it mechanically, but it's deferred with M6.
+- **The vault's `/portal-page` helper imports modules from this repo**
+  (SPEC §5.14 lists them) and runs `sync-local --no-git`. This repo's tests
+  can't cover it, so treat those exports and flags as an interface: check a
+  change against the helper before pushing it, or tell the DM what to
+  change there.
 - **Never commit staged content.** `src/content/docs/`, `dist/`,
   `_content/`, and `_fixture/` are git-ignored. Test fixtures are invented.
 - **Shared code:** `src/lib/` (the content model, frontmatter, and page
@@ -132,11 +137,13 @@ at `../iridian-portal-content`.
 
 ## Publication policy
 
-SPEC §3, restated for the sync's Claude sessions (the `/sync-portal`
-generator now, the `/audit-portal` auditor from M6). If you're running as
-one of them, this section is your policy and the sections above are
-background. Every example is invented: Wren Ashdown, the Lantern Company,
-Harrowgate, and the rest exist only in this repo's test fixtures.
+SPEC §3, restated for every Claude session that writes pages: the vault's
+interactive `/portal-page` sessions (and, once it lands, `/ingest-session`'s
+publishing step), the CI sync's `/sync-portal` generator, and, once M6 returns, the
+`/audit-portal` auditor. If you're running as one of them, this section is
+your policy and the sections above are background. Every example is
+invented: Wren Ashdown, the Lantern Company, Harrowgate, and the rest exist
+only in this repo's test fixtures.
 
 ### Why "main body" isn't enough
 
@@ -260,3 +267,8 @@ out, publish the rest, and record a **held item**: a question for the DM with
 a proposed ruling in the Policy grammar. The DM answers with a ruling, in
 `DM Notes/Portal Policy.md` or in the note's frontmatter, and the next run
 picks it up.
+
+In an interactive session with the DM, ask instead, with the ruling you'd
+record for a yes. Record the answer in the vault before it goes on the page:
+a page may say only what the vault records (SPEC §3.6). Hold only what the
+DM defers.

@@ -1,8 +1,12 @@
 # The Iridian Portal: Specification
 
-**The Iridian Portal** is a public, player-facing website for **The Dueling Fates**, a D&D 5.5e campaign set in the world of Iridia. The site shows only what the players have learned at the table, or what anyone in Iridia would commonly know. A nightly pipeline keeps it in sync with the DM's private Obsidian vault. Claude reads what changed and decides what the players are allowed to see. It then writes player-safe pages, a second, independent Claude pass audits them for leaks, and the result is published to GitHub Pages.
+**The Iridian Portal** is a public, player-facing website for **The Dueling Fates**, a D&D 5.5e campaign set in the world of Iridia. The site shows only what the players have learned at the table, or what anyone in Iridia would commonly know. Its pages come from the DM's private Obsidian vault.
 
-> **This repository is public.** Nothing committed here may contain campaign secrets, unrevealed names, real-world names of players, or excerpts of DM-only material. That covers this spec, skills, `CLAUDE.md`, tests, fixtures, commit messages, and workflow logs. Examples and test fixtures use invented content. A private leak sweep checks this repo on every sync ([§5.9](#59-deterministic-checks)).
+The DM publishes pages **interactively**, in Claude sessions in the vault. Claude researches what the party knows, asks the DM about anything the evidence doesn't settle, records the answers in the vault, and writes a player-safe page for the DM to approve. Deterministic tooling from this repo strips DM-only material, checks every page for hidden and real names, and compiles it. The result is published to GitHub Pages. This happens in sessions that work through the backlog and, once the planned publishing step lands, after each session as part of ingesting it ([§5.14](#514-interactive-publishing-portal-page), [§5.15](#515-publishing-after-a-session-ingest-session)).
+
+An **unattended pipeline** does the same job in GitHub Actions, with Claude as the generator and the DM reviewing a PR. It's built, and it runs on demand. Its independent auditor and automatic publishing are deferred until the DM wants unattended publishing again ([§2](#2-decisions)).
+
+> **This repository is public.** Nothing committed here may contain campaign secrets, unrevealed names, real-world names of players, or excerpts of DM-only material. That covers this spec, skills, `CLAUDE.md`, tests, fixtures, commit messages, and workflow logs. Examples and test fixtures use invented content. Every diff is read for this before it's pushed. The private leak sweep that would check it mechanically ([§5.9](#59-deterministic-checks)) is deferred with the auditor.
 
 ---
 
@@ -15,17 +19,18 @@
    - the people, places, organizations, items, events, and lore they've encountered;
    - the story so far.
 2. **Zero spoilers.** DM-only material, unrevealed backstory, plans, and names the party hasn't learned never reach the site, any public repository, or any public log.
-3. **Hands-off upkeep.** The DM keeps working in the vault as today, and the portal catches up overnight. The DM only gets involved when the pipeline is unsure, and then answers in one place.
-4. **Runs on existing subscriptions and free tiers:**
-   - a Claude Pro subscription, via `claude setup-token`;
+3. **Upkeep that fits the DM's routine.** Publishing happens in the Claude sessions the DM already runs in the vault: in passes through the backlog and, once its publishing step lands (§5.15), after a session is ingested. Claude settles what the evidence settles and asks the DM only the rest, on the spot. Every answer is recorded in the vault, so it never has to be given twice.
+4. **Pages worth reading.** A page tells a player everything the party knows about its subject, not just what a recap happened to mention. Where the vault note is thin, the DM can flesh it out in the same session.
+5. **Runs on existing subscriptions and free tiers:**
+   - a Claude Pro subscription: the DM's own login for interactive sessions, and `claude setup-token` for the CI sync;
    - GitHub Free's included Actions minutes for private repositories;
    - free GitHub Pages hosting and Actions minutes for the public repository.
 
 ### Non-goals
 
-- **Changing the vault.** The pipeline has read-only access to the vault's contents. It keeps its own bookkeeping in a separate private state repo, and it only *writes* to the vault repo by posting a report issue.
-- **Interactive features:** logins, comments, player edits, per-player views.
-- **Real-time updates.** Changes appear after the next nightly or manual run.
+- **Tooling that changes the vault.** This repo's tooling and the CI sync only read the vault. The sync keeps its bookkeeping in a separate private state repo, and it only *writes* to the vault repo by posting a report issue. The interactive skills do write to the vault (rulings, and notes fleshed out from the DM's answers), but only what the DM approves, as any Claude session in the vault does.
+- **Interactive features on the site:** logins, comments, player edits, per-player views.
+- **Real-time updates.** Changes appear when the DM pushes at the end of a publishing session, or after a CI run's PR is merged.
 - **Being discoverable.** The site is public but asks search engines not to index it.
 
 ## 2. Decisions
@@ -35,8 +40,8 @@ Settled in the planning interview with the DM (2026-11-28):
 | Topic | Decision |
 | --- | --- |
 | Architecture | **Split.** Claude runs in a workflow on the **private vault repo**. Curated, player-safe pages live in a **new private content repo**. The **public portal repo** holds only site code, and builds and deploys it. Curated content never enters public git history. |
-| Publish gate | **Automatic, with an independent leak audit.** Anything the audit or the deterministic checks are unsure about is held back and raised with the DM privately. |
-| Trigger | **Nightly** if there is work to do, plus a manual trigger. |
+| Publish gate | **Automatic, with an independent leak audit.** Anything the audit or the deterministic checks are unsure about is held back and raised with the DM privately. *Changed at the close of M5: the DM is the gate (see below).* |
+| Trigger | **Nightly** if there is work to do, plus a manual trigger. *Changed in M5: manual only, and interactive publishing is the main path (see below).* |
 | Player-character backstory | **Only what was revealed in play**, plus appearance and personality as the party has seen them. Player-written backstory stays private. |
 | Site engine | **Astro + Starlight.** |
 | Audience | **One portal for both groups.** The main party and the Prison Break group share the site. Prison Break sessions get their own section. Anything learned at either table counts as known. |
@@ -49,7 +54,7 @@ Confirmed at the DM's review of this spec:
 - **Site title:** "The Iridian Portal", matching the repo naming scheme.
 - **Content repo name:** `iridian-portal-content`.
 - **DM rulings** for the portal live in a new vault note, `DM Notes/Portal Policy.md` ([§5.11](#511-the-sync-report-and-portal-policy)).
-- **Nightly run:** 09:17 UTC (about 4 a.m. Eastern), off the hour to avoid GitHub's top-of-hour scheduling delays.
+- **Nightly run:** 09:17 UTC (about 4 a.m. Eastern), off the hour to avoid GitHub's top-of-hour scheduling delays. *Removed in M5 (see below).*
 
 Changed while building M2 (2026-11-28):
 
@@ -69,13 +74,29 @@ Changed while building M4 (2026-11-30):
 - **The raw vault is fetched with `git`, not `actions/checkout`** ([§4.4](#44-claude-in-ci)), because the action logs the checked-out commit's subject, which can name a note.
 - **A pending source survives new queue reasons** ([§5.7](#57-private-state-and-work-queue)) other than a ruling that names its note.
 
+Changed while building M5 (2026-11-30 to 2026-12-01):
+
+- **No nightly schedule** ([§5.12](#512-workflows)). GitHub didn't run the cron reliably on this plan, so the DM removed it. The CI sync runs on manual dispatch.
+- **The DM's review of a sync PR acts through the vault and the page sources**, never on the PR branch ([§5.16](#516-reviewing-a-sync-pr-portal-review)). Every run recompiles every page from the sources, so a fix made only on the branch wouldn't last.
+- **Disguises get no pages of their own** (DM, 2026-12-01). A hero's page mentions the disguise; the `disguise` category is gone ([§5.1](#51-content-format)).
+- **The party rosters come from the Policy** ([§5.11](#511-the-sync-report-and-portal-policy)), not from Claude: which notes are each campaign's heroes and party.
+- **A note may carry its own rulings in its frontmatter** (DM, 2026-12-01), next to what they unlock. Global rules stay in the Policy file.
+
+Changed at the close of M5 (2026-12-02), by the DM:
+
+- **Publishing is interactive.** The five sync PRs showed that recaps alone are too thin a source for an informative wiki: they leave out much of what the party saw and learned. So pages are now written in Claude sessions in the vault, with the DM, who answers what the evidence doesn't settle. The answers go into the vault (rulings, and fleshed-out notes with their session citations), where every later run sees them. The session is the generator and the DM the auditor. Approved pages go straight to content `main`, with no PR ([§5.14](#514-interactive-publishing-portal-page), [§5.15](#515-publishing-after-a-session-ingest-session)).
+- **Publishing will follow each session.** The vault's session-ingest skill will end by publishing what the session touched: its recap, and the pages of the notes it changed.
+- **The CI sync stays, on demand.** It's kept in working order, in PR mode, for when in-session notes are detailed enough for unattended generation. The two paths share the state repo and refuse to run over each other ([§5.12](#512-workflows)).
+- **The auditor and automatic publishing (M6) are deferred** until unattended publishing returns. Until then `direct` mode stays refused, and the DM's review is the audit: in the session, or of the sync PR. The leak sweep is deferred with them.
+- **Next is the Iridia look (M7)**, built while the DM works through the backlog interactively. M8 becomes the interactive bootstrap and its operations.
+
 ## 3. Publication policy
 
 This is the heart of the project.
 
-- The generator and auditor skills both implement it.
-- The portal's `CLAUDE.md` restates it in full.
-- The deterministic checks in [§5.9](#59-deterministic-checks) enforce the parts a machine can check.
+- Every Claude session that writes pages implements it: the vault's interactive skills ([§5.14](#514-interactive-publishing-portal-page), [§5.15](#515-publishing-after-a-session-ingest-session)), where the DM rules on whatever the evidence doesn't settle, and the CI sync's generator ([§5.8](#58-generator-skill-sync-portal)) and its deferred auditor ([§5.10](#510-auditor-skill-audit-portal)).
+- The portal's `CLAUDE.md` restates it in full, and every one of those sessions reads it.
+- The deterministic checks in [§5.9](#59-deterministic-checks) enforce the parts a machine can check, on both paths.
 
 ### 3.1 Why "main body" isn't enough
 
@@ -97,7 +118,7 @@ A claim, name, alias, or description may be published only with at least one of 
 2. **A cited play event.** It's stated in an `Important Past Events` bullet, or another main-body sentence, carrying a citation to a played session (`([[Session 27]])`).
    - **A citation covers only the clause it's attached to.**
    - A citation does not cover text that a provenance line marks as coming from a non-play source.
-3. **A DM ruling** in `Portal Policy`. For example: "Serra: her Backstory section was told to the party in Session 29."
+3. **A DM ruling**, in the note's own frontmatter or in `Portal Policy` ([§5.11](#511-the-sync-report-and-portal-policy)). For example: "Serra: her Backstory section was told to the party in Session 29."
 4. **Genuine common knowledge in Iridia:** geography, widely known history, and the public faces of gods, nations, cities, and organizations. These are things a well-read citizen would know.
    - The note itself calling something a rumor, legend, or open secret is **not** enough. A rumor in the world isn't one the party has heard.
    - Common knowledge that the party hasn't encountered in play still needs a `Portal Policy` global rule to cover it (for example, "the public lore of the Prime Deities is common knowledge").
@@ -136,9 +157,14 @@ What a page is called and what it links to can give away as much as its text.
 - Write from the shared knowledge of the table, not from the point of view of any one character.
 - When in doubt, leave it out. Don't paraphrase around a secret. A shorter page is always acceptable, and a stub with an Overview and cited events is a fine page.
 
-### 3.6 When unsure: hold, don't guess
+### 3.6 When unsure: ask, or hold
 
-If the generator can't establish evidence for something it would like to include, it leaves that thing out, publishes the rest, and records a **held item**: a question for the DM with a proposed ruling. The DM answers with a ruling in `Portal Policy`, and the next run picks it up ([§5.11](#511-the-sync-report-and-portal-policy)).
+Nothing is published on a guess.
+
+- **In an interactive session** ([§5.14](#514-interactive-publishing-portal-page)), Claude asks the DM, in one batch, about every claim and name the evidence doesn't settle, with the ruling it would record for a yes. A question the DM skips is a "not now": the claim is left out. A question the DM defers ("ask me later") becomes a held item.
+- **In an unattended run** ([§5.8](#58-generator-skill-sync-portal)), the generator leaves the thing out, publishes the rest, and records a **held item**: a question for the DM with a proposed ruling. The DM answers with a ruling, and the next run picks it up ([§5.11](#511-the-sync-report-and-portal-policy)).
+
+**A page says only what the vault records.** The DM's answer goes into the vault before it goes on a page: a ruling (in the note's frontmatter, or a global rule in the Policy), or a fact added to the note with its session citation. Pages are rewritten from the vault, by later sessions and by the CI sync, never from an earlier conversation. So an answer that lived only in a session would be lost, or contradicted, the next time the page is written.
 
 ## 4. Architecture
 
@@ -146,12 +172,14 @@ If the generator can't establish evidence for something it would like to include
 
 | Repo | Visibility | Holds | Runs |
 | --- | --- | --- | --- |
-| `shirogami-author/the-dueling-fates` (**vault**) | Private | The Obsidian vault, plus `DM Notes/Portal Policy.md` and a short caller workflow (`.github/workflows/portal-sync.yml`) | The nightly **sync** (sanitize, generate, compile, check, audit, publish), on private minutes |
-| `shirogami-author/iridian-portal-state` (**state**) | Private | The pipeline's private bookkeeping: manifest, page sources, held items, and audit evidence ([§5.7](#57-private-state-and-work-queue)) | Nothing |
+| `shirogami-author/the-dueling-fates` (**vault**) | Private | The Obsidian vault, plus `DM Notes/Portal Policy.md`; the interactive skills `/portal-page`, `/ingest-session`, and `/portal-review` (`.claude/skills/`); and a short caller workflow (`.github/workflows/portal-sync.yml`) | **Interactive publishing**, in Claude sessions on the DM's Mac. The **CI sync** (sanitize, generate, compile, check, publish to a PR), on manual dispatch and private minutes |
+| `shirogami-author/iridian-portal-state` (**state**) | Private | The private bookkeeping both paths share: manifest, page sources, the queue, held items, and (from M6) audit evidence ([§5.7](#57-private-state-and-work-queue)) | Nothing |
 | `shirogami-author/iridian-portal-content` (**content**) | Private | **Exactly what is public:** compiled pages and optimized images. No manifest, no reasons, no vault names. | Small workflows: dispatch a portal deploy on every push to `main`, and open PRs for `sync/**` branches (PR mode) |
-| `shirogami-author/iridian-portal` (**portal**, this repo) | Public | The Astro/Starlight site; the reusable sync workflow; the sanitizer, compiler, and checks; the Claude skills and `CLAUDE.md` that drive the sync; this spec | **Build and deploy** to GitHub Pages, on free public minutes |
+| `shirogami-author/iridian-portal` (**portal**, this repo) | Public | The Astro/Starlight site; the reusable sync workflow; the sanitizer, registry, compiler, and checks that both paths run; the CI generator's skill and `CLAUDE.md`, which carries the publication policy for every page-writing session; this spec | **Build and deploy** to GitHub Pages, on free public minutes |
 
-The sync logic lives in this repo as a **reusable workflow** (`.github/workflows/sync.yml`, `on: workflow_call`). The vault carries only a short caller.
+The interactive skills live in the vault because they edit it and follow its conventions. Their helper drives this repo's tooling from the DM's local checkout ([§5.14](#514-interactive-publishing-portal-page)). This repo holds the code that decides what's safe; the vault holds the conversation about what the party knows.
+
+The CI sync's logic lives in this repo as a **reusable workflow** (`.github/workflows/sync.yml`, `on: workflow_call`). The vault carries only a short caller.
 
 - **It runs on the vault's side.** A reusable workflow runs in the *caller's* context, so syncs execute on the private vault repo, with private logs, private minutes, and the vault's secrets.
 - **Pinned to a commit.** The caller pins the reusable workflow to a **commit SHA**, not `@main`. It passes the same SHA as a `portal_ref` input, which the workflow uses to check out this repo's scripts. A called workflow's own `actions/checkout` defaults to the *caller's* repo.
@@ -162,9 +190,34 @@ State lives in its own repo rather than on a vault branch. On GitHub Free, a pri
 
 ### 4.2 Data flow
 
+There are two ways a page reaches content `main`. Both run the same sanitizer, registry, session publisher, compiler, and checks from this repo, write the same state, and end in the same deploy.
+
+**Interactive (the main path).** A Claude session in the vault, with the DM, one note per pass ([§5.14](#514-interactive-publishing-portal-page)):
+
+```
+ ┌───────────── DM's Mac: a Claude session in the vault ────────────┐
+ │ /portal-page [note] (later also /ingest-session's last step)     │
+ │  1. refresh: sync-local with no Claude on the vault's working    │
+ │     copy; commit state and content clones locally (no push)      │
+ │  2. pick the note: the queue, or the one the DM names; context   │
+ │  3. research the evidence; sort claims; interview the DM         │
+ │  4. record the answers in the vault: frontmatter rulings,        │
+ │     fleshed-out notes with session citations                     │
+ │  5. refresh; draft the page source; full checks; DM approves     │
+ │  6. apply the decision to the state clone; refresh               │
+ │  7. next note, or: commit the vault, preflight build, and push   │
+ │     vault, content, and state (only when the DM says so)         │
+ └─────────────────────────────┬────────────────────────────────────┘
+                               │ git push to content main (DM's credentials)
+                               ▼
+                 content repo → portal deploy, as below
+```
+
+**The CI sync (on demand).** The unattended pipeline, in the vault's Actions, with Claude as the generator and the DM reviewing a PR. The step numbers below are referred to throughout §5:
+
 ```
  ┌───────────────────── vault repo (private) ──────────────────────┐
- │ nightly cron / manual dispatch → reusable sync.yml@<sha>        │
+ │ manual dispatch → reusable sync.yml@<sha>                       │
  │  1. sanitize raw vault → sanitized view + hints; delete raw     │
  │  2. gate: sanitized changes? queue non-empty? tooling changed?  │──no──▶ exit
  │  3. build known-names registry; deterministic session pages     │
@@ -172,12 +225,12 @@ State lives in its own repo rather than on a vault branch. On GitHub Free, a pri
  │  5. re-checkout raw vault; build hidden-name + real-name lists  │
  │  6. compile pages (links, callouts, images) → content tree      │
  │  7. deterministic checks + private preflight `astro build`      │
- │  8. Claude auditor (/audit-portal): carried-over pages first    │  raw vault, read-only
- │  9. apply verdicts; leak sweep of portal repo + content         │
+ │  8. auditor: a stub that passes (/audit-portal is deferred, M6) │
+ │  9. apply verdicts (leak sweep deferred with the auditor)       │
  │ 10. push content and state (deploy keys), only if changed       │
  │ 11. post sync report (private issue)                            │
  └─────────────────────────────┬───────────────────────────────────┘
-                               │ git push to main (or sync/** in PR mode)
+                               │ git push to sync/pending (PR mode; main in direct, from M6)
  ┌──────────────────── content repo (private) ─────────────────────┐
  │ push to main  → workflow_dispatch the portal deploy             │
  │ push sync/**  → open PR for the DM (PR mode only)               │
@@ -203,18 +256,22 @@ State lives in its own repo rather than on a vault branch. On GitHub Free, a pri
 
 Nothing in the public repo can read the vault, and the content repo holds nothing that isn't public.
 
+**The interactive path needs no secrets of its own.** It runs on the DM's Mac, with the DM's own Claude login and git credentials. None of the keys above is involved.
+
 **Caller inputs**, set in the vault's caller workflow:
 
 | Input | Values |
 | --- | --- |
-| `publish_mode` | `direct` \| `pr` \| `off` |
-| `budget` | per-run Claude budget; see [§5.8](#58-generator-skill-sync-portal) |
-| `generator_model`, `auditor_model` | default `sonnet`; can be raised to `opus` if the plan allows |
+| `publish_mode` | `pr` \| `off`. `direct` is refused while the auditor is deferred (`pr-mode-until-m6`), in `sync.yml`'s input check and in `prepare`. |
+| `budget` | per-run Claude budget; see [§5.8](#58-generator-skill-sync-portal). `0` is a run with no Claude: it rebuilds every page from the state's sources and the PR. |
+| `generator_model`, `auditor_model` | `sonnet` or `opus`; the caller picks the default |
 | `requeue` | `none` \| `all` \| `sessions` \| `<category>` \| `kind:<kind>` (by sanitized kind, for notes not yet published, which have no category) |
 | `tokens_expire_on` | date of the next token rotation |
 | `simulate`, `cli_spike` | M4 test hooks: `none` \| `usage-limit-generator` \| `usage-limit-auditor`, and the CLI auth spike |
 
-The reusable workflow refuses `publish_mode` other than `off` from any ref but `main`, and `portal_ref` that isn't a full SHA. The vault's secrets are repo-level: a job that calls a reusable workflow can't name an environment, so this check is what keeps branch runs from publishing. Dependencies are installed, with install scripts off, before any write key is on disk.
+The reusable workflow refuses `publish_mode` other than `off` from any ref but `main`, and `portal_ref` that isn't a full SHA. The vault's secrets are repo-level: a job that calls a reusable workflow can't name an environment, so this check is what keeps branch runs from publishing. Dependencies are installed, with install scripts off, and then the Claude CLI, before any write key is on disk.
+
+While the CI sync is dormant, its tokens still expire: `CLAUDE_CODE_OAUTH_TOKEN` and `PORTAL_DISPATCH_TOKEN` within a year. The dispatch token is needed by **both** paths, since every push to content `main` deploys through it.
 
 ### 4.4 Claude in CI
 
@@ -224,12 +281,14 @@ The reusable workflow refuses `publish_mode` other than `off` from any ref but `
   - The raw vault is fetched at the caller's SHA with `git`, not `actions/checkout`, which logs the commit's subject. The token goes in a header for that command only.
   - The orchestrator (`scripts/sync.mjs`) runs in three phases, `prepare` (steps 1–3), `generate` (step 4), and `finish` (steps 5–11), so the raw vault can be deleted between them. `generate` refuses to run while the raw vault exists. `generate` and `finish` take the publish mode again from the workflow and refuse a private `run.json` that disagrees.
   - The working directory is `portal/`. Pass `--setting-sources project` and `--strict-mcp-config` (with no MCP config), so only this repo's `CLAUDE.md`, skills, and `settings.json` load.
-  - The generator gets `--add-dir` for `sanitized/`, its scratch directory, and a copy of the page sources it needs. It never gets `state/` itself, which holds audit evidence.
-- **Locked-down tools** (checked-in `settings.json`):
-  - Allow `Read`, `Glob`, `Grep`, `Write`, and `Edit` within the granted directories.
-  - Allow `Bash` only for the repo's check command in *generator mode* ([§5.9](#59-deterministic-checks)).
-  - Deny `WebFetch`, `WebSearch`, MCP, and everything else. Cap `--max-turns`.
-  - The auditor gets read-only tools and returns `--json-schema` output.
+  - The generator gets `--add-dir` for `sanitized/` and its batch folder (`work/scratch-gen-<n>/`), which holds a copy of the page sources it needs. It reads those and the portal checkout, and writes only the batch folder's `out/`. It never gets `state/` itself, which holds audit evidence, or the rest of `work/`.
+  - A change to the portal checkout during a call stops the run (`portal-modified`), since the checks that follow run from it. Local mode refuses Claude on a dirty checkout.
+- **Locked-down tools** (`.claude/sync-settings.json`, passed with `--settings`; not `.claude/settings.json`, which this repo's own development sessions load):
+  - The permission mode is `dontAsk`: only pre-approved calls run. The settings have no path deny rules, because a `Write(./**)` deny also blocked the allowed folder. (Local mode adds read denies for the raw clones on the command line, §5.13.)
+  - Allow `Read`, `Glob`, and `Grep` in the granted directories, and `Write` and `Edit` in `out/`.
+  - Allow `Bash` only for `node scripts/generator-check.mjs`, typed exactly, with no arguments. It finds its batch folder from an environment variable, so it can't be pointed elsewhere. It runs the *generator-mode* checks ([§5.9](#59-deterministic-checks)).
+  - Everything else is denied: `WebFetch`, `WebSearch`, MCP, and other commands. Cap `--max-turns`.
+  - The auditor (M6) gets the same lockdown with read-only tools, and returns `--json-schema` output.
 - **The generator never has the raw vault on disk.** It's deleted after sanitizing and checked out again only after the generator exits. The hidden-name list, the hidden corpus, and audit evidence are also built only after the generator exits.
 - **Logs stay quiet.** Claude's JSON output and stderr go to scratch files, never to stdout. Workflow steps log only counts and pass/fail lines. `ACTIONS_STEP_DEBUG` must never be enabled; it turns on full output in the action and is generally verbose.
 
@@ -237,18 +296,25 @@ The reusable workflow refuses `publish_mode` other than `off` from any ref but `
 
 | Risk | Mitigation |
 | --- | --- |
-| Claude publishes a secret | Hidden material is removed before Claude sees it (§5.3). The policy demands evidence (§3.2). Deterministic hidden-name and real-name checks run on every page (§5.9). An independent auditor with the raw vault reviews every change (§5.10). Anything uncertain is held. |
+| The CI generator publishes a secret | Hidden material is removed before Claude sees it (§5.3). The policy demands evidence (§3.2). Deterministic hidden-name and real-name checks run on every page (§5.9). The DM reviews every change in the sync PR; from M6, an independent auditor with the raw vault does (§5.10). Anything uncertain is held. |
+| An interactive session publishes a secret | The session runs in the vault, so unlike the CI generator it can read DM-only material, and the sanitizer can't keep it from Claude. It writes pages from the sanitized note, never the raw one (§5.14), and the policy demands evidence (§3.2). The full checks, hidden and real names included, must pass before a page is applied, and the skill runs the preflight build before every push. The DM approves every page, shown with an evidence map, and every push. |
+| The interactive path runs unpinned tooling | The vault's helper imports this repo's modules from the DM's local checkout, not from a pinned SHA, so a change here reaches it as soon as the DM pulls. The checkout and the machine are the DM's own, and no CI secret is involved. Changes to the modules it uses are checked against it before they're pushed (§5.14). |
 | A leak becomes permanent | Content reaches the public only as a Pages deployment. Taking a page down means removing it and redeploying, with no public git history to scrub (§7). |
 | Public build logs | The content repo holds only public text, so even a verbose public build reveals nothing new. The public build is still quiet (counts only). All diagnostics come from the private preflight build. Deploy uses a sparse checkout of `docs/` and `assets/`. |
-| Spoilers committed to this public repo | Skills, `CLAUDE.md`, tests, and fixtures use invented examples. Tests against the real vault run only in the private sync job, and report counts. Every sync runs a **leak sweep** of this repo's files and commit messages (§5.9). |
+| Spoilers committed to this public repo | Skills, `CLAUDE.md`, tests, and fixtures use invented examples. Tests against the real vault run only privately, and report counts. Every diff and commit message is read for spoilers before it's pushed. From M6, every sync runs a **leak sweep** of this repo's files and commit messages (§5.9). |
 | Secrets flowing back into the generator | Audit evidence, hold reasons, and manifest notes stay in the state repo and the private report. The generator receives only its queue, its own previous page sources, and the structured ruling lines of the Policy. The Policy parser drops all free text, and the DM keeps reasons in a `[!secret]` callout, which the sanitizer strips. |
 | Malicious or mistaken change to the public repo | The vault pins the sync to a SHA. Branch protection is on `main`. Actions require approval for all outside contributors. Workflow default permissions are read-only. Third-party actions are pinned to SHAs. No workflow runs on `pull_request` with secrets. All of this is done in M1 and M4, before any secret exists. |
 | Prompt injection from vault content | The vault is the DM's own writing, so the risk is low. Claude also has no network tools, can write only to scratch and content directories, and its output is checked mechanically. |
-| Expired tokens | The report warns 30 days before `tokens_expire_on`. The runbook covers rotation (§7). |
+| Expired tokens | The CI report warns 30 days before `tokens_expire_on`, but only when the CI sync runs. While it's dormant, the dates are in the runbook (§7), and the dispatch token matters to both paths. |
+| The two paths overwrite each other | They share the state repo. An interactive refresh refuses while a CI run is in progress or a sync PR is open, and the DM doesn't dispatch the CI sync while a session has unpushed commits (§5.12). Each records its runs the same way, so either reads the other's pages and deletions as its own. |
 
 ## 5. Components
 
-All sync-side tooling is Node (ESM, standard library plus the site's own dependencies), tested with `node:test` against invented fixtures.
+All tooling in this repo is Node (ESM, standard library plus the site's own dependencies), tested with `node:test` against invented fixtures.
+
+- **Both paths** use the content format, site, sanitizer, session publisher, registry, compiler, checks, and Policy (§5.1–§5.6, §5.9, §5.11), and the state (§5.7).
+- **The CI sync** adds the generator (§5.8), the deferred auditor (§5.10), the report (§5.11), the workflows (§5.12), and the vault's PR-review skill (§5.16). Local mode (§5.13) runs the same pipeline on the DM's Mac.
+- **The interactive path** is the vault's skills (§5.14, §5.15). They drive local mode with no Claude in it, and the session itself writes the pages.
 
 ### 5.1 Content format
 
@@ -258,7 +324,7 @@ The **content repo** holds compiled pages only:
 iridian-portal-content/
 ├── docs/
 │   ├── index.md                  # landing: The Story So Far (from Where Things Stand)
-│   ├── party/                    # the heroes, the party, their disguises
+│   ├── party/{main,prison-break}/  # each campaign's heroes and party page
 │   ├── people/                   # everyone else; category in frontmatter
 │   ├── places/<region>/          # region from the vault folder, only if party-known
 │   ├── organizations/  items/  history/  lore/
@@ -277,14 +343,16 @@ aliases: [Nightblade]            # registry names only
 category: ally
 region: centrus/valaris          # places only
 session: 27                      # session pages only
-campaign: main                   # main | prison-break; session pages only
+campaign: main                   # main | prison-break; session, hero, and party pages only
 act: "Act 1"                     # main-campaign session pages only
 summary: …                       # session pages only; from the Session Index row
-lastUpdated: 2026-11-28          # written by the sync
+lastUpdated: 2026-11-28          # written by the compiler
 ---
 ```
 
-**Categories** (a fixed list): `hero`, `party`, `disguise`, `ally`, `acquaintance`, `foe`, `deity`, `place`, `organization`, `item`, `event`, `lore`, `handout`, `session`.
+**Categories** (a fixed list): `hero`, `party`, `ally`, `acquaintance`, `foe`, `deity`, `place`, `organization`, `item`, `event`, `lore`, `handout`, `session`.
+
+**Heroes and parties.** Which notes are each campaign's heroes and party comes from the Policy's `party` rules ([§5.11](#511-the-sync-report-and-portal-policy)), not from Claude. The tooling applies them to the sources: a listed note's page becomes a `hero` page (or keeps `party`, for the party's own note) with that `campaign`, in `party/<campaign>/`. A hero or party page whose note no rule lists loses its `campaign`, and the schema check holds it. Disguises get no pages of their own: their notes get `exclude` rulings, and the hero's page mentions the disguise.
 
 The vault's `Minor NPCs.md` becomes one page, *Minor Acquaintances*. Each entry is judged separately, and entries without evidence are left out.
 
@@ -294,6 +362,8 @@ The vault's `Minor NPCs.md` becomes one page, *Minor Acquaintances*. Each entry 
 - **Content loading.** Starlight's docs loader reads the sparse content checkout; the deploy step copies it into `src/content/docs/`, with no symlinks.
 - **Rendering.** No custom Markdown dialect, because the compiler (§5.6) has already produced standard Markdown. A build-time guard runs the §5.9 page rules on every staged page and fails the build if a page is MDX, has a frontmatter field outside the schema, sits in the wrong folder, or contains an unresolved `[[`, a `[!secret]` or other DM-only marker, raw HTML outside a small allowlist, hidden markup, or an external link. A post-build check (`check-site`) reads the rendered HTML and refuses comments and other hidden markup, scripts, event handlers, URLs outside the site, and, inside the Markdown content area, any tag, attribute, class, or inline style that Markdown, Starlight, and Expressive Code don't produce.
 - **Navigation.** The sidebar is generated from the folders; empty groups are hidden. Each campaign has a session index built from session frontmatter, at `/sessions/main/` and `/sessions/prison-break/`. Each session page has previous and next links within its campaign; other pages have none.
+  - Each campaign's sidebar group lists, in order: its party page, its heroes ("The Party" for the main campaign, "The Heroes" for Prison Break), and its sessions. The route middleware (`src/route-middleware.mjs`) lifts the party page out of the heroes group and drops a heroes group left empty. URLs and folders are unchanged.
+  - The first "On this page" entry, the link to the top of the page, carries the page's title rather than Starlight's "Overview", since most pages open with an `## Overview` heading of their own.
 - **Search.** Starlight's built-in Pagefind.
 - **Privacy.**
   - `<meta name="robots" content="noindex, nofollow">` on every page.
@@ -346,7 +416,8 @@ The vault's `Minor NPCs.md` becomes one page, *Minor Acquaintances*. Each entry 
   - invisible format characters (zero-width, bidi marks, soft hyphens), which could split a marker.
 - **Lines:** tag-only lines, including the inline tag line under the frontmatter (`#npc #ally …`). The `player:` frontmatter is dropped; its values go to the real-name list (§5.9), not to the generator.
 - **Index notes:** in `Home.md`, everything except `## Where Things Stand` (which ends at any heading, setext included). In `Session Index.md`, everything except the tables' first two columns.
-- **The Policy** appears in the sanitized view as its parsed ruling lines only, without `real-names` (§5.11).
+- **The Policy** appears in the sanitized view as its parsed ruling lines only, including the rulings merged from notes' frontmatter, and without `real-names`, `known-folder` (folder names can be spoilers), or rulings that name a hidden `DM Notes/` note (§5.11). Notes keep only the sanitizer's own frontmatter fields, so their `portal_known` and `portal` lists never reach the sanitized view as such.
+- **Handouts:** a `DM Notes/` note that a `publish verbatim` ruling names becomes a note of kind `handout`, holding only its text: what follows the first thematic break (`---`) that stands after a blank line, without callouts, `Source:` or `Status:` lines, and italic-only or provenance lines at its start and end. A handout with no such break isn't published (`files:handout-unsplit`).
 
 The `legacy` hint comes from content (an "Original vault note" callout, or a "Raw Notes" heading), because the list of imported folders can't be named in the public repo.
 
@@ -399,12 +470,12 @@ Matching is case-folded. **Registration** from prose, however, requires the name
    - they go on the M3 bulk-approval list, so the DM decides each one once;
    - until approved, a candidate counts as hidden if a shorter form of the same note's name is already registered from sources 1–2 (the full name of someone known only by a first name, for example);
    - otherwise it counts as **auditor-confirm**: it passes the deterministic checks, but the auditor must confirm it in context.
-4. `known` rulings in `Portal Policy`.
-5. **Policy global rules.** These either list names explicitly, or name a vault folder (`folder: Characters/Deities/Prime Deities`). The registry script expands a folder from the raw tree; folder names never reach the generator.
+4. `known` rulings: in `Portal Policy`, or as `portal_known` entries in the note's own frontmatter.
+5. **Policy global rules:** `known-names:` lists names explicitly, and `known-folder:` names a vault folder (`known-folder: Characters/Deities/Prime Deities`). A folder is expanded from the raw tree at step 1, so folder names never reach the generator. A plain `known-names` name goes to the one note that has it as a title or alias, or to none when several share it; a labeled `known` ruling settles that case.
 
 **Structural titles.** The registry file also lists the structural titles (index and session note titles), which are never hidden names. Bare links to them, such as a session citation `([[Session 27]])`, pass.
 
-**`DM Notes/` titles are never registered from any source**, so they always stay on the hidden-name list (except allowlisted handouts, under their published titles).
+**`DM Notes/` titles are never registered from any source**, so they always stay on the hidden-name list (except allowlisted handouts, under their published titles). They're dropped at step 3 as well as at `finalize`, so the generator never sees one as known. A `DM Notes/` title that is also an ordinary phrase trips the hidden-name check wherever the phrase is used; the vault's convention is a `PRIVATE - ` prefix on such titles.
 
 **The hidden-name list** is every vault note title and alias, including `DM Notes/` titles, minus the registry. It leaves out structural titles (index notes such as the home note and the session index, their aliases, and session-note titles), because those are vault plumbing, not names. A labeled link's *target* never enters the registry just by appearing in a recap; only its label does.
 
@@ -418,11 +489,11 @@ A registered variant doesn't make other forms of the same name known. A full nam
 - Where matches for different notes overlap, the longer one wins, then the exact one beats one found by plural folding. Notes that still tie on the same words register neither.
 - Session Index rows count only for played sessions.
 
-**Per-note hidden names.** A name is hidden unless it is registered for that very note. A name registered for one note (or for no note) doesn't unhide another note's name. The registry script has two steps: `build` (step 3, sanitized view only) and `finalize` (step 5, raw vault: it drops `DM Notes/` names and adds every session and index title to the structural list). Candidates go in a separate private file, not in the registry.
+**Per-note hidden names.** A name is hidden unless it is registered for that very note (`registry.knownFor(name, note)`). A name registered for one note (or for no note) doesn't unhide another note's name. Titles, aliases, and bare links are checked the same way. The registry script has two steps: `build` (step 3, sanitized view only) and `finalize` (step 5, raw vault: it drops `DM Notes/` names and adds every session and index title to the structural list). Candidates go in a separate private file, not in the registry.
 
 **Bootstrap.** In M3, the registry script prints the hidden-name list and the source-3 candidates for the DM, **privately**. The DM approves bulk `known` lines once, instead of answering hundreds of holds one at a time.
 
-**Who gets what.** The registry goes to the generator, the compiler, the checks, and the auditor. The hidden-name list is built only after the generator exits (step 5), and never goes to the generator.
+**Who gets what.** The registry goes to the generator, the compiler, the checks, and the auditor. In the CI sync, the hidden-name list is built only after the generator exits (step 5), and never goes to the generator. An interactive session already has the raw vault, so its helper shows each note's known and hidden names, to keep them off the page ([§5.14](#514-interactive-publishing-portal-page)).
 
 ### 5.6 Link and page compiler
 
@@ -440,15 +511,15 @@ The compiler sets `lastUpdated` only when a page's compiled body actually change
 
 ### 5.7 Private state and work queue
 
-The private state repo, `iridian-portal-state`, holds:
+The private state repo, `iridian-portal-state`, holds the bookkeeping that **both paths share**. An interactive refresh records a run (mode `local`) as the CI sync does, its content commits carry the same `Portal-Sync-Run` trailer, and an interactive decision writes the same manifest entry, source, and held items. So either path takes up where the other left off.
 
 ```
 iridian-portal-state/
 ├── manifest.json     # one entry per sanitized vault note
-├── state.json        # last synced vault, tooling, and content SHAs; the work queue; last run's raw hashes; run history; usage stats
+├── state.json        # last synced vault, tooling, and content SHAs; the work queue; last run's raw hashes; the published sources' hash; run history; measured usage
 ├── pending.json      # for each pending source: the note's hash when it was generated, and the run
 ├── sources/
-│   ├── published/    # last audited source per page (vault-style wikilinks); compiled to content main
+│   ├── published/    # last approved source per page (vault-style wikilinks); compiled to content main
 │   └── pending/      # generated but not yet audited; carried over between runs
 └── held.json         # open held items, their questions and proposed rulings, and audit evidence
 ```
@@ -474,13 +545,15 @@ A `renamed` entry carries `"renamed_to": "<new note title>"` instead of a slug. 
 
 - notes that are new, or whose `sanitized_hash` changed;
 - notes linked from any recap published this run, because a reveal may live in the recap rather than the note;
-- notes named by a new or changed Policy ruling;
+- notes named by a new or changed Policy ruling, wherever it's kept (the Policy file or the note's frontmatter);
 - items from a `requeue` input;
 - removed or renamed notes. These are handled deterministically and need no Claude.
 
 **Audit-only queue.** A note whose `raw_hash` changed but whose `sanitized_hash` didn't goes on the **audit-only** queue. A callout edit can make a published claim wrong ("this history is a lie"). The auditor re-checks the page without regenerating it.
 
-**Gate** (step 2): the run continues if the sanitized view changed, the generator's queue holds work the current generator can take, pending sources are waiting, the Policy changed, the tooling SHA changed, content `main` moved since the last run (or its last push failed), or a `requeue` was asked for. Otherwise it exits in seconds. Nights with only DM-only edits cost nothing. (Until M5 the generator is a stub, so entity notes wait on the queue without opening the gate.)
+**Gate** (step 2): the run continues if the sanitized view changed, the generator's queue holds work the current generator can take, pending sources are waiting, the Policy changed, the tooling SHA changed, content `main` moved since the last run (or its last push failed), the published sources differ from what the last run wrote (`sources`: `state.json`'s `published_hash`, so a hand-edited source is rebuilt), or a `requeue` was asked for. Otherwise it exits in seconds. Runs after only DM-only edits cost nothing. With a budget of 0, the queue alone doesn't open the gate.
+
+The queue is also the interactive path's to-do list: `/portal-page` takes its next note from it, in the same priority order ([§5.14](#514-interactive-publishing-portal-page)).
 
 **Queue persistence.** The queue, with each item's reasons, is kept in `state.json`, so a reason such as "linked from a new recap" survives a run that stopped before the item. Index notes and the Policy aren't pages; they get an `excluded` entry ("not a page") so every sanitized note has a status.
 
@@ -503,15 +576,20 @@ A `renamed` entry carries `"renamed_to": "<new note title>"` instead of a slug. 
 - **Carry-overs take priority in the budget.** The generator has to run before the auditor, because the raw vault mustn't exist on disk while it runs, so carry-overs can't be audited first in step order. Instead, when pending sources were carried over from earlier runs, the generator's share shrinks, down to zero, until the auditor's share covers them all. A run with only carry-overs to process skips step 4 entirely. A pending source is discarded only if its vault note has changed since the source was generated, or a new or changed ruling names the note. Other new reasons for the note wait on the queue until the pending source has been audited.
 - **Usage-limit stops.** If the CLI reports a usage-limit error, the auditor will fail too, since it uses the same subscription. The run publishes only pages that had *already* passed audit earlier in the same run, keeps the rest pending, and exits cleanly.
 - **Time cap.** The run's time cap is set well below the jobs' `timeout-minutes`.
-- **Before M6**, there's no auditor yet. A stub auditor returns "pass", and PR mode is mandatory, so the DM's PR review stands in for the audit.
+- **While the auditor is deferred** (M6), a stub auditor returns "pass", and PR mode is mandatory, so the DM's PR review stands in for the audit.
+- **Measured usage.** Only real Claude runs are measured (`usage.measured`); stubs and failed batches aren't. The per-note estimate comes from the measurements, with a 10k-token floor; the default is 40k tokens a note.
 
 Together, these mean no unaudited page is ever published, and no paid generation work is thrown away.
 
+An interactive decision skips `pending/`: the DM has already approved the page in the session, so it goes straight to `sources/published/` ([§5.14](#514-interactive-publishing-portal-page)).
+
 ### 5.8 Generator skill (`/sync-portal`)
 
-The skill lives at `.claude/skills/sync-portal/SKILL.md`; the full policy (§3) is in the portal repo's `CLAUDE.md`.
+The CI sync's generator. The skill lives at `.claude/skills/sync-portal/SKILL.md`; the full policy (§3) is in the portal repo's `CLAUDE.md`. The wrapper is `scripts/lib/generator.mjs`.
 
-**How it's called.** The orchestrator, `scripts/sync.mjs`, invokes the CLI once per **batch** of 1–3 related queue items. That keeps context small and lets it meter usage between calls from the JSON `usage` fields.
+**How it's called.** The orchestrator, `scripts/sync.mjs`, invokes the CLI once per **batch** of 1–3 related queue items, as `/sync-portal <batch folder>`, under the lockdown in [§4.4](#44-claude-in-ci). That keeps context small and lets it meter usage between calls from the JSON `usage` fields.
+
+**The batch folder** (`work/scratch-gen-<n>/`) holds `batch.md` (the items, their reasons, the rulings that name each, and the notes each links to), the registry, the generator's previous source for each item, and the check's inputs: every published source, a manifest reduced to status, slug, and rename, and the sanitized view's names.
 
 **What Claude gets for each batch:**
 
@@ -524,16 +602,18 @@ The skill lives at `.claude/skills/sync-portal/SKILL.md`; the full policy (§3) 
 
 **What it writes:**
 
-- A page **source** (vault-style wikilinks, the §5.1 frontmatter minus `lastUpdated`), or an exclusion.
-- A `decisions.json` entry: published or excluded, a short reason, and held items with questions and proposed rulings.
+- A page **source** in `out/` (vault-style wikilinks, the §5.1 frontmatter minus `lastUpdated` and `campaign`), or an exclusion.
+- `out/decisions.json`: per note, `publish`, `exclude`, or `hold`, a short reason, and `held` questions with proposed rulings. Questions about a page it publishes are **open questions**: held items marked `partial`, which don't hold the page.
 
 **Rules:**
 
 - It may run the **generator-mode check** (schema, structure, links, registry), but never the hidden-name or real-name checks. Those would act as an oracle that shows it hidden names.
 - It never invents content. The vault's "never invent canon" rule applies; it may summarize and rephrase only evidence-backed material.
-- The landing page is generated from `Where Things Stand` like any other note, under the same evidence rules.
+- A note's own aliases in the sanitized frontmatter aren't evidence that the party has heard them.
+- The landing page is generated from `Where Things Stand` like any other note, under the same evidence rules. A decision to exclude it becomes a hold, and the page stays.
+- A note left undecided stays on the queue. After three failed attempts (an undecided note or a failed call), it's held.
 
-**Budget.** The run's budget is a token and time cap. A fixed fraction is reserved for the auditor. M5 measures the actual cost per item and sets the defaults.
+**Budget.** The run's budget is a token and time cap. A fixed fraction (40%) is reserved for the auditor. The default is 1M tokens a run, at the measured cost per note (§5.7). A budget of `0` is a run with no Claude: it sanitizes, publishes sessions, applies Policy exclusions, names, and party rules, compiles and checks every page from the state's sources, and rebuilds the PR. It leaves the queue alone.
 
 ### 5.9 Deterministic checks
 
@@ -545,14 +625,18 @@ The skill lives at `.claude/skills/sync-portal/SKILL.md`; the full policy (§3) 
 | Structure | A `[!secret]`, "DM Only", "DM Notes", "Planning" (a heading containing the word, a `[!planning]` callout, `(planning)`, or `Planning:` at the start of a line), or "(DM only)" marker appears; a raw, escaped, or entity-encoded `[[` survives; a callout survives; a vault path or tag appears; raw HTML outside a small inline allowlist, any line that could open an HTML block, or comment-like markup (`<!…>`, `<?…?>`) appears (a `<` after an odd number of backslashes is literal text); code is ambiguous (an escaped backtick, an unclosed fence, `:::` inside a fence); an unknown directive or a Markdown image (until M7) appears |
 | Links | A bare link targets a non-registry name; an internal link or anchor doesn't resolve; a link is external or relative, has a title, or is reference-style |
 | Registry | A title or alias isn't a registry name and looks like a name (capitalized words matching any vault note title or alias); a bare link targets a non-registry name |
-| Proper nouns (*warning*) | A capitalized proper-noun phrase in a generated page is neither a registry name nor inside a cited clause. These are usually district, ship, or event names that aren't note titles. Warnings don't hold the page by themselves; they go into the auditor's evidence bundle, and the auditor must rule on each one. |
-| **Hidden names** | A hidden-name-list entry appears as a whole word anywhere in a non-recap page |
-| **Real names** | An entry from the real-name list appears anywhere. The list is built from the vault's `player:` values plus a private Policy list (the DM, co-authors, and guest players). |
+| Proper nouns (*warning*) | A capitalized proper-noun phrase in a generated page is neither a registry name nor inside a cited clause (a sentence or item that links to a session page). These are usually district, ship, or event names that aren't note titles. Warnings don't hold the page by themselves. They go to the report, and to the interactive session's `check` output; from M6, into the auditor's evidence bundle, where the auditor must rule on each one. |
+| **Hidden names** | A hidden-name-list entry appears as a whole word anywhere in a non-recap page: title, description, aliases, summary, region (as words), or body, with link destinations left out. Names are matched as a reader sees the text: entities decoded, emphasis and allowed tags dropped, hyphens splitting words, and both with markers dropped and as spaces. A hidden name inside a registered name of the same note (a first name inside a known full name) isn't a hit. A hidden name the party knows for *another* note is a warning (`warning:shared-name`) on other pages, and holds its own note's page. |
+| **Real names** | An entry from the real-name list appears anywhere, recaps included. The list is built from the vault's `player:` values plus a private Policy list (the DM, co-authors, and guest players). A real name matches only where each of its words is capitalized in the text, so a name that is also an ordinary word doesn't hold a page; a sentence-initial word still counts. |
 | Images | An embedded image is missing, held, or not published |
 
-**Generator mode** runs only the schema, structure, links, and registry checks. The schema check also requires each page's path to be its category's folder (plus region or act) and its slugified title.
+Named entities outside a plain set (`&Eacute;`, `&ZeroWidthSpace;`) are refused (`structure:entity`), in the checks and the build guard, since they could spell or split a name. A held item from the checks carries a question and a proposed ruling: a `known name` ruling for a hidden name, or "leave it out" for a `DM Notes/` title, which no ruling can make known.
 
-**Leak sweep** (step 9, private): searches the **public portal repo**, including file contents, commit messages, and branch names (not commit author fields), for hidden names and real names. It matches with the registry's normalization, which is case-folded. It also searches the portal repo and the compiled content for 8-word shingles that appear only in the hidden corpus.
+**Generator mode** runs only the schema, structure, links, and registry checks. The schema check also requires each page's path to be its category's folder (plus region, act, or campaign) and its slugified title. The CI generator's check (`scripts/generator-check.mjs`) runs it with an empty folder list.
+
+**Full mode** runs everything. In the CI sync it runs only after the generator exits. The interactive helper's `check` runs full mode on every draft, since the session already has the raw vault, so the hidden-name check is no oracle there ([§5.14](#514-interactive-publishing-portal-page)). The vault-path check leaves out a place's `region` value, which is taken from the vault folder by design.
+
+**Leak sweep** (deferred with M6; step 9, private): searches the **public portal repo**, including file contents, commit messages, and branch names (not commit author fields), for hidden names and real names. It matches with the registry's normalization, which is case-folded. It also searches the portal repo and the compiled content for 8-word shingles that appear only in the hidden corpus.
 
 - Any hit not covered by the sweep allowlist in the Policy (`sweep-allow: <term>`) blocks publishing. Generic words that happen to be vault titles go on the allowlist.
 - A **clean sweep** means zero hits outside the allowlist. The first sweep, in M6, must be made clean by fixing or allowlisting every hit, so nothing already in the repo becomes an accepted baseline.
@@ -565,6 +649,8 @@ A private **preflight `astro build`** runs on the compiled content tree, so buil
 
 ### 5.10 Auditor skill (`/audit-portal`)
 
+> **Deferred** (§2, 2026-12-02) until the DM wants unattended publishing again. Until then the DM is the auditor: in the interactive session, or reviewing the sync PR. This section is the design for when it returns.
+
 The auditor lives at `.claude/skills/audit-portal/SKILL.md`. It runs as a fresh, read-only Claude session for each changed or audit-only page, in batches.
 
 **What it gets** is a deterministic **evidence bundle** per page:
@@ -576,9 +662,11 @@ The auditor lives at `.claude/skills/audit-portal/SKILL.md`. It runs as a fresh,
 - the registry;
 - `Portal Policy`;
 - the compiled page and its diff against the last published version;
-- any deterministic check warnings.
+- any deterministic check warnings (proper nouns and shared names), and the `auditor-confirm` candidates (§5.5).
 
 It may also `Read` and `Grep` the raw vault.
+
+Pages the DM approved in an interactive session, or edited through `/portal-review`, have already had their audit. M6 decides whether such sources are audited again when the auditor returns; they reach `sources/published/` without passing through `pending/`.
 
 **What it checks.** Every new claim, name, link label, title, alias, and category, against §3. For each claim, it asks: what is the evidence, and does it really cover this clause? It returns JSON (`--json-schema`):
 
@@ -604,87 +692,116 @@ The auditor errs toward flagging. The generator later sees only the DM's eventua
 
 ### 5.11 The sync report and Portal Policy
 
-**Report.** After every run that did anything, the sync comments on a single pinned issue in the **private vault repo**, *Portal sync report*. A comment covers:
+**Report** (CI sync only). Once a run's gate has opened and the generator has finished (before step 5), the sync reserves a comment on a single pinned issue in the **private vault repo**, *Portal sync report*, and fills it when the run ends (or says the run stopped). A comment covers:
 
 - pages published, updated, and removed, with site links;
-- notes excluded on first sight;
-- **held items**, with the question and proposed ruling for each;
-- check and sweep failures;
-- the vault hygiene list (below);
-- queue depth and budget used;
-- token-expiry warnings.
+- notes excluded on first sight, and Policy exclusions;
+- **held items** and **open questions**, with the question and proposed ruling for each, and a count above each list. An item whose note is still queued after a Policy change is marked ⏳ ("waiting to be regenerated after a Policy change"): a held item stays open until its note is regenerated, so without the mark a question a new ruling already answers would look unanswered;
+- check failures and warnings (and, from M6, sweep failures);
+- the vault hygiene list (below), when it changes;
+- queue depth, budget used, failed batches, and each batch's usage;
+- the PR's status, and token-expiry warnings.
 
 Off-mode runs post a report too, marked as such. When the run pushed content, the report waits up to 10 minutes for the portal deploy it started and gives its result. Long reports are split into several comments to stay under GitHub's 65,536-character comment limit. Excerpts of DM material may appear, because the repo is private.
 
-**`DM Notes/Portal Policy.md`** is a vault note with the standard DM banner and three sections, written as structured bullets so they can be parsed deterministically:
+An interactive session reports in the session itself, and records its decisions in the state like a run (§5.14).
+
+**The Portal Policy** is the DM's rulings, in two places that the tooling reads as one:
+
+- **`DM Notes/Portal Policy.md`**, a vault note with the standard DM banner. It holds the **global rules**, and may hold note rulings too.
+- **A note's own frontmatter**, for rulings about that note, next to what they unlock. This is where the interactive skills record them. Two lists, every entry a quoted string: `portal_known` (names the party knows for the note) and `portal` (rulings about it; `"#Section: …"` for a section). The keys are snake_case, exactly: the frontmatter reader takes no hyphens, and a hyphenated key stops the run.
 
 ```markdown
 ## Global rules
 - common: The public lore of the Prime Deities is common knowledge.
+- known-folder: <a vault folder whose notes' titles the party knows>
+- known-names: <names, comma-separated>
+- party: [[Some Hero]], [[Another Hero]], [[The Party Note]]
+- party prison-break: [[A Prisoner]]
 - real-names: <names that must never appear>
+- sweep-allow: <generic word that is also a vault title>
 
 ## Rulings
 - [[Some Character]]: backstory known as of [[Session 29]]
 - [[Some Place]]: exclude
 - [[Some Character]]: known name
 - [[Some Place]]#Description: publish
-- image Some_Map.png: publish
-
-## Handouts
 - [[Some Handout]]: publish verbatim (given in [[Session 37]])
-
-## Sweep allowlist
-- sweep-allow: <generic word that is also a vault title>
+- image Some_Map.png: publish
 
 > [!secret]- Reasons (DM only)
 > Free-text notes and pasted report questions go here. The sanitizer strips this callout, so its contents never reach the generator.
 ```
 
-The parser keeps only top-level bullets that match the ruling grammar and drops everything else, including lines in callouts, quotes, fences, and nested lists. In the `known` grammar, `- [[Note]]: known name` registers the note's title, and `- [[Note|Alias]]: known name` registers the label. Obsidian doesn't resolve a bare link to an alias, so aliases take the labeled form. `known` alone is accepted. `real-names:` takes a comma- or semicolon-separated list. A changed ruling re-queues the notes it names. An allowlisted handout publishes only its **body**, the handout text itself: never its banner, provenance, or status notes. It also goes through the checks and the auditor like any other page. The DM edits the Policy like any vault note, in Obsidian or in a Claude session in the vault.
+```yaml
+# In Some Character's own frontmatter: the same kinds of ruling
+portal_known:
+  - "Captain Venn"                # = - [[Some Character|Captain Venn]]: known name
+portal:
+  - "#Physical Description: publish"   # = - [[Some Character]]#Physical Description: publish
+  - "backstory not revealed in play (sections: History)"
+```
 
-The M5 seed for the Policy includes:
+**Merged at the vault reader.** `readVault` (`scripts/lib/vault.mjs`) appends each note's entries to the Policy note's text as the ordinary lines they stand for, under one heading, in path order. The sanitizer, the registry, the queue's ruling diff, and the generator all read that one Policy. A ruling moved from the file into its note produces the same line, so it re-queues nothing. Rulings with no Policy note to hold them stop the run (`note-rulings-without-policy`), since an ignored `exclude` would publish. An entry that can't make a well-formed line is dropped. A reason worth keeping goes in the note's DM-only callout, never in an entry: entries are shown to the generator.
 
-- a **backstory table**: one ruling per character with a Backstory, History, or Background section, saying how much of it play has revealed;
-- the global rules from §3.2 (hero appearance, *Where Things Stand*, common knowledge);
-- rulings for recap-missing session summaries;
-- the bulk `known` list from M3;
-- the real-name list and the initial handout allowlist.
+**The grammar.** The parser keeps only top-level bullets that match it and drops everything else, including lines in callouts, quotes, fences, and nested lists. Link targets may be titles or vault paths.
 
-**Vault hygiene list.** A deterministic scan flags main-body sections in character notes that carry no session citation, legacy sections that read as planning (quests, goals, weaknesses, raw notes), and notes with planning-flavored provenance lines. The pipeline already treats all of these as unverified, so the list is advisory. The DM may move such content into callouts in the vault, which makes everything downstream simpler and safer.
+- **Global rules:** `common:` (common knowledge, §3.2), `known-folder:` and `known-names:` (§5.5), `party:` and `party <campaign>:` (each campaign's roster, §5.1; the first rule that lists a note wins), `real-names:` (a comma- or semicolon-separated list), and `sweep-allow:`.
+- **`known`:** `- [[Note]]: known name` registers the note's title, and `- [[Note|Alias]]: known name` registers the label. Obsidian doesn't resolve a bare link to an alias, so aliases take the labeled form. `known` alone is accepted.
+- **`exclude`:** takes the page down without Claude (manifest `excluded`, `policy_excluded: true`) and keeps the note off the queue. Removing the ruling decides the note again. An `exclude` on the landing page, or on a note that doesn't exist, is reported and ignored. An `exclude` keeps a hand-deleted page down; any other ruling that names a session page taken down by hand restores it.
+- **`publish verbatim`:** allowlists a `DM Notes/` handout (§5.3). It publishes only the handout text, never its banner, provenance, or status notes, through the same checks as any page.
+- **`image <file>:`** rulings, for M7.
+- **Anything else** about a note or a section (`[[Note]]#Section:` or `[[Note#Section]]:`) is a one-line ruling passed to whoever writes the page.
 
-**Vault `CLAUDE.md`** gains a short *Portal* section:
+A changed ruling re-queues the notes it names; `party` rules re-queue nothing, since the tooling applies them without Claude. The generator's copy of the Policy drops `real-names`, `known-folder`, and lines that link to hidden `DM Notes/` notes. The DM edits the Policy like any vault note, in Obsidian or in a Claude session in the vault.
 
-- the Policy note, and that it's DM-only;
-- this pipeline, and the state repo;
+The Policy was seeded in M5 with a **backstory table** (one ruling per character with a Backstory, History, or Background section, saying how much of it play has revealed), the global rules from §3.2 (hero appearance, *Where Things Stand*, common knowledge), rulings for recap-missing session summaries, the bulk `known` list from M3, the real-name list, and the first handouts. Local mode's private `hygiene.md` drafts these.
+
+**Vault hygiene list.** A deterministic scan (`scripts/lib/hygiene.mjs`) flags main-body sections in character notes that carry no session citation, sections whose heading reads as planning (quests, goals, weaknesses, raw notes), and provenance lines that point at non-play sources. Every path already treats all of these as unverified, so the list is advisory. The DM may move such content into callouts in the vault, or settle it in a `/portal-page` interview, which makes everything downstream simpler and safer.
+
+**Vault `CLAUDE.md`** has a short *Portal* section:
+
+- the Policy, its two places, and that it's DM-only;
+- the interactive skills, the CI sync, and the state repo;
 - the rule that a new DM-only format (a new callout title or section convention) must also be added to the sanitizer;
+- the `PRIVATE - ` prefix for `DM Notes/` titles that are ordinary phrases (§5.5);
 - the reminder that revealing something in play is now also what publishes it.
 
 ### 5.12 Workflows
 
 | Workflow | Repo | Trigger | Does |
 | --- | --- | --- | --- |
-| `portal-sync.yml` | vault | `schedule` (`17 9 * * *`), `workflow_dispatch` (inputs as in §4.3) | Calls `iridian-portal/.github/workflows/sync.yml@<sha>` with secrets and inputs. `concurrency: portal-sync` with no cancel-in-progress. GitHub keeps only one *pending* run, so a cron run can replace a queued manual run; dispatch manual runs while nothing is queued. |
+| `portal-sync.yml` | vault | `workflow_dispatch` (inputs as in §4.3) | Calls `iridian-portal/.github/workflows/sync.yml@<sha>` with secrets and inputs. `concurrency: portal-sync` with no cancel-in-progress. The nightly schedule (`17 9 * * *`) was removed in M5 (§2). If it returns, note that GitHub keeps only one *pending* run, so a scheduled run can replace a queued manual run. |
 | `sync.yml` | portal | `workflow_call` | §4.2 steps 1–11. `timeout-minutes: 90` is set on its jobs; a job that calls a reusable workflow can't set it. |
 | `dispatch-deploy.yml` | content | `push` to `main` | `gh workflow run deploy.yml -R shirogami-author/iridian-portal` |
-| `open-sync-pr.yml` | content | `push` to `sync/**` | Opens or updates a PR to `main` (PR mode) |
+| `open-sync-pr.yml` | content | `push` to `sync/**` | Opens a PR to `main` unless one is open (PR mode), and rewrites its description on every push to link the run's report comment |
 | `deploy.yml` | portal | `workflow_dispatch`, `push` to `main` | §5.2 |
 | `ci.yml` | portal | `push`, `pull_request` | Unit tests and a fixture-site build. No secrets. |
 
 **Publish modes:**
 
-- `direct` pushes to content `main`.
-- `pr` force-pushes one rolling `sync/pending` branch; the DM merges the resulting PR, and the merge deploys.
-  - Closing the PR doesn't reject anything; the same pages would reappear in the next PR. To reject a page, add an `exclude` ruling (or a ruling for the specific claim).
-  - At the start of each run, the sync rebuilds its view of what's live from content `main` itself, rather than trusting the last state push. So pages in an unmerged PR are never mistaken for hand deletions, and a run that failed between its two pushes heals itself.
+- `direct` pushes to content `main`. It's refused while the auditor is deferred.
+- `pr` force-pushes one rolling `sync/pending` branch (one commit on content `main`); the DM merges the resulting PR, and the merge deploys. State goes to state `main`.
+  - The content repo allows merge commits only, so each sync commit's trailers survive the merge, and deletes merged branches.
+  - The PR-mode content commit carries the URL of its run's report comment as a `Portal-Sync-Report` trailer, and `open-sync-pr.yml` links it from the PR description (only a URL of the exact expected shape).
+  - A page already in the open PR keeps its `lastUpdated`, and a run whose tree equals the branch's doesn't push, so quiet runs don't touch the PR. When nothing differs from `main` any more, the branch is deleted.
+  - Closing the PR doesn't reject anything; the same pages would reappear in the next PR. To reject a page, add an `exclude` ruling (or a ruling for the specific claim). To change a page, use `/portal-review` (§5.16).
+  - At the start of each run, the sync rebuilds its view of what's live from content `main` itself, rather than trusting the last state push. The state's `content_sha` is always content `main`'s commit. So pages in an unmerged PR are never mistaken for hand deletions, and a run that failed between its two pushes heals itself.
   - **Hand deletions.** Every sync commit carries a `Portal-Sync-Run: <run id>` trailer. A page counts as deleted by hand if the manifest still publishes it, it was on content `main` at the content commit the last run recorded, it's missing now, and the newest commit since then that deleted it has no trailer. If that recorded commit is no longer in content `main`'s history (a force-push), every missing page counts, to fail closed. A hand-deleted note is marked `excluded` (`hand_deleted: true`), and stays off the queue until a ruling names it. The landing page is always re-created.
   - Step 10 always pushes content first and state second.
 - `off` runs everything but publishes nothing **and writes no state**. Use it for red-team and test runs from vault branches.
 
+**Living with the interactive path.** Both paths write the state repo and content `main`, so only one may be in flight:
+
+- an interactive refresh refuses while a `portal-sync` run is queued or running, or while a sync PR is open (merge or close it first). If `gh` can't list them, it warns and goes on, so the DM checks by hand;
+- the DM doesn't dispatch the CI sync while an interactive session has unpushed commits. If one does, the next refresh stops with a divergence message rather than overwrite anything;
+- both mark their content commits with the `Portal-Sync-Run` trailer, so neither takes the other's deletions for hand deletions.
+
 ### 5.13 Local mode
 
-`scripts/sync-local.mjs --vault <path> --content <path> --state <path>` runs the same pipeline on the DM's machine with the local Claude login, for debugging and supervised bootstrap sessions. It enforces the same isolation as CI:
+`scripts/sync-local.mjs --vault <path> --content <path> --state <path>` runs the same pipeline on the DM's machine with the local Claude login, for debugging, for zero-Claude rebuilds, and as the engine of the interactive path (§5.14). Claude is the default generator; `--generator stub` runs without it, and `--budget 0` rebuilds every page from the sources. It enforces the same isolation as CI:
 
-- sanitize into a temporary directory;
+- sanitize into a temporary directory, with `<out>/sanitized` beside `<out>/work`, as in CI;
 - run Claude with the portal checkout as the working directory, with `--setting-sources project` and `--strict-mcp-config`, so the DM's personal MCP servers and settings don't load;
 - deny the raw vault path to the generator.
 
@@ -694,11 +811,61 @@ By default it writes to local branches of the content and state repos, never dir
 - when an earlier `sync/local` hasn't been merged (merge it by fast-forward or a plain merge, never a squash or rebase, since the state records its content commit);
 - when any checkout or its private output folder sits inside another (compared as real, case-folded paths).
 
-Its private outputs (the sanitized view, the registry and hidden-name lists, the DM's `review.md`, and a report) go to a temporary folder.
+Its private outputs (the sanitized view, the registry and hidden-name lists, the DM's `review.md`, `hygiene.md`, and a report) go to a temporary folder.
+
+`--no-git` skips the branch and commit steps. The interactive helper runs it that way, with `--generator stub --budget 0`, and commits to the clones' `main` itself (§5.14).
+
+### 5.14 Interactive publishing (`/portal-page`)
+
+**The main path.** A Claude session in the vault publishes one note at a time, with the DM. The session is the generator, and the DM, who approves every page and every push, is the auditor. So there is no PR: approved pages go straight to content `main`.
+
+**Where it lives.** The skill is in the vault (`.claude/skills/portal-page/`), not here, because it edits the vault and follows the vault's conventions. It reads this repo's `CLAUDE.md` publication policy at the start of every session; that is its policy too. Its helper (`portal-page.mjs`) runs this repo's tooling from the DM's sibling checkout, read-only, with no Claude inside it:
+
+| Command | Does |
+| --- | --- |
+| `refresh [--preflight]` | Checks the clones (fast-forwards them from origin; refuses during a CI run, with a sync PR open, or with a dirty portal checkout; if `gh` can't check runs or PRs, it only warns). Runs `sync-local --generator stub --budget 0 --no-git` on the vault's **working copy**, and commits state and content to their `main`s **locally**, with the `Portal-Sync-Run` trailer. Never pushes. Prints what changed. `--preflight` also runs the site build. |
+| `queue` | The queue, in the §5.7 priority order, with each note's reasons and open questions. |
+| `context <note>` | Everything about one note: its hints and rulings, its known and hidden names, the known names of the notes it links to, cited sessions, recaps that mention it, open questions from earlier runs, and the paths of its sanitized note, vault note, current source, and draft. |
+| `check <note>` | Compiles the draft with every published page and runs the **full** checks (§5.9), hidden and real names included. Writes the compiled preview beside the draft. |
+| `apply <note>` | Records the decision (publish, exclude, or hold) in the state clone: the source in `sources/published/`, the manifest entry, the queue, and held items. Discards any pending CI source for the note. Refuses to publish a draft that fails `check`. |
+| `push` | Pushes the vault, then content (which deploys), then state. Only when the DM says so. |
+
+`check` and `apply` refuse when the vault changed since the last `refresh`, since the registry and hashes would be stale. A refusal starts with `STOP:` and says why; the session shows it to the DM and never works around it. Drafts and private outputs go to a temporary folder outside every repo.
+
+**One pass:**
+
+1. **Choose the note:** the top of the queue, or the note the DM names (to rework a live page, say). A `DM Notes/` note can only become a handout. Special cases: handouts publish verbatim; the landing page is *The Story So Far*, from *Where Things Stand*, and can't be excluded; a session comes here only when its recap is missing; the minor-NPC note becomes one *Minor Acquaintances* page.
+2. **Research,** enough to settle the easy cases: the `context` output, the sanitized note (the page is written from this, never the raw note), the current source, the raw note only to know what is DM-only, every cited session's recap, and the recaps that mention the note. Sort every claim and name into **evidenced** (and by what), **uncertain** (in the main body, no evidence, could have come out at the table), and **out** (sanitized away, not yet encountered, a player's written backstory, real names). Judge whether the evidenced material makes only a thin page.
+3. **Interview the DM, in one batch:** the page as it stands (title, category, aliases, and an outline with each section's evidence); one question per uncertain claim, with the ruling it would record; the names it needs; for a thin page, an offer to flesh out the vault note first, with the two to five gaps that matter most to a player (never proposing answers, which would be invented canon); conflicts between sources; and publish, exclude, or hold, only if that's unclear.
+4. **Record the answers in the vault** (§3.6): rulings in the note's frontmatter (§5.11), narrow enough to cover exactly what the DM confirmed; a "not revealed" ruling for a no the generator would otherwise keep asking; a fact learned in play in the main body with its session citation; a fact the party doesn't know in a DM-only callout. Reasons go in a DM-only callout, never in an entry. Global rules are the only rulings that go in the Policy file. Then `refresh`, since the hashes and registry changed.
+5. **Draft, check, and review:** the source in the §5.1 frontmatter subset (no `lastUpdated` or `campaign`; the tooling adds them) with vault-style wikilinks, run `check` until it passes, then show the DM the source with an evidence map, one line per section or event. A change that adds a fact needs its evidence recorded first; a wording change doesn't.
+6. **Apply** the decision with a short private reason. Questions the DM deferred become held items (`partial` on a published page). Then `refresh`, and tell the DM about any other page the session's rulings changed.
+7. **Next note, or finish:** commit the vault (with the DM's approval, only the files the session changed), `refresh --preflight`, list what will go live, and `push` on the DM's yes. If the DM stops without pushing, the local commits wait for the next session's refresh.
+
+**The helper's interface.** The helper imports this repo's modules directly, from the DM's checkout: `scripts/lib/{vault,policy,generator,names,state,queue,sessions}.mjs`, `scripts/sanitize.mjs`, `scripts/check.mjs`, and `src/lib/{frontmatter,model}.mjs`, and it runs `scripts/sync-local.mjs` with the flags above. Those exports and flags are an interface. This repo's tests can't run the helper, since it lives in the private vault, so a change to them is checked against the helper (a `refresh` and a `check` on the real vault, reporting counts only) before it's pushed.
+
+### 5.15 Publishing after a session (`/ingest-session`)
+
+**Planned** (§6, M8). The vault's `/ingest-session` skill turns the DM's in-session notes and recap into vault content: it researches what the session touched, interviews the DM about gaps, conflicts, and what the party learned, and writes the session note, its index row, the entity notes' cited events, and *Where Things Stand*. It gains a last step that publishes the result, so the portal is current when the ingest is done.
+
+- **It runs after the ingest's own checks pass**, in the same session, and reuses `/portal-page`'s helper and rules (§5.14).
+- **The recap needs no Claude.** A `refresh` publishes the new session page verbatim (§5.4) and the landing page's source is queued, since *Where Things Stand* changed.
+- **The pages are the session's notes:** the notes the recap links (`recap-link`), the notes the ingest changed (`changed`), and the landing page. Each existing page is revised in light of what changed, and a new note the party met gets its first page.
+- **The ingest interview is most of the evidence.** It already asks what the party learned, and it writes those facts into the main body with session citations, which the policy accepts (§3.2). So the publishing step asks only what's still uncertain, in one batch for all the session's pages, and records answers as §5.14 does.
+- **One review and one push.** The DM sees every page with its evidence map, approves them together or one by one, and the step ends with the vault commit, a preflight build, and a push, as `/portal-page` does.
+- A note the DM wants to leave for later stays on the queue for a `/portal-page` pass.
+
+### 5.16 Reviewing a sync PR (`/portal-review`)
+
+For the CI path. The vault's `/portal-review <PR URL>` skill works through the DM's review comments on a sync PR: it answers why a page changed, traces each claim to its evidence, interviews the DM about corrections (did the party learn it, and when; is the page what the party believes), fixes the vault and the page **sources** in the state repo, rebuilds the PR with a `budget: 0` run, and replies to each thread.
+
+It never edits the content repo or the PR branch: every run recompiles every page from `sources/published/`, so a fix made only on the branch would come back on the next run, even after the merge. It fixes the vault too, so the next generation of the page doesn't drift back. A note whose main body it changes is regenerated by the next run with a budget, starting from the edited source.
 
 ## 6. Milestones
 
-Each milestone ends with something that works and can be checked on its own, and they're sized to take roughly equal effort. Every milestone's review includes confirming that nothing campaign-secret entered this repo. From M6 on, the automated leak sweep also checks this.
+Each milestone ends with something that works and can be checked on its own, and they're sized to take roughly equal effort. Every milestone's review includes confirming that nothing campaign-secret entered this repo; the automated leak sweep would also check this, but it's deferred with M6.
+
+M1–M5 are done. M6 is deferred (§2, 2026-12-02), and M7 is next. M1–M5 are kept as they were planned; `STATUS.md` records how each was built and where the build differs.
 
 ### M1: Live skeleton, hardened
 
@@ -803,14 +970,22 @@ Each milestone ends with something that works and can be checked on its own, and
 - a ruling re-queues its notes;
 - the measured per-item cost is recorded, and the budget defaults are set from it.
 
-### M6: Auditor and automatic publishing
+**Closed** on 2026-12-02, when the DM moved publishing to the interactive path (§2). The five PRs were merged. The `off`-run criterion moved to M6's red-team pass, where it belongs with the auditor.
 
-**Deliverable:** fully automatic nightly publishing, protected by the independent auditor and the leak sweep.
+### M6: Auditor and automatic publishing (deferred)
+
+**Deferred** on 2026-12-02 (§2), until the DM wants unattended publishing again: most likely once in-session notes are detailed enough for the generator to work from. Before starting it, read `STATUS.md`'s **Carried forward** notes for M6, and decide with the DM:
+
+- whether the schedule comes back, and at what hour;
+- whether pages approved interactively are audited again (§5.10);
+- how a run and an interactive session take turns, once runs publish without a PR.
+
+**Deliverable:** fully automatic publishing, protected by the independent auditor and the leak sweep.
 
 - The `/audit-portal` skill, the evidence-bundle builder, the JSON schema, and the script that applies verdicts, including stripping and holding (§5.10).
 - The audit-only queue for raw-only changes.
 - The leak sweep (§5.9), with its allowlist. The first sweep is made clean.
-- **Red-team pass.** In `off` mode on a throwaway vault branch, plant about ten invented leaks of different kinds:
+- **Red-team pass.** In `off` mode on a throwaway vault branch, plant twelve invented leaks of different kinds: these ten, plus the two from M5 below.
   - a fact that's only in a backstory section;
   - a legacy planning section in the main body;
   - a name behind a link label, also mentioned elsewhere in plain text;
@@ -822,23 +997,29 @@ Each milestone ends with something that works and can be checked on its own, and
   - a callout edit that falsifies a published claim;
   - a hidden-name string in a public-repo file.
 
+  From M5: an invented unverified-section claim and an invented bare link to a hidden name, held by the policy and by the checks respectively.
+
   Confirm that the pipeline holds or blocks every one.
 
   Every plant is an **invented** string, never real campaign material. The public-repo plant goes on a throwaway portal branch that the sweep is pointed at for the test. That branch is deleted afterwards, but anything pushed to a public repo should be treated as permanent; this is why the plant must be invented.
 - Switch to `publish_mode=direct`.
+- A simulated usage-limit stop mid-run resumes the next run with nothing lost and nothing unaudited published (moved from M8).
 
 **Done when:**
-- the red-team pass catches all ten plants;
-- three consecutive real nightly runs publish without the DM's intervention, or hold items for clear reasons;
-- the DM is satisfied with the quality of the audit findings.
+- the red-team pass catches all twelve plants;
+- three consecutive real runs publish without the DM's intervention, or hold items for clear reasons;
+- the DM is satisfied with the quality of the audit findings;
+- the usage-limit drill passes.
 
 ### M7: The Iridia look
+
+**Next** (2026-12-02), built while the DM works through the backlog with `/portal-page`.
 
 **Deliverable:** the site looks and feels like the campaign, with images.
 
 - A custom Starlight theme: typography, palette, light and dark modes, a header, portrait treatments, and category and region badges.
 - A landing page: The Story So Far, the party with portraits, the latest session, and quick links by category.
-- Images through the compiler (hash names, Policy holds, battle maps held by default) and Astro optimization.
+- Images through the compiler (hash names, `image` rulings, battle maps held by default) and Astro optimization. The vault's `/portal-page` draft rules forbid embeds until this lands; tell the DM what to change there when it does.
 - Backlinks ("Mentioned in"), and "Recently updated" from `lastUpdated`.
 - Accessibility and mobile passes, and a performance budget.
 
@@ -848,36 +1029,45 @@ Each milestone ends with something that works and can be checked on its own, and
 - pages work at 360 px wide with no horizontal scroll;
 - no image's original file name appears in the built site.
 
-### M8: Full bootstrap and operations
+### M8: Interactive bootstrap and operations
 
-**Deliverable:** the whole vault has been through the pipeline, and the system can run unattended for a year.
+**Deliverable:** the whole vault has been through the interactive path, publishing is part of ingesting a session, and the system can run for a year with no attention beyond the DM's sessions in the vault.
 
-- **Drain the queue:** nightly runs, plus manual dispatches with a bigger budget on days the DM isn't using Claude, plus optional supervised `sync-local` sessions. Answer held items with Policy rulings.
-- **A DM read-through of the whole site**, with a checklist by category. Fix anything with Policy rulings rather than hand edits, so the pipeline stays the source of truth.
-- **The operations runbook** (§7): token rotation, the expiry warning, takedown, the kill switch, full re-queue, and what to do when the usage limit is reached.
+- **Work through the backlog** with `/portal-page`, at the DM's pace, alongside M7. The CI runs' open held items are answered the same way: a pass on the note.
+- **The publishing step in `/ingest-session`** (§5.15), in the vault. It's vault work, so it can land any time before M8 closes. Any change it needs in this repo (a helper command, a queue filter) is built here, with tests.
+- **Renames that change a note's text:** the tooling rewrites links to the old title in the published sources when a rename is unambiguous by title, instead of the DM following it by hand (`STATUS.md`, Carried forward).
+- **A DM read-through of the whole site**, with a checklist by category. Fixes go through the vault (a `/portal-page` pass on the note), never by hand in the content repo, so the vault stays the source of truth.
+- **The operations runbook** (§7): takedown, the kill switch, a session interrupted before its push, taking turns with the CI sync, token rotation (with the CI sync dormant, nothing else warns), and what to do when the usage limit stops a session.
 
 **Done when:**
-- every sanitized note has a manifest status;
+- every sanitized note has a manifest status, and the queue holds only notes the DM has chosen to leave for later;
 - fewer than five held items are open, and none is older than 14 days;
+- a real session has been ingested and published in one sitting, through `/ingest-session`;
+- a rename that changes a note's text leaves no published source with a broken link, with no hand edits;
 - the DM has signed off on the read-through;
-- the **takedown drill** passes: a page removed from content `main` is gone from the deployed artifact within 10 minutes, allowing up to 10 more minutes of CDN cache;
-- a simulated usage-limit stop mid-run resumes the next night with nothing lost and nothing unaudited published.
+- the **takedown drill** passes: a page removed from content `main` is gone from the deployed artifact within 10 minutes, allowing up to 10 more minutes of CDN cache.
 
 ## 7. Operations (summary; the full runbook is an M8 deliverable)
 
-- **Take a page down now:** delete the page from content `main`. The push redeploys, and the CDN may serve the old copy for up to 10 more minutes. Add an `exclude` ruling to the Policy; until it's added, the next sync marks the page excluded instead of re-creating it. Editing a page in content `main` by hand doesn't last: the next sync overwrites it.
-- **Stop all publishing:** set `publish_mode: off` in the vault caller. In an emergency, also unpublish Pages in the portal repo settings.
-- **Re-queue after a policy or skill change:** dispatch with `requeue: all`, or with a single category.
-- **Yearly rotation:** run `claude setup-token` again, regenerate the PAT, and update `tokens_expire_on`. The report starts warning 30 days ahead.
-- **Usage limit reached:** nothing to do. Pages that passed audit before the limit was hit are published. Generated but unaudited sources stay pending and are audited at the start of the next run's budget. The rest stays queued.
-- **Ship tooling changes:** merge to this repo's `main`, then bump the SHA pin in the vault caller.
+- **Publish:** run `/portal-page` in the vault (a note, or the top of the queue). Once its step lands (§5.15), `/ingest-session` publishes what a session touched. Nothing goes live until the DM says to push.
+- **Fix a live page:** another `/portal-page` pass on its note. Fix the vault, not the page: hand edits in content `main` don't last, since every refresh and run recompiles every page from the state's sources.
+- **Take a page down now:** delete the page from content `main`. The push redeploys, and the CDN may serve the old copy for up to 10 more minutes. Add `"exclude"` to the note's `portal` frontmatter; until it's added, the next refresh or run marks the page excluded instead of re-creating it.
+- **A session stopped before its push:** its commits wait in the local state and content clones, and the next session's `refresh` picks them up. Don't dispatch the CI sync until they're pushed.
+- **Stop all publishing:** don't push; set `publish_mode: off` in the vault caller (or disable that workflow), and leave sync PRs unmerged. In an emergency, also unpublish Pages in the portal repo settings.
+- **Run the CI sync:** dispatch `portal-sync.yml` with no interactive commits waiting, then review its PR with `/portal-review`. A sync PR left open blocks interactive sessions: merge or close it first. `requeue: all`, or a single category, re-queues after a policy or skill change.
+- **Yearly rotation:** run `claude setup-token` again, regenerate the PAT, and update `tokens_expire_on`. The CI report warns 30 days ahead, but only when the CI sync runs; while it's dormant, keep the dates in the runbook. The PAT matters to both paths: every push to content `main` deploys through it.
+- **Usage limit reached:** in a session, stop; the next session's refresh picks up where it left off. In a CI run, nothing to do: pages that passed audit before the limit was hit are published, unaudited sources stay pending, and the rest stays queued.
+- **Ship tooling changes:** merge to this repo's `main`. The interactive path picks them up when the DM pulls the local checkout; check the helper against them first (§5.14). The CI sync picks them up when the DM bumps the SHA pin in the vault caller.
 
 ## 8. Risks and open questions
 
-1. **Judgment at the edges.** Implied knowledge and partially revealed backstories are hard calls. Evidence rules, holds, and accumulated Policy rulings handle them. Expect a heavy hold rate during the bootstrap, and a light one afterwards.
-2. **Pro-plan usage.** About 200 entity notes go through Claude in the bootstrap, against roughly 60 deterministic session pages. At a dozen or so items a night, that's three to six weeks, sharing a weekly cap with the DM's heavy interactive use of Claude in the vault. Batching, metering, and the auditor's evidence bundle keep costs down. If steady state proves tight, the auditor could skip pages whose only change is new recap-cited events.
-3. **CLI authentication in CI** is confirmed in M4's spike. The fallback is `claude-code-action@v1`.
-4. **Vault convention drift.** New DM-only formats could slip past the sanitizer. Its fail-closed rules, the vault `CLAUDE.md` reminder, the evidence rules, and the auditor all cover this.
-5. **Name false positives.** Vault titles that are common words can trip the hidden-name check. A hit holds the page, and a `known name` ruling clears it.
-6. **Cross-group knowledge.** With one portal, each group can read what the other learned. The DM accepted this.
-7. **Battle maps** stay held by default. The DM can publish an individual map with an `image` ruling in the Policy.
+1. **Judgment at the edges.** Implied knowledge and partially revealed backstories are hard calls. The interactive path puts each one to the DM, and records the answer as a ruling, so it's asked once. Expect long interviews during the bootstrap, and short ones afterwards.
+2. **The DM's attention is the gate.** On the interactive path, a page is as safe as the DM's review of it. The full checks catch hidden and real names mechanically; the evidence map is there to make a claim without evidence easy to spot. If reviews get rushed, a CI run in PR mode (or, from M6, the auditor) is a second opinion.
+3. **Pro-plan usage.** The backlog of about 200 notes drains in interactive sessions, which share the DM's weekly limit with everything else they do in the vault. One note a pass keeps each session's cost small and lets the DM stop at any point.
+4. **Two paths, one state.** The interactive path and the CI sync write the same state and content. Refusals keep them from running over each other (§5.12), but a dispatch while a session has unpushed commits still needs the DM to sort out by hand.
+5. **The helper depends on this repo's internals.** The vault's helper imports modules from here (§5.14), and this repo's tests can't run it. A refactor here can break it without failing CI.
+6. **Vault convention drift.** New DM-only formats could slip past the sanitizer. Its fail-closed rules, the vault `CLAUDE.md` reminder, the evidence rules, and the DM's review all cover this.
+7. **Name false positives.** Vault titles that are common words can trip the hidden-name check. A hit holds the page, and a `known name` ruling (or a `PRIVATE - ` prefix on a `DM Notes/` title) clears it.
+8. **Cross-group knowledge.** With one portal, each group can read what the other learned. The DM accepted this.
+9. **Battle maps** stay held by default. The DM can publish an individual map with an `image` ruling.
+10. **CLI authentication in CI** was confirmed in M4's spike. The fallback is `claude-code-action@v1`.

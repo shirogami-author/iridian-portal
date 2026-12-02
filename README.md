@@ -17,19 +17,19 @@ sitemap.
 
 | Repo | Visibility | Holds |
 | --- | --- | --- |
-| `the-dueling-fates` (**vault**) | Private | The DM's Obsidian vault. It also runs the nightly sync: its `portal-sync.yml` calls this repo's reusable `sync.yml`, pinned to a commit SHA. |
-| `iridian-portal-state` (**state**) | Private | The sync's private bookkeeping: the manifest, the page sources (published and pending), the work queue and run history (`state.json`), and held items. |
+| `the-dueling-fates` (**vault**) | Private | The DM's Obsidian vault. Pages are published from it in Claude sessions, with the vault's `/portal-page` skill. It also runs the CI sync on demand: its `portal-sync.yml` calls this repo's reusable `sync.yml`, pinned to a commit SHA. |
+| `iridian-portal-state` (**state**) | Private | The private bookkeeping both ways of publishing share: the manifest, the page sources (published and pending), the work queue and run history (`state.json`), and held items. |
 | `iridian-portal-content` (**content**) | Private | **Exactly what is public:** compiled pages in `docs/` and optimized images in `assets/`. Nothing else. In PR mode, the sync's pages wait on its `sync/pending` branch for the DM to merge. |
-| `iridian-portal` (**portal**, this repo) | Public | The Astro + Starlight site, the deploy workflow, and (in later milestones) the sync tooling, Claude skills, and this spec. |
+| `iridian-portal` (**portal**, this repo) | Public | The Astro + Starlight site, the deploy workflow, the tooling both ways of publishing run (sanitizer, registry, compiler, checks), the CI sync, the publication policy in `CLAUDE.md`, and the spec. |
 
 Curated content never enters this repo's git history. It is pulled in at build
 time and published only as a GitHub Pages deployment.
 
 ## How deploys work
 
-1. A change lands on `main` of the **content** repo: from the nightly sync
-   (in PR mode, when the DM merges the sync's pull request), or by hand, to
-   take a page down.
+1. A change lands on `main` of the **content** repo: pushed by the DM at the
+   end of a `/portal-page` session, merged from the CI sync's pull request,
+   or deleted by hand, to take a page down.
 2. The content repo's `dispatch-deploy.yml` runs
    `gh workflow run deploy.yml` on this repo, using the `PORTAL_DISPATCH_TOKEN`
    secret (a fine-grained PAT with **Actions: read and write** on this repo
@@ -65,11 +65,13 @@ the result under this repo's **Actions** tab.
    redeploy that run's old artifact, page included. Start a fresh deploy with
    **Run workflow** instead.
 
-If you delete a page from content `main` by hand, the next sync notices
+If you delete a page from content `main` by hand, the next sync (or
+`/portal-page` refresh) notices
 (the deleting commit doesn't carry the sync's `Portal-Sync-Run` trailer),
 marks the note `excluded` in the manifest, and says so in the report,
-instead of re-creating the page. Add an `exclude` ruling to the Portal
-Policy to keep it down for good. The landing page is the exception: the sync
+instead of re-creating the page. Add `"exclude"` to the note's `portal`
+frontmatter (or an `exclude` ruling to the Portal Policy) to keep it down
+for good. The landing page is the exception: the sync
 always re-creates it. If content `main`'s history is rewritten (a
 force-push), every page missing from it is treated as taken down.
 
@@ -85,10 +87,10 @@ instead, then fix the vault note or add a ruling.
 
 ### Stopping everything
 
-- **Stop publishing:** set `publish_mode` to `off` in the vault's
-  `portal-sync.yml` (the schedule uses its default), or disable that
-  workflow in the vault's Actions tab. In PR mode, not merging the sync's
-  PR also keeps everything off the site.
+- **Stop publishing:** don't push from `/portal-page` sessions; set
+  `publish_mode` to `off` in the vault's `portal-sync.yml`, or disable that
+  workflow in the vault's Actions tab. Not merging the sync's PR also keeps
+  its pages off the site.
 - **Take the site offline:** unpublish GitHub Pages in this repo's
   **Settings → Pages**. Emptying the content repo does **not** take the
   site down: the deploy refuses to build with no pages, so the previous
@@ -102,10 +104,13 @@ instead, then fix the vault note or add a ruling.
 | `PORTAL_DISPATCH_TOKEN` | content | Fine-grained PAT, **Actions: read and write** on the portal repo only. Expires in a year at most. |
 | `CONTENT_WRITE_KEY` | vault | SSH private key. Its public half is a **write** deploy key on the content repo. Used by the sync. |
 | `STATE_WRITE_KEY` | vault | SSH private key. Its public half is a **write** deploy key on the state repo. Used by the sync. |
-| `CLAUDE_CODE_OAUTH_TOKEN` | vault | Output of `claude setup-token` on the DM's Pro account. One-year lifetime. Used by the generator (from M5) and the auditor (from M6). |
+| `CLAUDE_CODE_OAUTH_TOKEN` | vault | Output of `claude setup-token` on the DM's Pro account. One-year lifetime. Used by the CI sync's generator (and its auditor, once M6 returns). |
 
 The vault's `portal-sync.yml` passes `tokens_expire_on`, the earliest expiry
-of these tokens. The sync report warns 30 days ahead.
+of these tokens. The sync report warns 30 days ahead, but only when the CI
+sync runs. `/portal-page` sessions need none of these secrets (they use the
+DM's own login and git credentials), but every push to content `main`
+deploys through `PORTAL_DISPATCH_TOKEN`, so its expiry matters to them too.
 
 ## Local development
 
@@ -127,10 +132,34 @@ npm run build && npm run check:site          # production build + privacy check
 `src/content/docs/` and `_fixture/` are git-ignored. Never commit staged
 content here.
 
-## The nightly sync
+## Publishing pages
 
-The vault's `.github/workflows/portal-sync.yml` runs at 09:17 UTC every night
-and on manual dispatch. It calls this repo's
+There are two ways to publish (SPEC §4.2). Both run this repo's sanitizer,
+registry, compiler, and checks, and share the state repo.
+
+**Interactively, with `/portal-page` (the main way).** In a Claude session
+in the vault, the DM runs `/portal-page` (with a note, or none for the top
+of the queue). Claude researches what the party knows, interviews the DM
+about anything the evidence doesn't settle, records the answers in the
+vault (rulings in the note's frontmatter, and facts with their session
+citations), and drafts the page. The full checks run on the draft, the DM
+approves it, and the session moves on to the next note. At the end, with
+the DM's say-so, it pushes the vault, content (which deploys), and state.
+There's no PR: the DM is the reviewer. The skill and its helper live in
+the vault; the helper runs `scripts/sync-local.mjs` from this checkout with
+no Claude in it (SPEC §5.14). After a session is ingested,
+`/ingest-session` will publish what it touched the same way (SPEC §5.15,
+planned).
+
+The helper refuses to run while a CI sync is running or a sync PR is open,
+and the CI sync shouldn't be dispatched while a session has unpushed
+commits.
+
+## The CI sync
+
+The vault's `.github/workflows/portal-sync.yml` runs on manual dispatch
+(its nightly schedule was removed: GitHub didn't run it reliably on this
+plan). It calls this repo's
 [`sync.yml`](.github/workflows/sync.yml), pinned to a commit SHA, so the sync
 runs in the vault's context: private minutes, private logs, the vault's
 secrets. Changes here reach it only when the DM bumps that pin.
@@ -155,10 +184,10 @@ secrets. Changes here reach it only when the DM bumps that pin.
    and build the hidden-name and real-name lists; check the pending sources
    (now with the hidden-name and real-name checks, which the generator never
    sees); audit them (carried-over ones first; the auditor is a stub until
-   M6); compile and check every page; run a private preflight build; push
+   M6, which is deferred); compile and check every page; run a private preflight build; push
    content, then state; and post the report.
 
-**PR mode.** Until the auditor arrives in M6, `publish_mode` is `pr`, and
+**PR mode.** While the auditor (M6) is deferred, `publish_mode` is `pr`, and
 `direct` is refused: the sync force-pushes one rolling `sync/pending`
 branch to the content repo, whose `open-sync-pr.yml` opens a pull request
 for it. The DM reviews it and merges it **with a merge commit** (the only
@@ -191,8 +220,8 @@ no Claude), `generator_model`,
 `simulate` (test hooks for usage-limit stops), and `cli_spike`.
 
 Every run that does anything comments on the vault's pinned **Portal sync
-report** issue (the comment is posted when the gate opens and filled in at
-the end, so the PR can link to it): pages added, updated, and removed, with links; renamed,
+report** issue (the comment is reserved after the generator, before
+`finish`, and filled in at the end, so the PR can link to it): pages added, updated, and removed, with links; renamed,
 removed, and hand-deleted notes; **held items** (each with a question and a
 proposed Policy ruling); open questions about claims left out of published
 pages; check failures and warnings; the vault hygiene list when it changes;
@@ -210,7 +239,7 @@ result; and token-expiry warnings. Logs print counts only.
 | `- known-folder: <vault folder>` | Every note in the folder is known by its title and aliases. Never shown to the generator. |
 | `- known-names: [[Note]], [[Note\|Alias]], Plain Name` | Several known names at once. |
 | `- real-names: Name, Other Name` | Names that must never appear on any page. |
-| `- sweep-allow: <term>` | A generic word the leak sweep (M6) allows. |
+| `- sweep-allow: <term>` | A generic word the leak sweep (deferred with M6) allows. |
 | `- [[Note]]: known name` | The note's title is known. `- [[Note\|Alias]]: known name` makes an alias known. |
 | `- [[Note]]: exclude` | Never publish the note. Takes the page down, without Claude, on the next run. |
 | `- [[Note]]: publish verbatim …` | Publish a `DM Notes/` note as a handout: its text after the header block's `---` line, without the provenance line or callouts. |
@@ -272,7 +301,7 @@ npm run sync-local -- --vault ../the-dueling-fates \
   a squash or a rebase: the state records the branch's content commit, and
   later runs compare content `main` with it. If a run stops with
   `content-behind-last-run`, content `main` doesn't contain that commit:
-  pull content `main`, or let one nightly run record a new one.
+  pull content `main`, or let one CI run record a new one.
 - The generator is Claude, with your local login and the same lockdown as
   in CI: it can't read the vault, content, or state clones.
   `--generator stub` runs without Claude; `--model` picks the model;
@@ -289,8 +318,12 @@ npm run sync-local -- --vault ../the-dueling-fates \
 - `--preflight` also runs the preflight build, which stages the real pages
   into this checkout's git-ignored `src/content/docs/` and `dist/`. Run
   `npm run build:fixture` afterwards before the site tests.
-- `--requeue <value>` works as in the nightly sync.
+- `--requeue <value>` works as in the CI sync.
 - It prints counts only.
+- `--no-git` skips the branch and the commits. The vault's `/portal-page`
+  helper runs it that way (with `--generator stub --budget 0`) and commits
+  to the clones' `main` itself, so treat the flag as part of the helper's
+  interface, not just a test hook.
 
 The steps also run one at a time: `npm run sanitize`, `npm run registry`,
 `npm run sessions`, `npm run compile`, and `npm run check`. Each prints its
@@ -305,9 +338,11 @@ flags when run without them.
   the party has heard, and every other vault name is a hidden name.
 - **Session pages** are written by `scripts/publish-sessions.mjs`, with no
   Claude: each played session's recap, verbatim.
-- **Every other page** is written by Claude, the generator
+- **Every other page** is written by Claude under the evidence rules of the
+  publication policy: in a `/portal-page` session in the vault, with the DM
+  approving each page; or, in the CI sync, by the generator
   (`scripts/lib/generator.mjs` and the `/sync-portal` skill), from the
-  sanitized view only, under the evidence rules of the publication policy.
+  sanitized view only.
 - **Page sources** are vault-style Markdown with `[[wikilinks]]`, kept in the
   private state repo. `scripts/compile.mjs` turns them into
   **compiled pages**: links resolved to site URLs (or plain text, so a hidden
@@ -344,13 +379,13 @@ flags when run without them.
 
 Milestones **M1** (live skeleton, hardened), **M2** (content model,
 compiler, and site rendering), **M3** (the sanitizer, the registry, and
-session recaps published by hand), and **M4** (the nightly pipeline,
-without Claude) are done. Session recaps publish themselves every night
-through the private pipeline, with the report on the vault's pinned issue.
+session recaps published by hand), **M4** (the sync pipeline, without
+Claude), and **M5** (the Claude generator, with the DM as the gate) are
+done.
 
-**M5** (the Claude generator, with the DM as the gate) is built and
-reviewed: the generator, the full Portal Policy, handouts, the hidden-name
-and real-name checks, and PR mode. It closes once the vault's caller runs
-it in PR mode and the DM has merged at least five sync PRs. See
-[`STATUS.md`](STATUS.md) for progress and findings, and [`SPEC.md`](SPEC.md)
-§6 for the plan.
+At M5's close (2026-12-02) the DM moved publishing to the interactive
+`/portal-page` sessions in the vault; the CI sync stays, on manual dispatch
+and in PR mode. **M6** (the auditor and automatic publishing) is deferred
+until unattended publishing returns. **M7** (the Iridia look) is next, while
+the DM works through the backlog. See [`STATUS.md`](STATUS.md) for progress
+and findings, and [`SPEC.md`](SPEC.md) §6 for the plan.
