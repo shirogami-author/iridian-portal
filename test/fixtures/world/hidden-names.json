@@ -1,4 +1,4 @@
 {
-  "_comment": "Strings that must never appear in the built fixture site: vault titles and aliases outside the registry, renamed note titles, and a vault heading that no compiled page has.",
-  "names": ["Maelis Corrow", "Maelis", "Corrow", "The Pale Widow", "Silas Grimmond", "Grimmond", "Old Harbor Tower", "Minor NPCs", "The Drowned Accord", "Smugglers", "smugglers-tunnels"]
+  "_comment": "Strings that must never appear in the built fixture site: vault titles and aliases outside the registry, renamed note titles, a vault heading that no compiled page has, and image file names.",
+  "names": ["Maelis Corrow", "Maelis", "Corrow", "The Pale Widow", "Silas Grimmond", "Grimmond", "Old Harbor Tower", "Minor NPCs", "The Drowned Accord", "Smugglers", "smugglers-tunnels", "wren-sketch-0417", "TR_portrait_final", "captain_orla_painting", "Coast Overview Map", "Harbor Battle Map", "cellar-sketch"]
 }

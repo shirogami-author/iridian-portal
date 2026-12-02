@@ -5,5 +5,7 @@
   "Bad Category": { "status": "published", "slug": "people/dockmaster-hale", "expect": "schema:category" },
   "Hidden Title": { "status": "published", "slug": "people/maelis-corrow", "expect": "registry:title" },
   "DM Notes Heading": { "status": "published", "slug": "places/saltglass-coast/harrowgate/customs-house", "expect": "structure:dm-marker" },
-  "External Link": { "status": "published", "slug": "items/harbor-charts", "expect": "links:external" }
+  "External Link": { "status": "published", "slug": "items/harbor-charts", "expect": "links:external" },
+  "Held Battle Map": { "status": "published", "slug": "history/the-harbor-brawl", "expect": "images:held" },
+  "Hidden Image": { "status": "published", "slug": "lore/the-cellar", "expect": "images:hidden" }
 }

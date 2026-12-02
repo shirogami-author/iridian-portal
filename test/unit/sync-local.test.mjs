@@ -63,7 +63,8 @@ test('sync-local publishes every verbatim recap, and nothing hidden', async () =
 	assert.deepEqual((await readdir(s.out('out1'))).sort(), ['sanitized', 'work']);
 	const outputs = (await readdir(path.join(s.out('out1'), 'work'))).sort();
 	assert.deepEqual(outputs, [
-		'candidates.json', 'corpus.json', 'hidden-names.json', 'hygiene.md', 'real-names.json', 'registry.json', 'report.md', 'review.md',
+		'candidates.json', 'corpus.json', 'hidden-names.json', 'hygiene.md',
+		'images.json', 'real-names.json', 'registry.json', 'report.md', 'review.md',
 		'run.json', 'vault-folders.json', 'vault-names.json',
 	]);
 	const hygiene = await readFile(path.join(s.out('out1'), 'work', 'hygiene.md'), 'utf8');

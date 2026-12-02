@@ -29,6 +29,8 @@ run(process.execPath, [
 	'--registry', path.join(world, 'registry.json'),
 	'--out', out,
 	'--date', '2026-11-01',
+	'--images', path.join(world, 'images'),
+	'--policy', path.join(world, 'policy.md'),
 	'--verbose',
 ]);
 run(process.execPath, ['scripts/stage-content.mjs', out]);

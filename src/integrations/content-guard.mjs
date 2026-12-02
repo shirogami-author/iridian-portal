@@ -8,6 +8,9 @@
 // - contains an unresolved `[[`, a `[!secret]`, another DM-only marker, a
 //   leftover callout, raw HTML outside a small allowlist, or an external link.
 //
+// It also refuses anything in src/content/assets/ but hash-named images
+// (`images/<hash>.<ext>`), and an image a page refers to that isn't there.
+//
 // The rules are shared with the deterministic checks (src/lib/page-rules.mjs).
 // The guard reports counts only, because the deploy log is public. Set
 // PORTAL_GUARD_VERBOSE=1 locally to list the failing files.
@@ -17,9 +20,40 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkCompiledPage } from '../lib/page-rules.mjs';
 
-/** Check a docs directory. Returns `{ pages, problems: [{ code, file }] }`. */
-export async function guardContent(docsDir) {
+const ASSET_FILE = /^[0-9a-f]{32}\.(?:png|jpg|webp)$/;
+const IMAGE_REF = /!\[[^\]\n]*\]\((?:\.\.\/)+assets\/(images\/[0-9a-f]{32}\.(?:png|jpg|webp))\)/g;
+
+/** Check the staged assets folder. Returns `{ images: Set<asset>, problems }`. */
+export async function guardAssets(assetsDir) {
 	const problems = [];
+	const images = new Set();
+	const walk = async (dir, rel) => {
+		let entries;
+		try {
+			entries = await readdir(dir, { withFileTypes: true });
+		} catch (err) {
+			if (err.code === 'ENOENT' && dir === assetsDir) return;
+			throw err;
+		}
+		for (const entry of entries) {
+			const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+			if (entry.isSymbolicLink()) problems.push({ code: 'structure:symlink', file: `assets/${childRel}` });
+			else if (entry.name === '.gitkeep' && entry.isFile()) continue;
+			else if (entry.isDirectory() && childRel === 'images') await walk(path.join(dir, entry.name), childRel);
+			else if (entry.isFile() && rel === 'images' && ASSET_FILE.test(entry.name)) images.add(childRel);
+			else problems.push({ code: 'structure:asset', file: `assets/${childRel}` });
+		}
+	};
+	await walk(assetsDir, '');
+	return { images, problems };
+}
+
+/**
+ * Check a docs directory, and the assets folder beside it. Returns
+ * `{ pages, problems: [{ code, file }] }`.
+ */
+export async function guardContent(docsDir, assetsDir = path.join(path.dirname(docsDir), 'assets')) {
+	const { images, problems } = await guardAssets(assetsDir);
 	let pages = 0;
 	const walk = async (dir) => {
 		let entries;
@@ -38,8 +72,10 @@ export async function guardContent(docsDir) {
 			else if (!entry.name.endsWith('.md') || entry.name.startsWith('.')) problems.push({ code: 'structure:not-markdown', file: rel });
 			else {
 				pages += 1;
-				const { issues } = checkCompiledPage(rel, await readFile(full, 'utf8'));
+				const text = await readFile(full, 'utf8');
+				const { issues } = checkCompiledPage(rel, text);
 				for (const { code } of issues) problems.push({ code, file: rel });
+				for (const match of text.matchAll(IMAGE_REF)) if (!images.has(match[1])) problems.push({ code: 'images:missing', file: rel });
 			}
 		}
 	};

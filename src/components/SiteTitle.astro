@@ -1,0 +1,12 @@
+---
+// The header's site title (overrides Starlight's SiteTitle): the emblem, the
+// portal's name, and, on wider screens, the campaign it serves.
+import Emblem from './Emblem.astro';
+const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
+---
+
+<a href={siteTitleHref} class="site-title portal-site-title sl-flex">
+	<Emblem />
+	<span class="portal-site-name" translate="no">{siteTitle}</span>
+	<span class="portal-site-tagline">The Dueling Fates</span>
+</a>

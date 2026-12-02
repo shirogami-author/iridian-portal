@@ -1,0 +1,36 @@
+---
+// The page title (overrides Starlight's PageTitle): the title, then badges
+// for the page's category, region, campaign, or act, and the names it's also
+// known by. All of it is frontmatter the compiled page already carries.
+import Default from '@astrojs/starlight/components/PageTitle.astro';
+import { badgesFor } from '../site/catalog.mjs';
+
+const { data } = Astro.locals.starlightRoute.entry;
+const badges = badgesFor(data);
+const aliases = Array.isArray(data.aliases) ? data.aliases : [];
+---
+
+<Default />
+{
+	(badges.length > 0 || aliases.length > 0) && (
+		<div class="portal-title-meta">
+			{badges.length > 0 && (
+				<ul class="portal-badges" aria-label="About this page">
+					{badges.map((b) => (
+						<li class={`portal-badge portal-badge--${b.tone}`}>{b.text}</li>
+					))}
+				</ul>
+			)}
+			{aliases.length > 0 && (
+				<p class="portal-aliases">
+					Also known as {aliases.map((a, i) => (
+						<>
+							{i > 0 && (i === aliases.length - 1 ? ' and ' : ', ')}
+							<span class="portal-alias">{a}</span>
+						</>
+					))}
+				</p>
+			)}
+		</div>
+	)
+}

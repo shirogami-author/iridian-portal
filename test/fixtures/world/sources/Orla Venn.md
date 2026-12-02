@@ -5,7 +5,7 @@ aliases: ["Orla Venn", "Orla"]
 category: "ally"
 ---
 
-![[orla-portrait.png]]
+![[captain_orla_painting.webp]]
 
 ## Overview
 

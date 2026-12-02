@@ -6,6 +6,7 @@ dist/
 # Curated content is never committed here. It is staged from the private
 # content repo at build time (see scripts/stage-content.mjs).
 src/content/docs/
+src/content/assets/
 _content/
 
 # Local and editor files

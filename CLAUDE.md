@@ -74,7 +74,7 @@ npm ci
 npm test                                     # unit tests (test/unit/)
 npm run build:fixture                        # compile the fixture world, stage it, build
 npm run check:site && npm run test:site      # privacy check and site tests on dist/
-npm run stage -- ../iridian-portal-content   # copy content docs/ into src/content/docs/
+npm run stage -- ../iridian-portal-content   # copy content docs/ and assets/ into src/content/
 npm run build && npm run check:site          # build, then the privacy check on dist/
 npm run dev                                  # http://localhost:4321/iridian-portal/
 ```
@@ -253,6 +253,13 @@ text.
 - Session recaps are published verbatim (by the sync, not by you).
 - Cite sessions as links to session pages (`([[Session 03]])`), never to DM
   documents.
+- **Images** are published only when a published page embeds them
+  (`![[file.png]]`), and need evidence like any claim: an image the note
+  itself embeds in its main body, on that note's page. A page's opening
+  image is shown as its portrait. Battle maps are held unless an
+  `image <file>: publish` ruling names them, and an image in `DM Notes/` is
+  never published. The compiler hashes the file name away and uses the page
+  title as alt text.
 - Write from the shared knowledge of the table, not one character's point
   of view.
 - **When in doubt, leave it out.** Don't paraphrase around a secret ("her

@@ -3,6 +3,8 @@
 // name pages.
 
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import path from 'node:path';
 
 /** The trailer that marks a commit as the sync's own. */
 export const SYNC_TRAILER = 'Portal-Sync-Run';
@@ -49,7 +51,11 @@ export function dirty(repo, paths = []) {
  * was made.
  */
 export function commitAll(repo, message, { runId = null, paths = null, asSync = true, trailers = [] } = {}) {
-	git(repo, ['add', '--all', '--', ...(paths ?? ['.'])]);
+	// A path that is neither on disk nor tracked (a content repo with no
+	// `assets/` yet) would make `git add` fail, and there's nothing to add.
+	const present = (paths ?? ['.']).filter((p) => existsSync(path.join(repo, p)) || git(repo, ['ls-files', '--', p]) !== '');
+	if (present.length === 0) return false;
+	git(repo, ['add', '--all', '--', ...present]);
 	if (git(repo, ['diff', '--cached', '--quiet'], { allowFail: true }) !== null) return false;
 	const lines = [...(runId ? [[SYNC_TRAILER, runId]] : []), ...trailers].map(([key, value]) => `${key}: ${value}`);
 	const body = lines.length > 0 ? `${message}\n\n${lines.join('\n')}` : message;

@@ -1,0 +1,1 @@
+- image Coast Overview Map.png: publish

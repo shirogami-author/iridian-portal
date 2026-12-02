@@ -140,9 +140,18 @@ whether the name is known.
   - Cite sessions with bare links: `([[Session 27]])`.
 - Callouts `> [!note]`, `> [!tip]`, `> [!warning]` are fine, sparingly. No
   other callout types.
-- **Never**: raw HTML, images or embeds (`![[…]]`), external links, tags
-  (`#npc`), vault folder or file paths, comments, or the words "DM Notes",
-  "DM only", or "Planning" as headings or markers.
+- **Images:** you may keep an image embed (`![[file.png]]`) that the
+  note's own main body embeds, written exactly as the note writes it, and
+  only on that note's page. Put a portrait first in the body, before any
+  heading: the site shows a page's opening image as its portrait. Never
+  embed an image from another note, and never describe what an image shows
+  beyond what the evidence supports. The compiler gives it a hashed name
+  and the page title as alt text; a battle map, or an image an `image`
+  ruling holds, holds the page, so leave those out unless an
+  `image <file>: publish` ruling names them.
+- **Never**: raw HTML, Markdown images (`![…](…)`), note embeds, external
+  links, tags (`#npc`), vault folder or file paths, comments, or the words
+  "DM Notes", "DM only", or "Planning" as headings or markers.
 - Don't start a heading with the page title, and don't repeat the title as
   an H1: the site shows it.
 

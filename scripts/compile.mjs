@@ -4,7 +4,7 @@
 //
 //   node scripts/compile.mjs --sources <dir> --manifest <file> \
 //     --registry <file> --out <content-dir> [--date YYYY-MM-DD] \
-//     [--report <file>] [--verbose]
+//     [--images <dir> [--policy <file>]] [--report <file>] [--verbose]
 //
 // `--sources` is a flat folder of `<Note Title>.md` page sources (the state
 // repo's sources/published/). Pages are written to `<content-dir>/docs/`,
@@ -26,7 +26,12 @@
 //   compiled target page.
 // - `> [!note]`, `[!tip]`, and `[!warning]` callouts become Starlight
 //   asides; `[!secret]` and unknown callout types are failures.
-// - Image and note embeds (`![[…]]`) are stripped until M7.
+// - An image embed (`![[file.png]]`) becomes a Markdown image of a
+//   hash-named asset, with the page title as its alt text, when an image
+//   index is given and the image is publishable (scripts/lib/images.mjs).
+//   An image that is held, missing, or ambiguous holds the page
+//   (`images:*`). Note embeds, other files, and every embed when no index is
+//   given are stripped.
 // - `lastUpdated` changes only when the compiled page changes.
 //
 // Prints counts only, unless run with --verbose (for private debugging).
@@ -37,7 +42,9 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { FrontmatterError, formatPage, parsePage } from '../src/lib/frontmatter.mjs';
 import { INDEX_SLUG, PAGE_FIELDS, SOURCE_FIELDS, slugToHref } from '../src/lib/model.mjs';
+import { buildImageIndex, embedTarget, imageResolver, isImageFile, toContentRoot, writeAssets } from './lib/images.mjs';
 import { loadRegistry } from './lib/names.mjs';
+import { parsePolicy } from './lib/policy.mjs';
 import { WIKILINK, createSlugger, githubSlug, headingText, parseWikilink } from './lib/wikilinks.mjs';
 
 /** Manifest statuses whose pages are compiled and can be linked to. */
@@ -205,10 +212,12 @@ export function collectHeadings(lines) {
  * @param {Iterable<string>} [options.noteTitles]  every vault note title the
  *   caller knows of (the sanitized view), for the note-aware bare-link rule.
  *   Manifest keys are used as well.
+ * @param {ReturnType<typeof imageResolver>} [options.images]  the image
+ *   index. Without it, every embed is stripped (as before M7).
  * @returns {{ pages: object[], failures: object[], stats: object }} `pages`
  *   includes held pages kept at their previous version (`reverted: true`).
  */
-export function compileSources({ sources, manifest, registry, previous = new Map(), today, exclude = new Set(), noteTitles = [], datesFrom = new Map() }) {
+export function compileSources({ sources, manifest, registry, previous = new Map(), today, exclude = new Set(), noteTitles = [], datesFrom = new Map(), images = null }) {
 	const index = manifestIndex(manifest);
 	// Which note a bare link's target is the title of, case-insensitively.
 	const titleOf = new Map();
@@ -221,7 +230,7 @@ export function compileSources({ sources, manifest, registry, previous = new Map
 	};
 	const drafts = [];
 	const failures = [];
-	const stats = { embedsStripped: 0, reverted: 0 };
+	const stats = { embedsStripped: 0, imagesEmbedded: 0, reverted: 0 };
 	const slugOwners = new Map();
 
 	// Pass 1: everything that doesn't depend on other pages.
@@ -284,12 +293,24 @@ export function compileSources({ sources, manifest, registry, previous = new Map
 		}
 
 		const ctx = { fail, plain };
-		let lines = mapProseLines(body.split('\n'), (line) =>
-			line.replace(/!\[\[[^[\]\n]*\]\]/g, () => {
-				stats.embedsStripped += 1;
-				return '';
-			}),
-		);
+		// Image embeds become hash-named Markdown images (SPEC §5.6). Their
+		// alt text is the page title, never the file name. Anything else
+		// embedded is stripped.
+		const alt = typeof data.title === 'string' ? escapeLabel(data.title) : '';
+		const embed = (inner) => {
+			const target = embedTarget(inner);
+			if (images && isImageFile(target) && typeof slug === 'string') {
+				const image = images.resolve(target);
+				if (image.status === 'publish') {
+					stats.imagesEmbedded += 1;
+					return `![${alt}](${toContentRoot(slug)}assets/${image.asset})`;
+				}
+				fail(`images:${image.status}`, image.reason === image.status ? target : `${image.reason}: ${target}`);
+			}
+			stats.embedsStripped += 1;
+			return '';
+		};
+		let lines = mapProseLines(body.split('\n'), (line) => line.replace(/!\[\[([^[\]\n]*)\]\]/g, (_, inner) => embed(inner)));
 		lines = convertCallouts(lines, ctx).lines;
 		mapProseLines(lines, (line) => {
 			for (const match of line.matchAll(WIKILINK)) if (!match[1]) checkBare(parseWikilink(match[2]));
@@ -504,12 +525,14 @@ async function main() {
 			out: { type: 'string' },
 			date: { type: 'string' },
 			report: { type: 'string' },
+			images: { type: 'string' },
+			policy: { type: 'string' },
 			verbose: { type: 'boolean', default: false },
 		},
 	});
 	for (const required of ['sources', 'manifest', 'registry', 'out']) {
 		if (!values[required]) {
-			console.error('usage: compile.mjs --sources <dir> --manifest <file> --registry <file> --out <content-dir> [--date YYYY-MM-DD] [--report <file>] [--verbose]');
+			console.error('usage: compile.mjs --sources <dir> --manifest <file> --registry <file> --out <content-dir> [--date YYYY-MM-DD] [--images <dir> [--policy <file>]] [--report <file>] [--verbose]');
 			process.exit(1);
 		}
 	}
@@ -519,6 +542,17 @@ async function main() {
 		process.exit(1);
 	}
 
+	// `--images` is a folder of image files, read like a vault's attachments;
+	// `--policy` gives its `image` rulings.
+	let images = null;
+	if (values.images) {
+		const files = (await readdir(values.images, { recursive: true, withFileTypes: true }))
+			.filter((e) => e.isFile())
+			.map((e) => ({ rel: path.relative(values.images, path.join(e.parentPath, e.name)).split(path.sep).join('/') }));
+		const rulings = values.policy ? parsePolicy(await readFile(values.policy, 'utf8')).images : [];
+		images = imageResolver(await buildImageIndex({ root: values.images, files, rulings }));
+	}
+
 	const previous = await readCompiled(values.out);
 	const { pages, failures, stats } = compileSources({
 		sources: await readSources(values.sources),
@@ -526,16 +560,19 @@ async function main() {
 		registry: loadRegistry(await readJson(values.registry)),
 		previous,
 		today,
+		images,
 	});
 
 	const { written, removed } = await writeContent(values.out, pages, previous);
+	const assets = images ? await writeAssets(values.out, pages, { images, root: values.images }) : null;
 
 	if (values.report) {
 		await writeFile(values.report, `${JSON.stringify({ pages: pages.map(({ note, slug, changed }) => ({ note, slug, changed })), failures, stats }, null, 2)}\n`);
 	}
 	console.log(
 		`compile: ${pages.length} page(s), ${written} written, ${pages.length - written} unchanged, ${removed} removed, ` +
-			`${failures.length} held (${stats.reverted} kept at their last version), ${stats.embedsStripped} embed(s) stripped`,
+			`${failures.length} held (${stats.reverted} kept at their last version), ${stats.embedsStripped} embed(s) stripped` +
+			(assets ? `, ${assets.used} image(s) (${assets.written} written, ${assets.removed} removed)` : ''),
 	);
 	if (failures.length > 0) {
 		const counts = {};

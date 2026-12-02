@@ -1,0 +1,41 @@
+---
+// A browse page for each group of pages (SPEC §6, M7): every page in the
+// group's folder, with its description. People are split by category,
+// places by top-level region. Served at /browse/<group>/; groups with no
+// pages have no page. The landing page links here.
+import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
+import { getCollection } from 'astro:content';
+import { GROUPS, groupSections, hrefOf, regionLabels } from '../../site/catalog.mjs';
+import { slugify } from '../../lib/model.mjs';
+
+export async function getStaticPaths() {
+	const entries = await getCollection('docs');
+	return GROUPS.map((group) => ({ params: { group: group.id }, props: { group, sections: groupSections(group, entries) } })).filter(
+		(p) => p.props.sections.length > 0,
+	);
+}
+
+const { group, sections } = Astro.props;
+const withIds = sections.map((s) => ({ ...s, id: s.heading ? slugify(s.heading) : null }));
+const headings = withIds.filter((s) => s.id).map((s) => ({ depth: 2, slug: s.id, text: s.heading }));
+const where = (entry) => regionLabels(entry.data.region).slice(1).join(' › ');
+---
+
+<StarlightPage frontmatter={{ title: group.label, description: group.blurb }} headings={headings}>
+	{
+		withIds.map((section) => (
+			<>
+				{section.heading && <h2 id={section.id}>{section.heading}</h2>}
+				<ul class="portal-entries">
+					{section.entries.map((entry) => (
+						<li>
+							<a href={hrefOf(entry)}>{entry.data.title}</a>
+							{group.id === 'places' && where(entry) && <span class="portal-entry-where"> ({where(entry)})</span>}
+							{entry.data.description && <p>{entry.data.description}</p>}
+						</li>
+					))}
+				</ul>
+			</>
+		))
+	}
+</StarlightPage>

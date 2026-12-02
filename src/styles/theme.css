@@ -1,0 +1,165 @@
+/*
+ * The Iridia look (SPEC §6, M7): palette, typography, and Starlight's own
+ * chrome. Component styles are in portal.css.
+ *
+ * Iridian is the green-blue of the portal's name; brass is its second
+ * colour. Dark mode is ink and lamplight; light mode is parchment. Every
+ * text colour here meets WCAG AA (4.5:1) on the backgrounds it's used on.
+ * No web fonts: the stacks below use fonts already on the reader's device,
+ * so the site loads nothing from elsewhere.
+ */
+
+:root {
+	--portal-serif: 'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', 'URW Palladio L', P052, Georgia, serif;
+	--sl-font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', 'Noto Sans', Arial, sans-serif;
+
+	/* Dark mode (Starlight's default): ink. */
+	--sl-color-white: #ffffff;
+	--sl-color-gray-1: #e9eef0;
+	--sl-color-gray-2: #c8d2d6;
+	--sl-color-gray-3: #93a3aa;
+	--sl-color-gray-4: #56666e;
+	--sl-color-gray-5: #2b3940;
+	--sl-color-gray-6: #19242a;
+	--sl-color-black: #10171b;
+
+	--sl-color-accent-low: #10393a;
+	--sl-color-accent: #3aa596;
+	--sl-color-accent-high: #a5e3d7;
+
+	--portal-brass: #d4a752;
+	--portal-brass-text: #e2bf7c;
+	--portal-card: #18252b;
+	--portal-card-hover: #1e2f36;
+	--portal-rule: #2f4249;
+	--portal-shadow: 0 1px 2px #0006, 0 4px 14px #0004;
+
+	/* Badge tones: text on a tinted fill. */
+	--portal-tone-accent-bg: #123f3d;
+	--portal-tone-accent-fg: #a5e3d7;
+	--portal-tone-green-bg: #1f3a1c;
+	--portal-tone-green-fg: #b9e0a5;
+	--portal-tone-red-bg: #46202a;
+	--portal-tone-red-fg: #f3b8c4;
+	--portal-tone-gold-bg: #3f3115;
+	--portal-tone-gold-fg: #ecd29c;
+	--portal-tone-blue-bg: #1c3047;
+	--portal-tone-blue-fg: #b5d3f2;
+	--portal-tone-purple-bg: #33244a;
+	--portal-tone-purple-fg: #d8c3f2;
+	--portal-tone-neutral-bg: #26343b;
+	--portal-tone-neutral-fg: #d3dcdf;
+}
+
+:root[data-theme='light'] {
+	/* Light mode: parchment. */
+	--sl-color-white: #1b1813;
+	--sl-color-gray-1: #29251d;
+	--sl-color-gray-2: #3a352b;
+	--sl-color-gray-3: #5a5344;
+	--sl-color-gray-4: #857c69;
+	--sl-color-gray-5: #cdc4ae;
+	--sl-color-gray-6: #ebe4d2;
+	--sl-color-gray-7: #f4efe2;
+	--sl-color-black: #fbf8f0;
+
+	--sl-color-accent-low: #cdebe3;
+	--sl-color-accent: #1b6e60;
+	--sl-color-accent-high: #0f4a40;
+
+	--portal-brass: #9a6a1c;
+	--portal-brass-text: #805510;
+	--portal-card: #fffdf7;
+	--portal-card-hover: #f4efe2;
+	--portal-rule: #ddd3bd;
+	--portal-shadow: 0 1px 2px #3a2f1a14, 0 4px 14px #3a2f1a12;
+
+	--portal-tone-accent-bg: #d3ede6;
+	--portal-tone-accent-fg: #0f4a40;
+	--portal-tone-green-bg: #e1efd5;
+	--portal-tone-green-fg: #2d4f1b;
+	--portal-tone-red-bg: #f6dde2;
+	--portal-tone-red-fg: #7a1f33;
+	--portal-tone-gold-bg: #f3e6c7;
+	--portal-tone-gold-fg: #6a4708;
+	--portal-tone-blue-bg: #dce8f5;
+	--portal-tone-blue-fg: #1d4570;
+	--portal-tone-purple-bg: #e9def6;
+	--portal-tone-purple-fg: #4b2a78;
+	--portal-tone-neutral-bg: #ebe4d2;
+	--portal-tone-neutral-fg: #3a352b;
+}
+
+/* Starlight's chrome. */
+:root {
+	--sl-color-text-accent: var(--sl-color-accent-high);
+	--sl-color-bg-nav: var(--sl-color-gray-6);
+	--sl-color-bg-sidebar: var(--sl-color-gray-6);
+	--sl-color-hairline-light: var(--portal-rule);
+	--sl-color-hairline: var(--portal-rule);
+}
+:root[data-theme='light'] {
+	--sl-color-text-accent: var(--sl-color-accent);
+	--sl-color-bg-nav: var(--sl-color-gray-7);
+	--sl-color-bg-sidebar: var(--sl-color-gray-7);
+}
+
+body {
+	background:
+		radial-gradient(60rem 30rem at 100% -10rem, color-mix(in srgb, var(--sl-color-accent) 9%, transparent), transparent 70%),
+		var(--sl-color-bg);
+}
+
+header.header {
+	border-bottom: 1px solid var(--portal-rule);
+	box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--portal-brass) 35%, transparent);
+}
+
+/* Headings and reading text in a book face; UI stays in the system face. */
+h1#_top,
+.sl-markdown-content :is(h1, h2, h3, h4, h5),
+.portal-section-heading,
+.portal-backlinks h2 {
+	font-family: var(--portal-serif);
+	font-weight: 600;
+	letter-spacing: 0.005em;
+}
+h1#_top {
+	font-size: clamp(2rem, 1.4rem + 2.4vw, 2.75rem);
+	line-height: 1.1;
+}
+.sl-markdown-content {
+	font-family: var(--portal-serif);
+	font-size: 1.0625rem;
+	overflow-wrap: break-word;
+}
+/* The rule under an H2 spans the column (Starlight wraps headings for their anchor links). */
+.sl-markdown-content :is(.sl-heading-wrapper.level-h2, > h2) {
+	padding-bottom: 0.25rem;
+	border-bottom: 1px solid var(--portal-rule);
+}
+.sl-markdown-content :is(code, pre, kbd) {
+	font-family: var(--__sl-font-mono);
+}
+.sl-markdown-content a,
+.portal-backlinks a,
+.portal-entries a {
+	text-underline-offset: 0.18em;
+	text-decoration-thickness: 1px;
+}
+.sl-markdown-content hr {
+	border: 0;
+	height: 1px;
+	background: linear-gradient(90deg, transparent, var(--portal-brass), transparent);
+}
+
+/* Starlight's sidebar: the current page gets the brass rule. */
+nav.sidebar a[aria-current='page'] {
+	box-shadow: inset 3px 0 0 var(--portal-brass);
+}
+
+/* Focus that's easy to see on both themes. */
+:is(a, button, input, summary):focus-visible {
+	outline: 2px solid var(--portal-brass);
+	outline-offset: 2px;
+}

@@ -22,12 +22,21 @@ async function run(main) {
 	}
 }
 
+const HASH = '0123456789abcdef'.repeat(2);
+
 test('rendered content passes when clean', async () => {
 	assert.equal(await run('<p>A <a href="/iridian-portal/people/a/">link</a> and <a href="#x">anchor</a>.</p>'), 'pass');
 	assert.equal(await run('<p><code dir="auto">x</code></p><ul class="contains-task-list"><li class="task-list-item"><input type="checkbox" disabled checked> done</li></ul>'), 'pass');
 	assert.equal(await run('<div class="sl-heading-wrapper level-h2"><h2 id="early-life">Early Life</h2><a class="sl-anchor-link" href="#early-life"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24"><path fill="currentcolor" d="M1 1"/></svg></span><span class="sr-only">Section titled “Early Life”</span></a></div>'), 'pass');
 	assert.equal(await run('<table><tr><td style="text-align:center">x</td></tr></table><span style="--0:#d6deeb;--1:#403f53">c</span>'), 'pass');
 	assert.equal(await run('<link rel="stylesheet" href="/iridian-portal/_astro/ec.w36nc.css"><script type="module" src="/iridian-portal/_astro/ec.0vx5m.js"></script><figure>code</figure>'), 'pass');
+	// An optimized image, as Astro writes it for a compiled Markdown image.
+	assert.equal(
+		await run(
+			`<p><img alt="Harrowgate" loading="lazy" decoding="async" sizes="(min-width: 800px) 800px, 100vw" data-astro-image="constrained" data-astro-image-pos="center" width="800" height="500" src="/iridian-portal/_astro/${HASH}.urng1XiC_1aWjiL.webp" srcset="/iridian-portal/_astro/${HASH}.urng1XiC_Z1yvPi9.webp 640w, /iridian-portal/_astro/${HASH}.urng1XiC_1aWjiL.webp 800w"></p>`,
+		),
+		'pass',
+	);
 });
 
 test('rendered content fails on comments, scripts, handlers, outside links, and leftovers', async () => {
@@ -52,7 +61,11 @@ test('rendered content fails on comments, scripts, handlers, outside links, and 
 		['<p>Para <!X hidden> end.</p>', 'raw markup'],
 		['<p>Text <![CDATA[X]]> end.</p>', 'raw markup'],
 		['<p><a href="/iridian-portal/a/" title="tip">x</a></p>', 'content attribute'],
-		['<img src="/iridian-portal/x.png">', 'content tag'],
+		['<img src="/iridian-portal/x.png">', 'image source'],
+		[`<img src="/iridian-portal/_astro/${HASH}.Ab_Cd.webp">`, 'image without alt'],
+		['<img alt="" src="/iridian-portal/_astro/harbor-map.Ab_Cd.webp">', 'image source'],
+		[`<img alt="" src="/iridian-portal/_astro/${HASH}.Ab_Cd.webp" srcset="/iridian-portal/_astro/${HASH}.Ab_Cd.webp 1x, /iridian-portal/_astro/harbor-map.Ab_Ef.webp 2x">`, 'image source'],
+		[`<img alt="" src="/iridian-portal/_astro/${HASH}.Ab_Cd.webp" loading="later">`, 'content attribute'],
 		['<table><tr><td><span class="sr-only">X</span></td></tr></table>', 'content class'],
 		['<span class="sl-hidden">X</span>', 'content class'],
 		['<input type="text" disabled>', 'content attribute'],

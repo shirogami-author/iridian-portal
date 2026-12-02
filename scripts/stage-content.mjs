@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 // Stage compiled pages from a checkout of the private content repo into
-// src/content/docs/, where Starlight's docs loader reads them (SPEC §5.2).
+// src/content/docs/, where Starlight's docs loader reads them (SPEC §5.2),
+// and its images into src/content/assets/, where the pages' relative image
+// paths point (SPEC §5.6). Astro optimizes the images at build time.
 //
 //   node scripts/stage-content.mjs <path-to-content-checkout>
 //
 // The target is replaced wholesale, so pages removed from the content repo
 // disappear from the build. Files are copied, never symlinked, and symlinks in
-// the source are refused. Only counts are printed, never file names.
+// the source are refused, and so is any asset that isn't a hash-named image
+// (`assets/images/<hash>.<ext>`). Only counts are printed, never file names.
 
 import { cp, lstat, mkdir, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
@@ -14,6 +17,8 @@ import { fileURLToPath } from 'node:url';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const target = path.join(repoRoot, 'src', 'content', 'docs');
+const assetsTarget = path.join(repoRoot, 'src', 'content', 'assets');
+const ASSET_FILE = /^[0-9a-f]{32}\.(?:png|jpg|webp)$/;
 
 function fail(message) {
 	console.error(`stage-content: ${message}`);
@@ -44,8 +49,26 @@ async function scan(dir) {
 await scan(source);
 if (pages === 0) fail('the content checkout has no pages');
 
+// Images: only `assets/images/<hash>.<ext>`, plus `.gitkeep` placeholders.
+const assetsSource = path.join(path.resolve(contentArg), 'assets');
+let images = 0;
+async function scanAssets(dir, rel) {
+	for (const entry of await readdir(dir, { withFileTypes: true })) {
+		const full = path.join(dir, entry.name);
+		if (entry.isSymbolicLink()) fail('symlinks are not allowed in the content tree');
+		if (entry.name === '.gitkeep' && entry.isFile()) continue;
+		if (entry.isDirectory() && rel === '' && entry.name === 'images') await scanAssets(full, 'images');
+		else if (entry.isFile() && rel === 'images' && ASSET_FILE.test(entry.name)) images += 1;
+		else fail('the content checkout has an asset that is not a hash-named image');
+	}
+}
+const hasAssets = (await lstat(assetsSource).catch(() => null))?.isDirectory() ?? false;
+if (hasAssets) await scanAssets(assetsSource, '');
+
 await rm(target, { recursive: true, force: true });
+await rm(assetsTarget, { recursive: true, force: true });
 await mkdir(path.dirname(target), { recursive: true });
 await cp(source, target, { recursive: true, verbatimSymlinks: true });
+if (hasAssets) await cp(assetsSource, assetsTarget, { recursive: true, verbatimSymlinks: true });
 
-console.log(`stage-content: staged ${pages} page(s)`);
+console.log(`stage-content: staged ${pages} page(s), ${images} image(s)`);

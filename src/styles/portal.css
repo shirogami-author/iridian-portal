@@ -1,0 +1,339 @@
+/*
+ * The portal's own components (SPEC §6, M7): the header title, title badges,
+ * portraits, the landing page, "Mentioned in", and the index lists. Colours
+ * come from theme.css. Every layout here collapses to one column below
+ * 40rem and works at 360px with no horizontal scroll.
+ */
+
+/* Header */
+.portal-site-title {
+	align-items: center;
+	gap: 0.6rem;
+	color: var(--sl-color-white);
+	text-decoration: none;
+	white-space: nowrap;
+	min-width: 0;
+}
+.portal-site-title .portal-emblem {
+	flex: none;
+	color: var(--sl-color-text-accent);
+}
+.portal-site-name {
+	font-family: var(--portal-serif);
+	font-size: var(--sl-text-h4);
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.portal-site-tagline {
+	display: none;
+	padding-left: 0.6rem;
+	border-left: 1px solid var(--portal-rule);
+	color: var(--sl-color-gray-3);
+	font-size: var(--sl-text-sm);
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+@media (min-width: 72rem) {
+	.portal-site-tagline {
+		display: inline;
+	}
+}
+
+/* Title badges and aliases */
+.portal-title-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem 1rem;
+	margin-top: 0.75rem;
+}
+.portal-badges {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.4rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.portal-badge {
+	display: inline-block;
+	padding: 0.15rem 0.6rem;
+	border-radius: 999px;
+	font-size: var(--sl-text-xs);
+	font-weight: 600;
+	letter-spacing: 0.03em;
+	line-height: 1.6;
+	background: var(--portal-tone-neutral-bg);
+	color: var(--portal-tone-neutral-fg);
+}
+.portal-badge--accent { background: var(--portal-tone-accent-bg); color: var(--portal-tone-accent-fg); }
+.portal-badge--green { background: var(--portal-tone-green-bg); color: var(--portal-tone-green-fg); }
+.portal-badge--red { background: var(--portal-tone-red-bg); color: var(--portal-tone-red-fg); }
+.portal-badge--gold { background: var(--portal-tone-gold-bg); color: var(--portal-tone-gold-fg); }
+.portal-badge--blue { background: var(--portal-tone-blue-bg); color: var(--portal-tone-blue-fg); }
+.portal-badge--purple { background: var(--portal-tone-purple-bg); color: var(--portal-tone-purple-fg); }
+.portal-aliases {
+	margin: 0;
+	color: var(--sl-color-gray-3);
+	font-size: var(--sl-text-sm);
+	font-style: italic;
+}
+.portal-alias {
+	color: var(--sl-color-gray-2);
+	font-style: normal;
+	font-weight: 600;
+}
+
+/* Images in pages. A page that opens with an image shows it as a portrait. */
+.sl-markdown-content img {
+	max-width: 100%;
+	height: auto;
+	border-radius: 0.4rem;
+	box-shadow: var(--portal-shadow);
+}
+.sl-markdown-content > p:first-child:has(> img:only-child) {
+	margin: 0 auto 1.5rem;
+	max-width: 18rem;
+}
+.sl-markdown-content > p:first-child:has(> img:only-child) img {
+	display: block;
+	width: 100%;
+	border: 3px solid var(--portal-card);
+	outline: 1px solid var(--portal-brass);
+}
+@media (min-width: 40rem) {
+	.sl-markdown-content > p:first-child:has(> img:only-child) {
+		float: right;
+		width: min(40%, 16rem);
+		margin: 0.25rem 0 1rem 1.5rem;
+	}
+	/* The first heading sits beside the portrait, not below it. */
+	.sl-markdown-content > p:first-child:has(> img:only-child) + :is(h2, h3, .sl-heading-wrapper) {
+		margin-top: 0;
+	}
+	/* Asides and tables start below a floated portrait. */
+	.sl-markdown-content > :is(.starlight-aside, table, pre, .expressive-code) {
+		clear: both;
+	}
+}
+.sl-markdown-content::after {
+	content: '';
+	display: block;
+	clear: both;
+}
+
+/* Sections the portal adds around the content */
+.portal-section-heading {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0.25rem 0.75rem;
+	margin: 2.5rem 0 1rem;
+	font-size: var(--sl-text-h3);
+	color: var(--sl-color-white);
+}
+.portal-section-heading a {
+	color: inherit;
+	text-decoration-color: var(--portal-brass);
+	text-underline-offset: 0.2em;
+}
+.portal-section-note,
+.portal-kicker {
+	font-family: var(--sl-font);
+	font-size: var(--sl-text-xs);
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--portal-brass-text);
+}
+.portal-latest .portal-section-heading {
+	margin-top: 0.5rem;
+}
+
+/* Cards and tiles share one look. */
+.portal-latest-card,
+.portal-hero-card,
+.portal-tile {
+	display: flex;
+	flex-direction: column;
+	gap: 0.3rem;
+	height: 100%;
+	padding: 1rem 1.1rem;
+	border: 1px solid var(--portal-rule);
+	border-radius: 0.6rem;
+	background: var(--portal-card);
+	box-shadow: var(--portal-shadow);
+	color: var(--sl-color-gray-2);
+	text-decoration: none;
+	transition: background-color 0.15s, border-color 0.15s;
+}
+:is(.portal-latest-card, .portal-hero-card, .portal-tile):hover {
+	background: var(--portal-card-hover);
+	border-color: var(--portal-brass);
+}
+
+.portal-latest-grid,
+.portal-hero-grid,
+.portal-tile-grid {
+	display: grid;
+	gap: 1rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.portal-latest-grid {
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+}
+.portal-latest-title {
+	font-family: var(--portal-serif);
+	font-size: var(--sl-text-xl);
+	font-weight: 600;
+	color: var(--sl-color-white);
+}
+.portal-latest-summary {
+	font-size: var(--sl-text-sm);
+	line-height: 1.5;
+}
+
+.portal-hero-grid {
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr));
+}
+.portal-hero-card {
+	align-items: center;
+	padding: 0.75rem;
+	text-align: center;
+}
+.portal-hero-portrait {
+	display: block;
+	width: 100%;
+	aspect-ratio: 4 / 5;
+	height: auto;
+	object-fit: cover;
+	object-position: top;
+	border-radius: 0.4rem;
+	background: var(--portal-tone-accent-bg);
+}
+.portal-monogram {
+	display: grid;
+	place-items: center;
+	font-family: var(--portal-serif);
+	font-size: 3rem;
+	font-weight: 600;
+	color: var(--portal-tone-accent-fg);
+}
+.portal-hero-name {
+	font-family: var(--portal-serif);
+	font-size: var(--sl-text-lg);
+	font-weight: 600;
+	color: var(--sl-color-white);
+	overflow-wrap: anywhere;
+}
+
+.portal-tile-grid {
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr));
+}
+.portal-tile-label {
+	font-family: var(--portal-serif);
+	font-size: var(--sl-text-lg);
+	font-weight: 600;
+	color: var(--sl-color-white);
+}
+.portal-tile-count {
+	font-size: var(--sl-text-xs);
+	font-weight: 600;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+	color: var(--portal-brass-text);
+}
+.portal-tile-blurb {
+	font-size: var(--sl-text-sm);
+	line-height: 1.45;
+}
+
+.portal-recent-list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	border-top: 1px solid var(--portal-rule);
+}
+.portal-recent-list li {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: space-between;
+	gap: 0.25rem 1rem;
+	padding: 0.55rem 0;
+	border-bottom: 1px solid var(--portal-rule);
+}
+.portal-recent-list a {
+	font-weight: 600;
+	color: var(--sl-color-text-accent);
+}
+.portal-recent-meta {
+	color: var(--sl-color-gray-3);
+	font-size: var(--sl-text-sm);
+}
+
+/* "Mentioned in" */
+.portal-backlinks {
+	margin-top: 3rem;
+	padding: 1.25rem 1.25rem 0.5rem;
+	border: 1px solid var(--portal-rule);
+	border-top: 3px solid var(--portal-brass);
+	border-radius: 0.6rem;
+	background: var(--portal-card);
+}
+.portal-backlinks h2 {
+	margin: 0 0 0.75rem;
+	font-size: var(--sl-text-h4);
+	color: var(--sl-color-white);
+}
+.portal-backlinks h3 {
+	margin: 0 0 0.4rem;
+	font-size: var(--sl-text-xs);
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--portal-brass-text);
+}
+.portal-backlinks-group {
+	margin-bottom: 0.9rem;
+}
+.portal-backlinks ul {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.35rem 1.25rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.portal-backlinks a {
+	color: var(--sl-color-text-accent);
+}
+
+/* Browse and session index lists */
+.sl-markdown-content .portal-entries,
+.sl-markdown-content .session-index {
+	padding-left: 0;
+	list-style: none;
+}
+.sl-markdown-content .portal-entries > li,
+.sl-markdown-content .session-index > li {
+	margin: 0;
+	padding: 0.7rem 0;
+	border-bottom: 1px solid var(--portal-rule);
+}
+.sl-markdown-content :is(.portal-entries, .session-index) > li > a {
+	font-weight: 600;
+}
+.sl-markdown-content :is(.portal-entries, .session-index) > li > p {
+	margin: 0.2rem 0 0;
+	color: var(--sl-color-gray-3);
+	font-size: var(--sl-text-sm);
+	font-family: var(--sl-font);
+	line-height: 1.5;
+}
+.sl-markdown-content .portal-entry-where {
+	color: var(--sl-color-gray-3);
+	font-size: var(--sl-text-sm);
+}

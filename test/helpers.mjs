@@ -1,17 +1,30 @@
 // Shared helpers for the unit tests. Not a test file itself.
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readSources } from '../scripts/compile.mjs';
+import { buildImageIndex, imageResolver } from '../scripts/lib/images.mjs';
 import { loadRegistry } from '../scripts/lib/names.mjs';
+import { parsePolicy } from '../scripts/lib/policy.mjs';
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 export const fixtures = path.join(root, 'test', 'fixtures');
 const json = async (...p) => JSON.parse(await readFile(path.join(fixtures, ...p), 'utf8'));
 
+/** The fixture world's image index: its `images/` folder, with `policy.md`'s image rulings. */
+export async function worldImages() {
+	const dir = path.join(fixtures, 'world', 'images');
+	const files = (await readdir(dir, { recursive: true, withFileTypes: true }))
+		.filter((e) => e.isFile())
+		.map((e) => ({ rel: path.relative(dir, path.join(e.parentPath, e.name)).split(path.sep).join('/') }));
+	const rulings = parsePolicy(await readFile(path.join(fixtures, 'world', 'policy.md'), 'utf8')).images;
+	return buildImageIndex({ root: dir, files, rulings });
+}
+
 /** The invented fixture world, loaded. */
 export async function loadWorld() {
 	return {
+		images: imageResolver(await worldImages()),
 		sources: await readSources(path.join(fixtures, 'world', 'sources')),
 		manifest: await json('world', 'manifest.json'),
 		registry: loadRegistry(await json('world', 'registry.json')),

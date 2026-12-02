@@ -1,0 +1,41 @@
+---
+// "Mentioned in" (SPEC §5.2, M7): the pages whose compiled links point here,
+// sessions first, in play order, then other pages by title.
+import { catalog, hrefOf } from '../site/catalog.mjs';
+
+const { id } = Astro.props;
+const { byId, mentionsOf } = await catalog();
+const { sessions, pages } = byId.has(id) ? mentionsOf(id) : { sessions: [], pages: [] };
+---
+
+{
+	sessions.length + pages.length > 0 && (
+		<section class="portal-backlinks" aria-labelledby="portal-mentioned-in">
+			<h2 id="portal-mentioned-in">Mentioned in</h2>
+			{sessions.length > 0 && (
+				<div class="portal-backlinks-group">
+					<h3>Sessions</h3>
+					<ul>
+						{sessions.map((e) => (
+							<li>
+								<a href={hrefOf(e)}>{e.data.title}</a>
+							</li>
+						))}
+					</ul>
+				</div>
+			)}
+			{pages.length > 0 && (
+				<div class="portal-backlinks-group">
+					<h3>Pages</h3>
+					<ul>
+						{pages.map((e) => (
+							<li>
+								<a href={hrefOf(e)}>{e.data.title}</a>
+							</li>
+						))}
+					</ul>
+				</div>
+			)}
+		</section>
+	)
+}

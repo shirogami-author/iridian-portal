@@ -58,6 +58,9 @@ export default defineConfig({
 	site: 'https://shirogami-author.github.io',
 	base: BASE,
 	trailingSlash: 'ignore',
+	// Images (SPEC §5.6): Astro re-encodes each one as WebP at several widths,
+	// under a hashed name in _astro/, and pages get a srcset.
+	image: { layout: 'constrained', responsiveStyles: true },
 	integrations: [
 		contentGuard(),
 		noSitemap,
@@ -73,6 +76,13 @@ export default defineConfig({
 			sidebar,
 			pagination: false,
 			routeMiddleware: './src/route-middleware.mjs',
+			// The Iridia look (SPEC §6, M7).
+			customCss: ['./src/styles/theme.css', './src/styles/portal.css'],
+			components: {
+				SiteTitle: './src/components/SiteTitle.astro',
+				PageTitle: './src/components/PageTitle.astro',
+				MarkdownContent: './src/components/MarkdownContent.astro',
+			},
 		}),
 	],
 });

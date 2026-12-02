@@ -6,6 +6,8 @@ category: "hero"
 campaign: "main"
 ---
 
+![[wren-sketch-0417.png]]
+
 ## Overview
 
 Wren Ashdown is a half-elf cartographer with ink-stained fingers and a habit of

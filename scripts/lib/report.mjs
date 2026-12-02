@@ -87,6 +87,10 @@ export function renderReport(r) {
 		if (slugs.length) out.push(`- ${label}: ${slugs.map((s) => `[${esc(s)}](${pageUrl(s)})`).join(', ')}`);
 	}
 	if (c.removed.length) out.push(`- Removed: ${c.removed.map((s) => `\`${esc(s)}\``).join(', ')}`);
+	if (r.images) {
+		const held = (r.images.index?.held ?? 0) + (r.images.index?.['too-large'] ?? 0) + (r.images.index?.unreadable ?? 0);
+		out.push(`- Images on pages: ${r.images.used} (${r.images.written} written, ${r.images.removed} removed). In the vault: ${r.images.index?.publish ?? 0} publishable if embedded, ${held} held (battle maps, \`image\` rulings, or unreadable).`);
+	}
 
 	const notes = r.notes ?? {};
 	const moved = [

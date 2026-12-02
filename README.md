@@ -124,13 +124,13 @@ npm test                                     # unit tests
 npm run build:fixture                        # build the site from the fixture world
 npm run check:site && npm run test:site      # privacy check and site tests
 
-npm run stage -- ../iridian-portal-content   # copy docs/ into src/content/docs/
+npm run stage -- ../iridian-portal-content   # copy docs/ and assets/ into src/content/
 npm run dev                                  # http://localhost:4321/iridian-portal/
 npm run build && npm run check:site          # production build + privacy check
 ```
 
-`src/content/docs/` and `_fixture/` are git-ignored. Never commit staged
-content here.
+`src/content/docs/`, `src/content/assets/`, and `_fixture/` are git-ignored.
+Never commit staged content here.
 
 ## Publishing pages
 
@@ -347,7 +347,14 @@ flags when run without them.
   private state repo. `scripts/compile.mjs` turns them into
   **compiled pages**: links resolved to site URLs (or plain text, so a hidden
   name is never printed), Obsidian callouts turned into Starlight asides, and
-  embeds stripped.
+  image embeds turned into images (other embeds are stripped).
+- **Images** (`scripts/lib/images.mjs`, SPEC §5.6) are published only when a
+  published page embeds them. Images in `DM Notes/` never are, and battle
+  maps are held unless an `image <file>: publish` ruling names them. The
+  compiler writes each image to the content repo's `assets/images/` under a
+  hash of its contents, resized and without metadata, with the page title as
+  its alt text, so no original file name reaches the site. Astro optimizes
+  it again at build time. A page's opening image is shown as its portrait.
 - `scripts/check.mjs` runs the deterministic checks (SPEC §5.9) on compiled
   pages: schema, structure, links, and the registry; and, after the
   generator has exited, the hidden-name and real-name checks. Any failure
@@ -356,8 +363,11 @@ flags when run without them.
 - The **content guard** (`src/integrations/content-guard.mjs`) runs at the
   start of every build. It fails the build if a page is MDX, has frontmatter
   outside the portal schema, sits in the wrong folder, or contains a raw
-  `[[`, a `[!secret]`, another DM-only marker, raw HTML, or an external link.
-  It logs counts only.
+  `[[`, a `[!secret]`, another DM-only marker, raw HTML, or an external link,
+  or if `assets/` holds anything but hash-named images. It logs counts only.
+- `scripts/check-site.mjs` checks the built HTML: the noindex tag, no
+  sitemap, content limited to what Markdown and Starlight produce, images
+  only from hash-named files with alt text, and the performance budget.
 - [`ci.yml`](.github/workflows/ci.yml) runs the unit tests, proves the guard
   fails a bad build, and builds and tests the fixture site. It holds no
   secrets.
@@ -375,6 +385,18 @@ flags when run without them.
   `main`.
 - Actions logs are kept for 14 days.
 
+## The site
+
+Starlight, with the portal's own look (SPEC §5.2): the theme in
+`src/styles/` (palette, typography, light and dark modes, no web fonts),
+and component overrides in `src/components/`: the header title, badges
+under each page title, and the page body, which adds "Mentioned in"
+(backlinks from the compiled links) and, on the landing page, the latest
+sessions, each party with portraits, browse links, and recently updated
+pages. Browse pages are at `/browse/<group>/`. All of it is computed from
+the compiled pages (`src/site/catalog.mjs`), so it shows nothing the pages
+don't.
+
 ## Status
 
 Milestones **M1** (live skeleton, hardened), **M2** (content model,
@@ -386,6 +408,7 @@ done.
 At M5's close (2026-12-02) the DM moved publishing to the interactive
 `/portal-page` sessions in the vault; the CI sync stays, on manual dispatch
 and in PR mode. **M6** (the auditor and automatic publishing) is deferred
-until unattended publishing returns. **M7** (the Iridia look) is next, while
-the DM works through the backlog. See [`STATUS.md`](STATUS.md) for progress
+until unattended publishing returns. **M7** (the Iridia look) is built and
+live (2026-12-02), and waits on the DM's approval of the design; the DM is
+working through the backlog alongside it. See [`STATUS.md`](STATUS.md) for progress
 and findings, and [`SPEC.md`](SPEC.md) §6 for the plan.

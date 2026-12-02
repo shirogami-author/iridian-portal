@@ -1,0 +1,24 @@
+---
+// The page body (overrides Starlight's MarkdownContent). It renders the
+// compiled Markdown as Starlight does, then:
+//
+// - on the landing page, the sections around The Story So Far (Landing);
+// - on every other page, "Mentioned in": the pages that link here.
+//
+// The extra sections sit outside `.sl-markdown-content`, so check-site's
+// content allowlist still covers exactly the compiled Markdown. No scoped
+// styles here: they would put attributes on that element. Styles are in
+// src/styles/portal.css.
+import Default from '@astrojs/starlight/components/MarkdownContent.astro';
+import { INDEX_SLUG } from '../lib/model.mjs';
+import Backlinks from './Backlinks.astro';
+import Landing from './Landing.astro';
+
+const { entry } = Astro.locals.starlightRoute;
+// Starlight gives the landing page an empty id; the collection calls it `index`.
+const isLanding = entry.id === '' || entry.id === INDEX_SLUG;
+---
+
+{isLanding && <Landing part="top" />}
+<Default><slot /></Default>
+{isLanding ? <Landing part="bottom" /> : <Backlinks id={entry.id} />}

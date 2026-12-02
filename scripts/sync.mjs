@@ -56,6 +56,7 @@ import { AUDITOR_MINUTES, Meter, TIME_CAP_MINUTES, estimate, parseBudget, planBu
 import { ClaudeError, SIMULATE, UsageLimitError, authSpike, stubAuditor, stubGenerator } from './lib/claude.mjs';
 import { MAX_ATTEMPTS, claudeGenerator, handoutSource, partySource, slugFor, withHandouts } from './lib/generator.mjs';
 import { commitAll, deleteRemoteBranch, deletedBySync, forcePushBranch, git, hasRef, head, isAncestor, isRepo, pagesAt, push, slugsAt, treeOf } from './lib/git.mjs';
+import { buildImageIndex, imageResolver, writeAssets } from './lib/images.mjs';
 import { backstorySeed, hygieneList, hygieneMarkdown, hygieneScan } from './lib/hygiene.mjs';
 import { loadRegistry } from './lib/names.mjs';
 import { isPartyLine, parsePolicy, rulingsFor } from './lib/policy.mjs';
@@ -74,6 +75,8 @@ export const GENERATORS = ['claude', 'stub'];
 export const RUN_VERSION = 2;
 /** PR mode's rolling content branch (SPEC §5.12). */
 export const PR_BRANCH = 'sync/pending';
+/** What the sync writes in the content repo: compiled pages and their images. */
+export const CONTENT_DIRS = ['docs', 'assets'];
 
 /** A hash of the published sources ({ note: text }), to notice hand edits between runs. */
 export const sourcesHash = (published) => sha256(Object.keys(published).sort().map((note) => `${note}\u0000${published[note]}`).join('\u0001'));
@@ -579,7 +582,7 @@ export async function generate(run, { generator, work, bin, deny, persist = asyn
  * anything else, or a reverted page that fails again, is dropped and stops
  * being a link target.
  */
-export function compileAndCheck({ published, manifest, registry, previous, today, vaultNames, vaultFolders, hidden, realNames, noteTitles = [], datesFrom = new Map() }) {
+export function compileAndCheck({ published, manifest, registry, previous, today, vaultNames, vaultFolders, hidden, realNames, noteTitles = [], datesFrom = new Map(), images = null }) {
 	const exclude = new Set();
 	const drop = new Set();
 	const heldIssues = new Map();
@@ -588,10 +591,10 @@ export function compileAndCheck({ published, manifest, registry, previous, today
 	for (let round = 0; round < 50; round += 1) {
 		const view = { ...manifest };
 		for (const note of drop) view[note] = { ...view[note], status: 'held' };
-		const compiled = compileSources({ sources: sources.filter((s) => !drop.has(s.note)), manifest: view, registry, previous, today, exclude, noteTitles, datesFrom });
+		const compiled = compileSources({ sources: sources.filter((s) => !drop.has(s.note)), manifest: view, registry, previous, today, exclude, noteTitles, datesFrom, images });
 		for (const failure of compiled.failures) heldIssues.set(failure.note, failure.issues);
 		warnings = new Map();
-		const results = checkPages({ pages: compiled.pages, manifest: view, registry, vaultNames, vaultFolders, mode: 'full', hidden, realNames, warnings });
+		const results = checkPages({ pages: compiled.pages, manifest: view, registry, vaultNames, vaultFolders, mode: 'full', hidden, realNames, warnings, images });
 		let changed = false;
 		for (const page of compiled.pages) {
 			const issues = results.get(page.note);
@@ -658,12 +661,16 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 	if (run.vaultSha && isRepo(raw) && head(raw) !== run.vaultSha) throw new SyncError('vault-sha-mismatch');
 	const done = finalizeRegistry({ registry: run.registryBuilt, vault, handouts: run.handouts ?? [] });
 	const registry = loadRegistry(done.registry);
+	// Images (SPEC §5.6): indexed from the raw vault, with the Policy's
+	// `image` rulings (note frontmatter included, merged by readVault).
+	const imageIndex = await buildImageIndex({ root: raw, files: vault.files, rulings: parsePolicy(vault.notes.find((n) => n.cls === 'policy')?.text ?? '').images });
+	const images = imageResolver(imageIndex);
 	const previous = await readCompiled(content);
 	// PR mode: pages already waiting in the open PR keep their dates there.
 	const datesFrom = run.mode === 'pr' && isRepo(content) && hasRef(content, `refs/remotes/origin/${PR_BRANCH}`) ? pagesAt(content, `refs/remotes/origin/${PR_BRANCH}`) : new Map();
 	const noteTitles = Object.keys(run.noteInfo);
 	applyParty(run);
-	const common = { registry, previous, today: run.date, vaultNames: done.vaultEntries, vaultFolders: done.vaultFolders, hidden: done.hidden, realNames: done.realNames, noteTitles };
+	const common = { registry, previous, today: run.date, vaultNames: done.vaultEntries, vaultFolders: done.vaultFolders, hidden: done.hidden, realNames: done.realNames, noteTitles, images };
 
 	// 6–7 for pending sources: a pending page that fails the checks is held,
 	// and never reaches the auditor.
@@ -681,8 +688,8 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 			candidates[note] = run.pending[note].text;
 		}
 		const sources = Object.entries(candidates).map(([note, text]) => ({ note, text }));
-		const compiled = compileSources({ sources, manifest: view, registry, previous, today: run.date, noteTitles });
-		const results = checkPages({ pages: compiled.pages, manifest: view, registry, vaultNames: done.vaultEntries, vaultFolders: done.vaultFolders, mode: 'full', hidden: done.hidden, realNames: done.realNames });
+		const compiled = compileSources({ sources, manifest: view, registry, previous, today: run.date, noteTitles, images });
+		const results = checkPages({ pages: compiled.pages, manifest: view, registry, vaultNames: done.vaultEntries, vaultFolders: done.vaultFolders, mode: 'full', hidden: done.hidden, realNames: done.realNames, images });
 		for (const failure of compiled.failures) results.set(failure.note, [...(results.get(failure.note) ?? []), ...failure.issues]);
 		for (const note of Object.keys(run.pending)) {
 			const issues = results.get(note) ?? [];
@@ -770,9 +777,11 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 	if (run.mode === 'off') {
 		tree = path.join(work, 'preview');
 		await mkdir(path.join(tree, 'docs'), { recursive: true });
-		if (await exists(path.join(content, 'docs'))) await cp(path.join(content, 'docs'), path.join(tree, 'docs'), { recursive: true });
+		for (const dir of CONTENT_DIRS) if (await exists(path.join(content, dir))) await cp(path.join(content, dir), path.join(tree, dir), { recursive: true });
 	}
 	await writeContent(tree, final.pages, previous);
+	const assets = await writeAssets(tree, final.pages, { images, root: raw });
+	run.images = { ...assets, index: images.counts() };
 
 	let preflightOk = true;
 	if (preflight) {
@@ -791,6 +800,7 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 		await writeJson(path.join(work, 'real-names.json'), { names: done.realNames });
 		await writeJson(path.join(work, 'vault-names.json'), { names: done.vaultNames });
 		await writeJson(path.join(work, 'vault-folders.json'), { folders: done.vaultFolders });
+		await writeJson(path.join(work, 'images.json'), imageIndex);
 		await writeFile(path.join(work, 'review.md'), reviewMarkdown({ hidden: done.hidden, candidates: run.registryBuilt.candidates, counts: done.counts }));
 		await writeFile(path.join(work, 'hygiene.md'), hygieneFile(await readSanitizedNotes(run.sanitizedDir), { vault, run }));
 	}
@@ -808,9 +818,9 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 		contentOk = false;
 		run.problems.push('The preflight build failed, so content was not pushed.');
 		execFileSync('git', ['-C', content, 'checkout', '--quiet', '--', '.'], { stdio: 'ignore' });
-		execFileSync('git', ['-C', content, 'clean', '--quiet', '-fd', '--', 'docs'], { stdio: 'ignore' });
+		execFileSync('git', ['-C', content, 'clean', '--quiet', '-fd', '--', ...CONTENT_DIRS], { stdio: 'ignore' });
 	} else if (run.mode === 'direct') {
-		if (commitAll(content, message, { runId: run.id, paths: ['docs'] })) {
+		if (commitAll(content, message, { runId: run.id, paths: CONTENT_DIRS })) {
 			run.pushed.content = push(content);
 			if (!run.pushed.content) {
 				contentOk = false;
@@ -828,7 +838,7 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 		const trailers = reportUrl ? [[REPORT_TRAILER, reportUrl]] : [];
 		git(content, ['switch', '--quiet', '-C', PR_BRANCH]);
 		try {
-			if (!commitAll(content, message, { runId: run.id, paths: ['docs'], trailers })) {
+			if (!commitAll(content, message, { runId: run.id, paths: CONTENT_DIRS, trailers })) {
 				// Nothing differs from main: the PR, if any, has nothing left to merge.
 				if (hasRef(content, remote)) {
 					run.pushed.pr = deleteRemoteBranch(content, PR_BRANCH) ? 'closed (nothing left to merge)' : 'stale (could not delete the branch)';
@@ -977,6 +987,7 @@ export function reportData(run) {
 		error: run.error ?? null,
 		warnings,
 		content: run.content,
+		images: run.images ?? null,
 		pushed: run.pushed,
 		notes: run.notes,
 		held: markAwaitingPolicy(run.held, run.queue),
@@ -1004,6 +1015,7 @@ export function countsLine(run) {
 	const c = run.content ?? { added: [], updated: [], removed: [] };
 	return [
 		`pages: ${run.compiledPages ?? 0} compiled, ${c.added.length} added, ${c.updated.length} updated, ${c.removed.length} removed`,
+		run.images ? `images: ${run.images.used} on pages, ${run.images.written} written, ${run.images.removed} removed` : null,
 		`held: ${run.held.length} open (${run.checkFailures?.length ?? 0} from checks)`,
 		`queue: ${Object.keys(run.queue).length} (${run.actionable.filter((n) => Object.hasOwn(run.queue, n)).length} for the generator)`,
 		`generated ${run.generated.length}, audited ${run.audited.length} (${run.auditedCarried} carried over), pending ${Object.keys(run.pending).length}`,

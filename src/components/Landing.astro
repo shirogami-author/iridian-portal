@@ -1,0 +1,115 @@
+---
+// The landing page's own sections (SPEC §6, M7), around The Story So Far
+// (the compiled landing page itself, from Where Things Stand):
+//
+// - top: the latest session of each campaign;
+// - bottom: each campaign's party, with portraits; quick links to every
+//   browse group and session index; and the recently updated pages.
+//
+// Built from the compiled pages' frontmatter and bodies, so it shows nothing
+// the pages don't.
+import { Image } from 'astro:assets';
+import { slugToHref } from '../lib/model.mjs';
+import { CATEGORY, catalog, formatDate, hrefOf, portraitOf, sortKey } from '../site/catalog.mjs';
+
+const { part } = Astro.props;
+const site = await catalog();
+const latest = site.latestSessions();
+const parties = site.parties();
+const groups = site.groups();
+const recent = site.recentlyUpdated(8);
+const monogram = (title) => sortKey(title).trim().charAt(0).toUpperCase() || '?';
+---
+
+{
+	part === 'top' && latest.length > 0 && (
+		<section class="portal-latest" aria-labelledby="portal-latest-heading">
+			<h2 id="portal-latest-heading" class="portal-section-heading">Latest sessions</h2>
+			<div class="portal-latest-grid">
+				{latest.map(({ campaign, entry }) => (
+					<a class="portal-latest-card" href={hrefOf(entry)}>
+						<span class="portal-kicker">{campaign.label}</span>
+						<span class="portal-latest-title">{entry.data.title}</span>
+						{entry.data.summary && <span class="portal-latest-summary">{entry.data.summary}</span>}
+					</a>
+				))}
+			</div>
+		</section>
+	)
+}
+
+{
+	part === 'bottom' && (
+		<>
+			{parties.map(({ campaign, party, heroes }) => (
+				<section class="portal-party" aria-labelledby={`portal-party-${campaign.id}`}>
+					<h2 id={`portal-party-${campaign.id}`} class="portal-section-heading">
+						{party ? <a href={hrefOf(party)}>{party.data.title}</a> : campaign.partyLabel}
+						{(party?.data.title ?? campaign.partyLabel) !== campaign.label && <span class="portal-section-note">{campaign.label}</span>}
+					</h2>
+					{heroes.length > 0 && (
+						<ul class="portal-hero-grid">
+							{heroes.map((hero) => {
+								const portrait = portraitOf(hero);
+								return (
+									<li>
+										<a class="portal-hero-card" href={hrefOf(hero)}>
+											{portrait ? (
+												<Image class="portal-hero-portrait" src={portrait} alt="" width={240} height={300} fit="cover" position="top" />
+											) : (
+												<span class="portal-hero-portrait portal-monogram" aria-hidden="true">
+													{monogram(hero.data.title)}
+												</span>
+											)}
+											<span class="portal-hero-name">{hero.data.title}</span>
+										</a>
+									</li>
+								);
+							})}
+						</ul>
+					)}
+				</section>
+			))}
+
+			<section class="portal-browse" aria-labelledby="portal-browse-heading">
+				<h2 id="portal-browse-heading" class="portal-section-heading">Browse</h2>
+				<ul class="portal-tile-grid">
+					{groups.map((g) => (
+						<li>
+							<a class="portal-tile" href={slugToHref(`browse/${g.id}`)}>
+								<span class="portal-tile-label">{g.label}</span>
+								<span class="portal-tile-count">{g.count} {g.count === 1 ? 'page' : 'pages'}</span>
+								<span class="portal-tile-blurb">{g.blurb}</span>
+							</a>
+						</li>
+					))}
+					{latest.map(({ campaign, count }) => (
+						<li>
+							<a class="portal-tile" href={slugToHref(`sessions/${campaign.id}`)}>
+								<span class="portal-tile-label">{campaign.label}</span>
+								<span class="portal-tile-count">{count} {count === 1 ? 'session' : 'sessions'}</span>
+								<span class="portal-tile-blurb">Every session recap, in order.</span>
+							</a>
+						</li>
+					))}
+				</ul>
+			</section>
+
+			{recent.length > 0 && (
+				<section class="portal-recent" aria-labelledby="portal-recent-heading">
+					<h2 id="portal-recent-heading" class="portal-section-heading">Recently updated</h2>
+					<ol class="portal-recent-list">
+						{recent.map((e) => (
+							<li>
+								<a href={hrefOf(e)}>{e.data.title}</a>
+								<span class="portal-recent-meta">
+									{CATEGORY[e.data.category]?.label ?? 'Page'} · <time datetime={e.data.lastUpdated.toISOString().slice(0, 10)}>{formatDate(e.data.lastUpdated)}</time>
+								</span>
+							</li>
+						))}
+					</ol>
+				</section>
+			)}
+		</>
+	)
+}

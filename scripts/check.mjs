@@ -5,7 +5,7 @@
 //   node scripts/check.mjs --sources <dir> --manifest <file> \
 //     --registry <file> --vault-names <file> --vault-folders <file> \
 //     [--mode generator|full] [--hidden-names <file> --real-names <file>] \
-//     [--report <file>] [--verbose]
+//     [--images <file>] [--report <file>] [--verbose]
 //
 // The sources are compiled in memory (scripts/compile.mjs), then checked:
 //
@@ -17,6 +17,7 @@
 // | registry     | a title contains a hidden vault name and isn't registered for its note; an alias isn't registered for its note |
 // | hidden names | (full mode) a hidden-name entry appears as whole words on a non-recap page |
 // | real names   | (full mode) a real-name entry appears as whole, capitalized words on any page |
+// | images       | an image is held, missing, or ambiguous, or a page refers to an asset the image index doesn't publish |
 //
 // Warnings don't hold a page. They go to the report (and, from M6, the
 // auditor's evidence): capitalized proper-noun phrases on generated pages
@@ -37,7 +38,8 @@
 // vault-path check (empty in generator mode). Both are required (an empty
 // list is allowed), so neither check is skipped silently. Full mode also
 // requires `--hidden-names` (`{ names: [{ name, note }] }`) and
-// `--real-names` (`{ names: [...] }`).
+// `--real-names` (`{ names: [...] }`). `--images` is the private image index
+// (scripts/lib/images.mjs); without it, image embeds are stripped.
 //
 // Prints counts only, unless run with --verbose. The generator's check
 // (scripts/generator-check.mjs) prints details for its own pages; that
@@ -50,6 +52,7 @@ import { parseArgs } from 'node:util';
 import { BASE, INDEX_SLUG } from '../src/lib/model.mjs';
 import { checkCompiledPage } from '../src/lib/page-rules.mjs';
 import { collectHeadings, compileSources, quietErrors, readJson, readSources, todayUtc } from './compile.mjs';
+import { assetsIn, imageResolver } from './lib/images.mjs';
 import { loadRegistry, normalizeName } from './lib/names.mjs';
 
 export const MODES = ['generator', 'full'];
@@ -239,9 +242,11 @@ const headingIds = (body) => new Set(collectHeadings(body.split('\n')).values())
  *   list (required in full mode)
  * @param {string[]} [options.realNames]  the real-name list (required in full mode)
  * @param {Map<string, object[]>} [options.warnings]  filled with warnings per note
+ * @param {ReturnType<typeof imageResolver>} [options.images]  the image index;
+ *   without it, any image on a page fails (`images:unverified`)
  * @returns {Map<string, { code: string, detail: string }[]>} note → issues (every page has an entry)
  */
-export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders, mode = 'generator', hidden, realNames, warnings = new Map() }) {
+export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders, mode = 'generator', hidden, realNames, warnings = new Map(), images = null }) {
 	if (!MODES.includes(mode)) throw new Error(`unknown mode: ${mode}`);
 	if (!Array.isArray(vaultNames) || !Array.isArray(vaultFolders)) throw new Error('vaultNames and vaultFolders are required');
 	if (mode === 'full' && (!Array.isArray(hidden) || !Array.isArray(realNames))) throw new Error('full mode needs the hidden-name and real-name lists');
@@ -312,6 +317,16 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
 		}
 	}
 
+	// Images: every asset a page refers to is one the image index publishes,
+	// so an image held since the page was last compiled (a reverted page)
+	// takes the page down with it.
+	for (const page of pages) {
+		for (const asset of new Set(assetsIn(page.text))) {
+			if (!images) results.get(page.note).push({ code: 'images:unverified', detail: asset });
+			else if (!images.published(asset)) results.get(page.note).push({ code: 'images:missing', detail: asset });
+		}
+	}
+
 	// Registry: titles and aliases (SPEC §3.4), note by note. A name the
 	// party knows for one note doesn't make it known for another, so a title
 	// passes if it's registered for this page's note, or contains no hidden
@@ -379,10 +394,10 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
  * Compile sources in memory and check them. Returns every source's issues,
  * compile failures included: `{ results: Map(note → issues), pages }`.
  */
-export function checkSources({ sources, manifest, registry, vaultNames, vaultFolders, mode = 'generator', hidden, realNames, warnings, today = todayUtc() }) {
+export function checkSources({ sources, manifest, registry, vaultNames, vaultFolders, mode = 'generator', hidden, realNames, warnings, today = todayUtc(), images = null }) {
 	const noteTitles = vaultNames.filter((v) => v && typeof v === 'object' && v.name === v.note).map((v) => v.note);
-	const { pages, failures } = compileSources({ sources, manifest, registry, today, noteTitles });
-	const results = checkPages({ pages, manifest, registry, vaultNames, vaultFolders, mode, hidden, realNames, warnings });
+	const { pages, failures } = compileSources({ sources, manifest, registry, today, noteTitles, images });
+	const results = checkPages({ pages, manifest, registry, vaultNames, vaultFolders, mode, hidden, realNames, warnings, images });
 	for (const failure of failures) results.set(failure.note, [...(results.get(failure.note) ?? []), ...failure.issues]);
 	return { results, pages };
 }
@@ -406,13 +421,14 @@ async function main() {
 			mode: { type: 'string', default: 'generator' },
 			'hidden-names': { type: 'string' },
 			'real-names': { type: 'string' },
+			images: { type: 'string' },
 			report: { type: 'string' },
 			verbose: { type: 'boolean', default: false },
 		},
 	});
 	const required = ['sources', 'manifest', 'registry', 'vault-names', 'vault-folders', ...(values.mode === 'full' ? ['hidden-names', 'real-names'] : [])];
 	if (required.some((k) => !values[k]) || !MODES.includes(values.mode)) {
-		console.error('usage: check.mjs --sources <dir> --manifest <file> --registry <file> --vault-names <file> --vault-folders <file> [--mode generator|full] [--hidden-names <file> --real-names <file>] [--report <file>] [--verbose]');
+		console.error('usage: check.mjs --sources <dir> --manifest <file> --registry <file> --vault-names <file> --vault-folders <file> [--mode generator|full] [--hidden-names <file> --real-names <file>] [--images <file>] [--report <file>] [--verbose]');
 		process.exit(1);
 	}
 	const list = async (file) => {
@@ -429,6 +445,7 @@ async function main() {
 		vaultFolders: await list(values['vault-folders']),
 		mode: values.mode,
 		...(values.mode === 'full' ? { hidden: await list(values['hidden-names']), realNames: await list(values['real-names']) } : {}),
+		images: values.images ? imageResolver(await readJson(values.images)) : null,
 	});
 	const held = [...results].filter(([, issues]) => issues.length > 0);
 	if (values.report) {

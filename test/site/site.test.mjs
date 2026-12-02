@@ -178,3 +178,64 @@ test('the first "On this page" entry is the page title, not a second Overview', 
 	assert.match(toc, /href="#_top"[^>]*>\s*<span[^>]*>Captain Orla Venn<\/span>/);
 	assert.equal(text(toc).match(/\bOverview\b/g)?.length, 1);
 });
+
+// M7: the Iridia look.
+
+test('images: hash-named, optimized, with the page title as alt text; held and hidden ones absent', { skip }, async () => {
+	const imgs = (slug) => html(slug).then((p) => [...main(p).matchAll(/<img\b[^>]*>/g)].map((m) => m[0]));
+	const [portrait] = await imgs('party/main/wren-ashdown');
+	assert.match(portrait, /alt="Wren Ashdown"/);
+	assert.match(portrait, new RegExp(`src="${BASE}/_astro/[0-9a-f]{32}\\.[\\w-]+\\.webp"`));
+	// The 2000×2500 source was resized by the compiler: its longest side is 1600px.
+	assert.match(portrait, /width="1280" height="1600"/);
+	assert.equal((await imgs('places/saltglass-coast/harrowgate')).length, 1, 'the map published by an image ruling');
+	const built = (await readdir(path.join(dist, '_astro'))).filter((f) => /\.(?:webp|png|jpe?g)$/.test(f));
+	assert.ok(built.length > 0 && built.every((f) => /^[0-9a-f]{32}\./.test(f)), 'every built image is hash-named');
+	// Four images are published: three portraits and the ruled map. The
+	// battle map and the DM-folder image are never staged.
+	const staged = await readdir(path.join(root, 'src', 'content', 'assets', 'images'));
+	assert.equal(staged.length, 4);
+});
+
+test('page titles carry category, region, and campaign badges, and aliases', { skip }, async () => {
+	const meta = async (slug) => {
+		const page = await html(slug);
+		return text(page.slice(page.indexOf('<h1'), page.indexOf('sl-markdown-content')));
+	};
+	assert.match(await meta('people/captain-orla-venn'), /Captain Orla Venn Ally Also known as Orla Venn and Orla/);
+	assert.match(await meta('places/saltglass-coast/harrowgate/the-brass-lantern'), /Place Saltglass Coast › Harrowgate/);
+	assert.match(await meta('party/main/wren-ashdown'), /Hero The Dueling Fates/);
+	assert.match(await meta('sessions/act-1-5/session-3-between-tides'), /The Dueling Fates Act 1\.5/);
+});
+
+test('"Mentioned in" lists the pages that link here, sessions first', { skip }, async () => {
+	const page = main(await html('people/captain-orla-venn'));
+	const section = page.slice(page.indexOf('portal-mentioned-in'));
+	assert.match(text(section), /Mentioned in Sessions .*Session 3.* Pages .*The Story So Far/);
+	const landing = main(await html(''));
+	assert.doesNotMatch(landing, /portal-mentioned-in/);
+});
+
+test('the landing page: latest sessions, the story, the parties with portraits, browse links, recently updated', { skip }, async () => {
+	const page = main(await html(''));
+	const t = text(page);
+	assert.match(t, /Latest sessions The Dueling Fates Session 4: Ashes on the Water .* Prison Break Session 2: The Long Climb/);
+	assert.ok(t.indexOf('Latest sessions') < t.indexOf('The Lantern Company came to'), 'the story follows the latest sessions');
+	assert.match(t, /The Lantern Company The Dueling Fates Tamsin Reed Wren Ashdown/);
+	assert.match(t, /The Heroes Prison Break K Kestrel Vane/);
+	// Heroes with a portrait show it; Kestrel has none, so gets a monogram.
+	assert.equal([...page.matchAll(/class="portal-hero-portrait"/g)].length, 2);
+	assert.match(page, /portal-monogram" aria-hidden="true">\s*K\s*</);
+	for (const group of ['people', 'places', 'organizations', 'items', 'history', 'lore']) assert.match(page, new RegExp(`href="${BASE}/browse/${group}/"`));
+	assert.doesNotMatch(page, /browse\/handouts/, 'no link to an empty group');
+	assert.match(t, /Recently updated/);
+});
+
+test('browse pages list every page in the group, people by category and places by region', { skip }, async () => {
+	const t = text(main(await html('browse/people')));
+	assert.match(t, /Allies .*Captain Orla Venn/);
+	assert.match(t, /Foes .*The Hooded Stranger/);
+	assert.match(t, /Deities .*The Tide Mother/);
+	assert.match(text(main(await html('browse/places'))), /Saltglass Coast .*The Brass Lantern \(Harrowgate\)/);
+	assert.ok(!existsSync(path.join(dist, 'browse', 'handouts', 'index.html')));
+});

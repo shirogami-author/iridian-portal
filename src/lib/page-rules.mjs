@@ -106,9 +106,28 @@ function markerIssues(text) {
  */
 const withoutEscapedLt = (prose) => prose.replace(/(?<!\\)((?:\\\\)*)\\</g, '$1');
 
+/**
+ * The one image form a page may use, as the compiler writes it (SPEC §5.6):
+ * `![alt](../../assets/images/<hash>.<ext>)`, relative to the page's own
+ * folder, so the `../` count must match the page's depth. The alt text is
+ * the page title.
+ */
+const IMAGE = /!\[([^[\]\n]*)\]\(((?:\.\.\/)+)assets\/images\/[0-9a-f]{32}\.(?:png|jpg|webp)\)/g;
+
+/**
+ * Replace each well-formed image with its alt text, so the link and path
+ * rules below don't see its relative path. Any other Markdown image, or one
+ * at the wrong depth, stays and fails `images:markdown`.
+ */
+function withoutImages(prose, slug) {
+	const depth = slug === null ? -1 : slug.split('/').length;
+	return prose.replace(IMAGE, (whole, alt, up) => (up.length / 3 === depth ? alt : whole));
+}
+
 /** Rules on the body with code removed. */
-function proseIssues(prose) {
+function proseIssues(rawProse, slug) {
 	const found = [];
+	const prose = withoutImages(rawProse, slug);
 	const markup = withoutEscapedLt(prose);
 	for (const match of markup.matchAll(/<(\/?)([A-Za-z][A-Za-z0-9-]*)([^>]*)>/g)) {
 		const [, , tag, attrs] = match;
@@ -197,6 +216,6 @@ export function checkCompiledPage(relPath, text) {
 
 	issues.push(...markerIssues(text));
 	const code = stripCode(body);
-	issues.push(...code.issues, ...proseIssues(code.prose));
+	issues.push(...code.issues, ...proseIssues(code.prose, slug));
 	return { issues, data, body };
 }

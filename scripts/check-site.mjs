@@ -10,7 +10,12 @@
 //   no event-handler attribute, no URL outside the site, and no raw `[[` or
 //   `[!secret` in its text;
 // - inside the Markdown content area, only the tags, attributes, and inline
-//   styles that Markdown, Starlight, and Expressive Code produce.
+//   styles that Markdown, Starlight, and Expressive Code produce;
+// - every image in <main> has alt text, and loads only from the site's
+//   `_astro/` folder under a hash-named file (`<32 hex>.<astro hash>.webp`),
+//   so no original image file name reaches the site (SPEC §5.6);
+// - the performance budget (M7): each HTML page, each optimized image, and
+//   the site's CSS and JavaScript in total stay under the limits below.
 //
 // This backs up the build-time guard, which reads Markdown source and can
 // only guess what the parser will treat as code or raw HTML (SPEC §5.2).
@@ -20,7 +25,7 @@
 // Prints counts only. Failing file paths are printed only with --verbose, for
 // local debugging.
 
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BASE } from '../src/lib/model.mjs';
@@ -118,11 +123,12 @@ const urlAttrs = new Set(['href', 'src', 'srcset', 'xlink:href', 'ping', 'action
 const contentTags = new Set([
 	'div', 'p', 'a', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'span', 'em', 'strong', 'del', 's', 'code', 'pre', 'blockquote',
 	'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'hr', 'br', 'sup', 'sub', 'kbd', 'mark',
-	'aside', 'svg', 'path', 'figure', 'figcaption', 'button', 'link', 'script', 'input',
+	'aside', 'svg', 'path', 'figure', 'figcaption', 'button', 'link', 'script', 'input', 'img',
 ]);
 const contentAttrs = new Set([
 	'class', 'id', 'href', 'value', 'd', 'fill', 'fill-rule', 'clip-rule', 'viewbox', 'width', 'height', 'style',
 	'data-pagefind-ignore', 'data-language', 'data-code', 'data-copied', 'rel', 'src', 'type', 'dir', 'checked', 'disabled',
+	'alt', 'loading', 'decoding', 'sizes', 'srcset', 'data-astro-image', 'data-astro-image-pos', 'data-astro-image-fit',
 ]);
 // Classes Markdown, Starlight, and Expressive Code use. Anything else, such
 // as `sl-hidden`, fails; `sr-only` is allowed only inside a heading anchor.
@@ -130,7 +136,7 @@ const contentClasses = new Set([
 	'sl-markdown-content', 'sl-heading-wrapper', 'level-h1', 'level-h2', 'level-h3', 'level-h4', 'level-h5', 'level-h6',
 	'sl-anchor-link', 'sl-anchor-icon', 'starlight-aside', 'starlight-aside--note', 'starlight-aside--tip',
 	'starlight-aside--caution', 'starlight-aside--danger', 'starlight-aside__title', 'starlight-aside__icon',
-	'starlight-aside__content', 'contains-task-list', 'task-list-item', 'session-index',
+	'starlight-aside__content', 'contains-task-list', 'task-list-item', 'session-index', 'portal-entries', 'portal-entry-where',
 	'expressive-code', 'frame', 'not-content', 'is-terminal', 'has-title', 'header', 'title', 'copy', 'feedback',
 	'code', 'ec-line', 'gutter', 'ln', 'indent', 'highlight', 'mark', 'ins', 'del', 'tm',
 ]);
@@ -139,6 +145,33 @@ const voidTags = new Set(['br', 'hr', 'input', 'img', 'link', 'meta', 'path', 'w
 const contentId = /^(?!starlight__|_)[\p{Ll}\p{Lo}\p{Lm}\p{M}\p{N}_-]+$/u;
 // Inline styles: Expressive Code's colour variables, Starlight's icon size,
 // and table alignment. Nothing else (no `display`, no `url()`).
+// Images: Astro's optimized output only, named from the compiler's hashed
+// asset (SPEC §5.6). Attribute values Astro writes for responsive images.
+const imageUrl = new RegExp(`^${BASE}/_astro/[0-9a-f]{32}\\.[A-Za-z0-9_-]+\\.(?:webp|avif|png|jpe?g)$`);
+const imageAttrValues = {
+	loading: /^(?:lazy|eager)$/,
+	decoding: /^(?:async|sync|auto)$/,
+	'data-astro-image': /^(?:constrained|full-width|fixed)$/,
+	'data-astro-image-pos': /^[a-z -]+$/,
+	'data-astro-image-fit': /^(?:cover|contain|fill|none|scale-down)$/,
+	sizes: /^[\w\s(),:.-]+$/,
+	width: /^\d+$/,
+	height: /^\d+$/,
+};
+
+/** Problems with one <img>, wherever it is in <main>. */
+function imageProblems(attrs) {
+	const found = [];
+	const get = (name) => attrs.find(([n]) => n === name)?.[1];
+	if (get('alt') === undefined) found.push('image without alt');
+	const urls = [get('src') ?? '', ...(get('srcset') ?? '').split(',').map((part) => part.trim().split(/\s+/)[0]).filter(Boolean)];
+	if (!urls.every((url) => imageUrl.test(url))) found.push('image source');
+	for (const [name, value] of attrs) {
+		if (imageAttrValues[name] && !imageAttrValues[name].test(value)) found.push('content attribute');
+	}
+	return found;
+}
+
 const allowedStyle = /^(?:(?:--\d+:#[0-9a-f]{3}(?:[0-9a-f]{3})?|--sl-icon-size:\s*[\d.]+em|text-align:\s*(?:left|right|center))\s*(?:;\s*|$))+$/i;
 
 /** Problems in a page's rendered <main> content. */
@@ -170,6 +203,7 @@ function contentProblems(html) {
 			if (at !== -1) stack.length = at;
 			continue;
 		}
+		if (token.name === 'img') for (const problem of imageProblems(token.attrs)) found.add(problem);
 		const isOwnAsset = ownAsset.test(token.raw);
 		if (isOwnAsset && token.name === 'script') ownScriptOpen = true;
 		if (unsafeTags.has(token.name) && !isOwnAsset) found.add('unsafe tag');
@@ -205,15 +239,27 @@ function contentProblems(html) {
 	return [...found];
 }
 
+// The performance budget (SPEC §6, M7), in bytes, uncompressed. At M7 the
+// real site's largest page was 90 KB, with 100 KB of CSS and 120 KB of
+// JavaScript (most of it Pagefind's search UI, loaded on demand). The
+// sidebar grows with every page, so the HTML limit leaves room for it.
+const BUDGET = { html: 250_000, image: 300_000, css: 150_000, js: 200_000 };
+
 const problems = [];
 let pages = 0;
+const totals = { css: 0, js: 0 };
 
 for (const file of files) {
 	const rel = path.relative(dist, file);
 	const base = path.basename(file).toLowerCase();
 	if (base.startsWith('sitemap') && base.endsWith('.xml')) problems.push(['sitemap file', rel]);
 	if (base === 'robots.txt') problems.push(['robots.txt', rel]);
+	const size = (await stat(file)).size;
+	if (/\.(?:webp|avif|png|jpe?g|gif)$/i.test(base) && size > BUDGET.image) problems.push(['budget: image', rel]);
+	if (rel.startsWith(`_astro${path.sep}`) && base.endsWith('.css')) totals.css += size;
+	if (rel.startsWith(`_astro${path.sep}`) && base.endsWith('.js')) totals.js += size;
 	if (!file.endsWith('.html')) continue;
+	if (size > BUDGET.html) problems.push(['budget: html', rel]);
 	pages += 1;
 	const html = await readFile(file, 'utf8');
 	const robots = html.match(robotsMetaAny) ?? [];
@@ -225,6 +271,8 @@ for (const file of files) {
 }
 
 if (pages === 0) problems.push(['no HTML pages', '.']);
+if (totals.css > BUDGET.css) problems.push(['budget: css', '_astro']);
+if (totals.js > BUDGET.js) problems.push(['budget: js', '_astro']);
 
 if (problems.length > 0) {
 	const counts = {};
@@ -238,4 +286,4 @@ if (problems.length > 0) {
 	process.exit(1);
 }
 
-console.log(`check-site: pass (${pages} page(s), all noindex, no sitemap, content clean)`);
+console.log(`check-site: pass (${pages} page(s), all noindex, no sitemap, content clean, within the performance budget)`);

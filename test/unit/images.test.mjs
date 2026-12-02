@@ -1,0 +1,198 @@
+// Images (SPEC §5.6, M7): the image index, the compiler's embeds, the page
+// rules, the checks, the build guard, and staging. Every image is invented.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import sharp from 'sharp';
+import { checkPages, checkSources } from '../../scripts/check.mjs';
+import { compileSources } from '../../scripts/compile.mjs';
+import { assetsIn, buildImageIndex, embedTarget, imageResolver, isBattleMap, writeAssets } from '../../scripts/lib/images.mjs';
+import { noteRulings } from '../../scripts/lib/vault.mjs';
+import { checkCompiledPage } from '../../src/lib/page-rules.mjs';
+import { guardContent } from '../../src/integrations/content-guard.mjs';
+import { loadWorld, registryOf, root, source } from '../helpers.mjs';
+
+const png = (width = 40, height = 50, colour = '#2f5d62') => sharp({ create: { width, height, channels: 3, background: colour } }).png().toBuffer();
+
+/** A folder of image files: `{ rel: bytes }`. Returns `{ root, files }` for buildImageIndex. */
+async function imageFolder(files) {
+	const dir = await mkdtemp(path.join(tmpdir(), 'portal-images-'));
+	for (const [rel, bytes] of Object.entries(files)) {
+		await mkdir(path.dirname(path.join(dir, rel)), { recursive: true });
+		await writeFile(path.join(dir, rel), bytes);
+	}
+	return { root: dir, files: Object.keys(files).map((rel) => ({ rel })) };
+}
+
+test('battle maps are recognized from any word of the path', () => {
+	for (const rel of ['Attachments/Harbor Map.png', 'a/harbor_map_2.jpg', 'HarborMap.png', 'citymaps/inn.png', 'Battle/inn.png', 'x/battlemaps/y.webp']) assert.ok(isBattleMap(rel), rel);
+	for (const rel of ['Attachments/Portrait.png', 'mapleton-inn.png', 'Art/Amapola.png', 'Combatant.png']) assert.ok(!isBattleMap(rel), rel);
+});
+
+test('the image index: published, battle maps held, rulings, hidden folders, unreadable files', async () => {
+	const { root: dir, files } = await imageFolder({
+		'Attachments/portrait.png': await png(),
+		'Attachments/Harbor Map.png': await png(60, 40, '#cfe3e6'),
+		'Attachments/World Map.png': await png(61, 40, '#a9c48f'),
+		'Attachments/spoiler.png': await png(10, 10, '#000000'),
+		'DM Notes/cellar.png': await png(12, 12),
+		'.trash/old.png': await png(13, 13),
+		'Attachments/broken.png': Buffer.from('not an image'),
+		'Attachments/notes.pdf': Buffer.from('%PDF'),
+	});
+	const rulings = [
+		{ file: 'World Map.png', text: 'publish (shown in [[Session 04]])' },
+		{ file: 'Attachments/spoiler.png', text: 'hold' },
+	];
+	const index = await buildImageIndex({ root: dir, files, rulings });
+	const status = Object.fromEntries(index.images.map((i) => [i.rel, [i.status, i.reason]]));
+	assert.deepEqual(status, {
+		'.trash/old.png': ['hidden', 'dm-or-dot-folder'],
+		'Attachments/Harbor Map.png': ['held', 'battle-map'],
+		'Attachments/World Map.png': ['publish', 'ruling'],
+		'Attachments/broken.png': ['unreadable', 'unreadable'],
+		'Attachments/portrait.png': ['publish', 'embedded'],
+		'Attachments/spoiler.png': ['held', 'ruling'],
+		'DM Notes/cellar.png': ['hidden', 'dm-or-dot-folder'],
+	});
+	const portrait = index.images.find((i) => i.rel === 'Attachments/portrait.png');
+	assert.match(portrait.asset, /^images\/[0-9a-f]{32}\.png$/);
+});
+
+test('embeds resolve by path or file name, case-insensitively; ambiguity fails closed', async () => {
+	const { root: dir, files } = await imageFolder({
+		'Art/one.png': await png(),
+		'Art/Two.jpg': await sharp(await png()).jpeg().toBuffer(),
+		'Art/same.png': await png(20, 20),
+		'Other/same.png': await png(21, 21),
+		'Art/secret.png': await png(22, 22),
+		'DM Notes/secret.png': await png(23, 23),
+	});
+	const images = imageResolver(await buildImageIndex({ root: dir, files }));
+	assert.equal(images.resolve('one.png').status, 'publish');
+	assert.equal(images.resolve('art/ONE.png').status, 'publish');
+	assert.match(images.resolve('two.JPG').asset, /\.jpg$/);
+	assert.equal(images.resolve('same.png').status, 'ambiguous');
+	assert.equal(images.resolve('Other/same.png').status, 'publish');
+	// A DM-folder image with the same name could be the one meant.
+	assert.equal(images.resolve('secret.png').status, 'ambiguous');
+	assert.equal(images.resolve('nowhere.png').status, 'missing');
+	assert.equal(images.resolve('Some Note').status, 'not-image');
+	assert.equal(embedTarget('Art/one.png|300'), 'Art/one.png');
+	assert.equal(embedTarget('one.png#page=2'), 'one.png');
+});
+
+test('assets are written resized, without metadata, and removed when no page uses them', async () => {
+	const big = await sharp({ create: { width: 2400, height: 1200, channels: 3, background: '#335566' } })
+		.jpeg()
+		.withExif({ IFD0: { Artist: 'Invented Painter', ImageDescription: 'harbor-sketch-original.jpg' } })
+		.toBuffer();
+	assert.match(big.toString('latin1'), /Invented Painter/);
+	const { root: dir, files } = await imageFolder({ 'Art/sketch.jpg': big });
+	const images = imageResolver(await buildImageIndex({ root: dir, files }));
+	const { asset } = images.resolve('sketch.jpg');
+	const content = await mkdtemp(path.join(tmpdir(), 'portal-assets-'));
+	await mkdir(path.join(content, 'assets', 'images'), { recursive: true });
+	await writeFile(path.join(content, 'assets', 'images', '.gitkeep'), '');
+	const page = { text: `![A Page](../../assets/${asset})\n` };
+	assert.deepEqual(await writeAssets(content, [page], { images, root: dir }), { used: 1, written: 1, removed: 0 });
+	const out = await readFile(path.join(content, 'assets', asset));
+	const meta = await sharp(out).metadata();
+	assert.deepEqual([meta.width, meta.height], [1600, 800]);
+	assert.equal(meta.exif, undefined);
+	assert.doesNotMatch(out.toString('latin1'), /Invented Painter|harbor-sketch-original/);
+	// Unchanged on a second run; removed once no page refers to it.
+	assert.deepEqual(await writeAssets(content, [page], { images, root: dir }), { used: 1, written: 0, removed: 0 });
+	assert.deepEqual(await writeAssets(content, [], { images, root: dir }), { used: 0, written: 0, removed: 1 });
+	assert.deepEqual(await readdir(path.join(content, 'assets', 'images')), ['.gitkeep']);
+});
+
+test('the compiler: an embed becomes a hash-named image at the page depth, with the title as alt text', async () => {
+	const { root: dir, files } = await imageFolder({ 'Art/hero.png': await png(), 'Art/Harbor Map.png': await png(30, 30) });
+	const images = imageResolver(await buildImageIndex({ root: dir, files }));
+	const manifest = { Hero: { status: 'published', slug: 'party/main/wren' }, Fight: { status: 'published', slug: 'history/fight' } };
+	const sources = [
+		{ note: 'Hero', text: source({ title: 'Wren', category: 'hero', campaign: 'main' }, '![[hero.png|300]]\n\n## Overview\n\nA navigator.\n\n> [!note] Sketch\n> ![[Art/hero.png]]') },
+		{ note: 'Fight', text: source({ title: 'The Fight', category: 'event' }, 'A brawl.\n\n![[Harbor Map.png]]') },
+	];
+	const { pages, failures, stats } = compileSources({ sources, manifest, registry: registryOf([]), today: '2026-12-02', images });
+	const hero = pages.find((p) => p.note === 'Hero');
+	const [asset] = assetsIn(hero.text);
+	assert.match(hero.body, new RegExp(`^!\\[Wren\\]\\(\\.\\./\\.\\./\\.\\./assets/${asset.replace('.', '\\.')}\\)`));
+	assert.equal(assetsIn(hero.text).length, 2, 'inside an aside too');
+	assert.doesNotMatch(hero.text, /hero\.png|Art\//);
+	assert.deepEqual(failures.map((f) => [f.note, f.issues.map((i) => i.code)]), [['Fight', ['images:held']]]);
+	assert.equal(stats.imagesEmbedded, 2);
+
+	// Without an index (the generator's check, older callers), embeds are stripped.
+	const stripped = compileSources({ sources, manifest, registry: registryOf([]), today: '2026-12-02' });
+	assert.deepEqual(stripped.failures, []);
+	assert.equal(assetsIn(stripped.pages.map((p) => p.text).join('\n')).length, 0);
+});
+
+test('page rules: only the compiler image form, at the right depth', () => {
+	const hash = 'a'.repeat(32);
+	const page = (body) => `---\ntitle: "Wren"\ncategory: "ally"\n---\n\n${body}\n`;
+	const codes = (rel, body) => checkCompiledPage(rel, page(body)).issues.map((i) => i.code);
+	assert.deepEqual(codes('people/wren.md', `![Wren](../../assets/images/${hash}.png)`), []);
+	assert.deepEqual(codes('people/wren.md', `Text ![Wren](../../assets/images/${hash}.webp) inline.`), []);
+	assert.ok(codes('people/wren.md', `![Wren](../assets/images/${hash}.png)`).includes('images:markdown'), 'wrong depth');
+	assert.ok(codes('people/wren.md', `![Wren](../../assets/images/${hash}.svg)`).includes('images:markdown'));
+	assert.ok(codes('people/wren.md', '![Wren](../../assets/images/harbor-map.png)').includes('images:markdown'));
+	assert.ok(codes('people/wren.md', `![Wren](../../assets/images/${hash}.png "title")`).includes('images:markdown'));
+	assert.ok(codes('people/wren.md', '![Wren](https://example.com/x.png)').includes('images:markdown'));
+	assert.ok(codes('people/wren.md', `[x](../../assets/images/${hash}.png)`).includes('links:external'), 'a plain link to an asset');
+});
+
+test('checks: a page may refer only to an asset the index publishes', async () => {
+	const world = await loadWorld();
+	const { results } = checkSources({ ...world, today: '2026-12-02' });
+	assert.deepEqual([...results].filter(([, i]) => i.length > 0), []);
+	const text = `---\ntitle: "Wren"\ncategory: "ally"\n---\n\n![Wren](../../assets/images/${'b'.repeat(32)}.png)\n`;
+	const pages = [{ note: 'Wren', slug: 'people/wren', text }];
+	const check = (images) => checkPages({ pages, manifest: {}, registry: registryOf([]), vaultNames: [], vaultFolders: [], images }).get('Wren').map((i) => i.code);
+	assert.deepEqual(check(world.images), ['images:missing']);
+	assert.deepEqual(check(null), ['images:unverified']);
+});
+
+test('the build guard: only hash-named images in assets, and every image a page uses is there', async () => {
+	const dir = await mkdtemp(path.join(tmpdir(), 'portal-guard-assets-'));
+	const docs = path.join(dir, 'docs');
+	const assets = path.join(dir, 'assets', 'images');
+	await mkdir(path.join(docs, 'people'), { recursive: true });
+	await mkdir(assets, { recursive: true });
+	const hash = 'c'.repeat(32);
+	await writeFile(path.join(docs, 'people', 'wren.md'), `---\ntitle: "Wren"\ncategory: "ally"\n---\n\n![Wren](../../assets/images/${hash}.png)\n`);
+	assert.deepEqual((await guardContent(docs)).problems, [{ code: 'images:missing', file: 'people/wren.md' }]);
+	await writeFile(path.join(assets, `${hash}.png`), await png());
+	await writeFile(path.join(assets, '.gitkeep'), '');
+	assert.deepEqual((await guardContent(docs)).problems, []);
+	await writeFile(path.join(assets, 'Harbor Map.png'), await png());
+	assert.deepEqual((await guardContent(docs)).problems, [{ code: 'structure:asset', file: 'assets/images/Harbor Map.png' }]);
+});
+
+test('staging refuses an asset that is not a hash-named image', async () => {
+	const dir = await mkdtemp(path.join(tmpdir(), 'portal-stage-'));
+	await mkdir(path.join(dir, 'docs'), { recursive: true });
+	await writeFile(path.join(dir, 'docs', 'index.md'), '---\ntitle: "Home"\n---\n\nHello.\n');
+	await mkdir(path.join(dir, 'assets', 'images'), { recursive: true });
+	await writeFile(path.join(dir, 'assets', 'images', `${'d'.repeat(32)}.png`), await png());
+	// Only the refusal is tested: it comes before staging replaces anything.
+	await writeFile(path.join(dir, 'assets', 'images', 'portrait-original.png'), await png());
+	let out = '';
+	try {
+		execFileSync(process.execPath, [path.join(root, 'scripts', 'stage-content.mjs'), dir], { stdio: 'pipe' });
+	} catch (err) {
+		out = String(err.stderr);
+	}
+	assert.match(out, /an asset that is not a hash-named image/);
+	assert.doesNotMatch(out, /portrait-original/);
+});
+
+test('an image ruling in a note frontmatter is the Policy image line', () => {
+	const note = { title: 'Wren Ashdown', frontmatter: { portal: ['image Wren Portrait.png: publish', 'exclude'] } };
+	assert.deepEqual(noteRulings(note), ['- image Wren Portrait.png: publish', '- [[Wren Ashdown]]: exclude']);
+});

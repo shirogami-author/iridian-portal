@@ -11,7 +11,7 @@ import { readCompiled } from '../../scripts/compile.mjs';
 import { SYNC_TRAILER, commitAll, deletedBySync } from '../../scripts/lib/git.mjs';
 import { policyChanges } from '../../scripts/lib/queue.mjs';
 import { finish, generate, pendingPersister, prepare } from '../../scripts/sync.mjs';
-import { fakeClaudeBin, fixtureVault } from '../helpers.mjs';
+import { fakeClaudeBin, fixtureVault, fixtures } from '../helpers.mjs';
 
 const WELCOME = '---\ntitle: "Welcome"\ndescription: "A landing page."\n---\n\nHello.\n';
 const SHA = 'a'.repeat(40);
@@ -727,4 +727,42 @@ test('held items from the checks ask a usable question, with a ruling that would
 	const real = checkQuestion('Wren Ashdown', [{ code: 'names:real', detail: '' }, { code: 'links:broken', detail: '/x/' }], 'was left out');
 	assert.match(real.question, /real-world name.*Other check failures: links:broken\./);
 	assert.equal(real.proposed_ruling, null);
+});
+
+test('images: an embedded image is published hash-named, and an image ruling takes it down with its page', async () => {
+	const w = await world();
+	await w.run();
+	// A vault image, and a published source that embeds it by file name.
+	const art = path.join(w.vault, 'Attachments', 'Art');
+	await mkdir(art, { recursive: true });
+	await cp(path.join(fixtures, 'world', 'images', 'Art', 'Portraits', 'wren-sketch-0417.png'), path.join(art, 'amulet-sketch.png'));
+	w.vaultCommit('an image');
+	const manifest = JSON.parse(await readFile(path.join(w.state, 'manifest.json'), 'utf8'));
+	manifest['Sunstone Amulet'] = { status: 'published', slug: 'items/a-curious-trinket' };
+	await writeFile(path.join(w.state, 'manifest.json'), JSON.stringify(manifest));
+	await writeFile(
+		path.join(w.state, 'sources', 'published', 'Sunstone Amulet.md'),
+		'---\ntitle: "A Curious Trinket"\ndescription: "A warm amulet."\ncategory: "item"\n---\n\n![[amulet-sketch.png]]\n\nIt glows at dawn.\n',
+	);
+	git(w.state, 'add', '--all');
+	git(w.state, 'commit', '--quiet', '-m', 'portal-page: publish');
+	git(w.state, 'push', '--quiet', 'origin', 'HEAD:main');
+
+	const run = await w.run({ budget: '0' });
+	assert.deepEqual(run.content.added, ['items/a-curious-trinket']);
+	assert.equal(run.images.used, 1);
+	const page = w.remoteFile('content', 'docs/items/a-curious-trinket.md');
+	const [, asset] = /!\[A Curious Trinket\]\(\.\.\/\.\.\/assets\/(images\/[0-9a-f]{32}\.png)\)/.exec(page) ?? [];
+	assert.ok(asset, 'the page refers to a hash-named asset, with its title as alt text');
+	assert.ok(w.remoteFile('content', `assets/${asset}`) !== null, 'the asset was committed and pushed with the page');
+	assert.doesNotMatch(w.remoteLog('content') + git(w.remotes.content, 'ls-tree', '-r', '--name-only', 'main'), /amulet-sketch/);
+
+	// An image ruling in the note's own frontmatter holds the image: the page
+	// can't revert to a version that shows it, so it's dropped, and so is the asset.
+	await edit(path.join(w.vault, 'Items', 'Sunstone Amulet.md'), 'tags:\n', 'portal:\n  - "image amulet-sketch.png: hold until the DM decides"\ntags:\n');
+	w.vaultCommit('hold the image');
+	const held = await w.run({ budget: '0' });
+	assert.deepEqual(held.content.removed, ['items/a-curious-trinket']);
+	assert.ok(held.checkFailures.some((f) => f.note === 'Sunstone Amulet' && f.issues.some((i) => i.code.startsWith('images:'))));
+	assert.equal(w.remoteFile('content', `assets/${asset}`), null);
 });
