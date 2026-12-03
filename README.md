@@ -413,13 +413,14 @@ don't.
 Milestones **M1** (live skeleton, hardened), **M2** (content model,
 compiler, and site rendering), **M3** (the sanitizer, the registry, and
 session recaps published by hand), **M4** (the sync pipeline, without
-Claude), and **M5** (the Claude generator, with the DM as the gate) are
-done.
+Claude), **M5** (the Claude generator, with the DM as the gate), and **M7**
+(the Iridia look: the theme, the landing page, images, backlinks, and
+browse pages) are done.
 
 At M5's close (2026-12-02) the DM moved publishing to the interactive
 `/portal-page` sessions in the vault; the CI sync stays, on manual dispatch
 and in PR mode. **M6** (the auditor and automatic publishing) is deferred
-until unattended publishing returns. **M7** (the Iridia look) is built and
-live (2026-12-02), and waits on the DM's approval of the design; the DM is
-working through the backlog alongside it. See [`STATUS.md`](STATUS.md) for progress
+until unattended publishing returns. **M8** (the interactive bootstrap and
+operations) is next: the DM works through the backlog with `/portal-page`,
+and `/ingest-session` gains its publishing step. See [`STATUS.md`](STATUS.md) for progress
 and findings, and [`SPEC.md`](SPEC.md) §6 for the plan.

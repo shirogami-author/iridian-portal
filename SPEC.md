@@ -888,7 +888,7 @@ It never edits the content repo or the PR branch: every run recompiles every pag
 
 Each milestone ends with something that works and can be checked on its own, and they're sized to take roughly equal effort. Every milestone's review includes confirming that nothing campaign-secret entered this repo; the automated leak sweep would also check this, but it's deferred with M6.
 
-M1–M5 are done. M6 is deferred (§2, 2026-12-02). M7 is built and live, and waits on the DM's approval of the design. M1–M5 are kept as they were planned; `STATUS.md` records how each was built and where the build differs.
+M1–M5 and M7 are done. M6 is deferred (§2, 2026-12-02), and M8 is next. M1–M5 are kept as they were planned; `STATUS.md` records how each was built and where the build differs.
 
 ### M1: Live skeleton, hardened
 
@@ -1036,7 +1036,7 @@ M1–M5 are done. M6 is deferred (§2, 2026-12-02). M7 is built and live, and wa
 
 ### M7: The Iridia look
 
-**Built** (2026-12-02), while the DM works through the backlog with `/portal-page`; its last criterion is the DM's approval of the design. The vault's `/portal-page` was updated for images in the same change (its helper commits `assets/`, and its `check` uses the image index).
+**Done** (2026-12-02), built while the DM worked through the backlog with `/portal-page`; the DM approved the design on the live site. The vault's `/portal-page` was updated for images in the same change (its helper commits `assets/`, and its `check` uses the image index).
 
 **Deliverable:** the site looks and feels like the campaign, with images.
 
@@ -1056,7 +1056,7 @@ M1–M5 are done. M6 is deferred (§2, 2026-12-02). M7 is built and live, and wa
 
 **Deliverable:** the whole vault has been through the interactive path, publishing is part of ingesting a session, and the system can run for a year with no attention beyond the DM's sessions in the vault.
 
-- **Work through the backlog** with `/portal-page`, at the DM's pace, alongside M7. The CI runs' open held items are answered the same way: a pass on the note.
+- **Work through the backlog** with `/portal-page`, at the DM's pace (begun during M7). The CI runs' open held items are answered the same way: a pass on the note.
 - **The publishing step in `/ingest-session`** (§5.15), in the vault. It's vault work, so it can land any time before M8 closes. Any change it needs in this repo (a helper command, a queue filter) is built here, with tests.
 - **Renames that change a note's text:** the tooling rewrites links to the old title in the published sources when a rename is unambiguous by title, instead of the DM following it by hand (`STATUS.md`, Carried forward).
 - **A DM read-through of the whole site**, with a checklist by category. Fixes go through the vault (a `/portal-page` pass on the note), never by hand in the content repo, so the vault stays the source of truth.

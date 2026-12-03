@@ -17,8 +17,8 @@ milestones.
 | M4: Nightly pipeline, without Claude | **Done** | 2026-11-30 |
 | M5: Claude generator, with the DM as the gate | **Done** | 2026-12-02 |
 | M6: Auditor and automatic publishing | **Deferred** (SPEC §2, 2026-12-02) | |
-| M7: The Iridia look | **Built and live**; waiting on the DM's approval of the design | |
-| M8: Interactive bootstrap and operations | Not started | |
+| M7: The Iridia look | **Done** | 2026-12-02 |
+| M8: Interactive bootstrap and operations | Not started (**next**) | |
 
 ## M1: Live skeleton, hardened
 
@@ -1537,8 +1537,8 @@ committed; counts only here):
   `check`, and an image the note doesn't embed fails `images:not-in-note`.
   `apply` followed by `refresh` wasn't run, even on the throwaway clones:
   the auto-mode classifier refused it as an outward action.
-- **The DM's approval of the design:** waiting. The design is live for the
-  DM to judge.
+- **The DM's approval of the design:** given on the live site, 2026-12-02
+  (see the table below).
 
 **Live (2026-12-02),** after pushing `6d5b833`: CI and the dispatched deploy
 passed, and the public deploy log shows counts only ("staged 169 page(s),
@@ -1547,7 +1547,7 @@ with the performance budget).
 
 | Criterion | Result |
 | --- | --- |
-| The DM approves the design | **Waiting** on the DM. |
+| The DM approves the design | **Met:** the DM approved it on the live site (2026-12-02), after the first portraits went live. |
 | Lighthouse accessibility at least 95 on the landing, character, and session pages | **Met, on the live site:** 100 on all three, in light and dark mode (performance and best practices 100 too). |
 | Pages work at 360 px with no horizontal scroll | **Met, on the live site:** all 178 pages, both themes. |
 | No image's original file name in the built site | **Met by construction and in tests:** the live site has no images yet (no published page embeds one). The fixture build's site test finds none of its six file names anywhere, and every deploy's `check-site` refuses an image that isn't hash-named. |
@@ -1565,6 +1565,15 @@ the page title, and its source is a hash-named `_astro/` WebP; the
 landing page shows the four heroes' portraits; no original file name
 appears on those pages. A follow-up CSS fix keeps heading rules beside a
 floated portrait, and backs cut-out (transparent) portraits.
+
+### Close (2026-12-02)
+
+The DM approved the design, so every "Done when" criterion is met. At the
+close: 186 unit tests, the fixture build, `check-site`, and the 16 site
+tests pass; content `main` (169 pages, 5 images) builds and passes
+`check-site` within the performance budget. M7's spec changes were already
+in SPEC.md; §6 now marks M7 done and M8 next. The questions for the DM that
+M7 raised (image defaults, images in recaps) are under Carried forward, M8.
 
 ### Review
 
