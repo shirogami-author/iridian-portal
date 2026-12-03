@@ -1554,6 +1554,18 @@ with the performance budget).
 
 The sitemap and `robots.txt` still return 404.
 
+**Update (2026-12-02): the first images.** At the DM's request, `/portal-page`
+passes added the vault portraits to the main party's four hero pages and
+one ally's page. The heroes' are covered by the global rule that their
+appearance is known; the ally's by an `image` ruling in her frontmatter.
+The helper's `check` passed each draft; `refresh --preflight` wrote and
+committed the five assets with the pages; the helper's `push` deployed
+them. On the live site each page opens with its portrait, its alt text is
+the page title, and its source is a hash-named `_astro/` WebP; the
+landing page shows the four heroes' portraits; no original file name
+appears on those pages. A follow-up CSS fix keeps heading rules beside a
+floated portrait, and backs cut-out (transparent) portraits.
+
 ### Review
 
 Three rounds of independent review (Opus, medium effort), with probes on
