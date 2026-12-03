@@ -6,9 +6,13 @@
 //   repo;
 // - images in a `DM Notes` folder or a dot folder are never published. An
 //   embed that could mean one of them is ambiguous, and fails closed;
-// - battle maps (any path word that is or ends in "map", or "battle") are
-//   held unless an `image <file>: publish` ruling says otherwise. Any other
-//   `image` ruling holds the image;
+// - battle maps (any path word that is or ends in "map", or "battle",
+//   "combat", "encounter", "grid", or "tactical") are held unless an
+//   `image <file>: publish` ruling says otherwise. Any other `image` ruling
+//   holds the image, and a hold beats a publish for the same file;
+// - a page may embed only an image its own note embeds in the sanitized
+//   view (its main body), so an embed copied from a DM-only callout or from
+//   another note holds the page (`images:not-in-note`);
 // - a published image is written to the content repo as
 //   `assets/images/<hash>.<ext>`, resized and re-encoded, which drops its
 //   metadata. So no original file name, folder, or EXIF field reaches the
@@ -32,6 +36,13 @@ export const ASSET_PATTERN = /^images\/[0-9a-f]{32}\.(?:png|jpg|webp)$/;
 export const ASSET_FILE = /^[0-9a-f]{32}\.(?:png|jpg|webp)$/;
 /** The longest side of a published image, in pixels. */
 export const MAX_DIMENSION = 1600;
+/**
+ * Part of every asset's hash. Bump it when `encode` changes, so every asset
+ * is written again under a new name.
+ */
+export const ENCODER_VERSION = 'v1';
+/** Source images with more pixels than this aren't decoded (`unreadable`). */
+const MAX_PIXELS = 100_000_000;
 /** Source images larger than this aren't published (`images:too-large`). */
 export const MAX_BYTES = 25 * 1024 * 1024;
 
@@ -59,11 +70,35 @@ export function isBattleMap(rel) {
 		.toLowerCase()
 		.split(/[^a-z]+/)
 		.filter(Boolean);
-	return words.some((w) => w === 'battle' || /maps?$/.test(w));
+	return words.some((w) => BATTLE_WORDS.has(w) || /maps?$/.test(w));
+}
+const BATTLE_WORDS = new Set(['battle', 'combat', 'encounter', 'grid', 'tactical']);
+
+/**
+ * The status an image ruling gives: `publish` only for exactly "publish",
+ * optionally followed by a parenthetical ("publish (shown in [[Session 04]])").
+ * Anything else, a hedged "publish? not yet" included, holds the image.
+ */
+const rulingStatus = (text) => (/^publish[ \t]*(?:\([^)]*\))?[ \t]*\.?$/i.test(String(text).trim()) ? 'publish' : 'held');
+
+/**
+ * The file a ruling or an embed names, normalized for matching: wikilink
+ * brackets and an embed's `!`, a `|size` or `#heading`, and leading slashes
+ * removed, lowercased.
+ */
+export function normalizeTarget(text) {
+	let t = String(text).trim().replace(/^!?\[\[/, '').replace(/\]\]$/, '');
+	t = embedTarget(t);
+	return t.toLowerCase();
 }
 
-/** The status an image ruling gives: `publish` if its first word says so, else `held`. */
-const rulingStatus = (text) => (/^publish\b/i.test(String(text).trim()) ? 'publish' : 'held');
+/** True if a normalized ruling or embed target names the image at `rel`. */
+function names(target, rel) {
+	const r = rel.toLowerCase();
+	if (r === target || r.endsWith(`/${target}`)) return true;
+	// A target without an extension names the file by its base name.
+	return !isImageFile(target) && r.replace(/\.[^./]+$/, '').split('/').at(-1) === target.split('/').at(-1);
+}
 
 /**
  * Build the private image index from a raw vault's file list.
@@ -78,13 +113,14 @@ const rulingStatus = (text) => (/^publish\b/i.test(String(text).trim()) ? 'publi
  *   that can be read.
  */
 export async function buildImageIndex({ root, files, rulings = [] }) {
-	const byRuling = new Map();
-	for (const { file, text } of rulings) {
-		const key = String(file).trim().toLowerCase();
-		// The first ruling for a file wins, as with party rules.
-		if (key && !byRuling.has(key)) byRuling.set(key, rulingStatus(text));
-	}
-	const rulingFor = (rel) => byRuling.get(rel.toLowerCase()) ?? byRuling.get(rel.split('/').at(-1).toLowerCase());
+	const parsed = rulings.map(({ file, text }) => ({ target: normalizeTarget(file), status: rulingStatus(text), used: false })).filter((r) => r.target);
+	// Every ruling that names a file counts, and a hold beats a publish.
+	const rulingFor = (rel) => {
+		const matching = parsed.filter((r) => names(r.target, rel));
+		for (const r of matching) r.used = true;
+		if (matching.length === 0) return null;
+		return matching.some((r) => r.status === 'held') ? 'held' : 'publish';
+	};
 
 	const images = [];
 	for (const { rel } of files) {
@@ -101,19 +137,23 @@ export async function buildImageIndex({ root, files, rulings = [] }) {
 		}
 		const bytes = await readFile(full);
 		try {
-			await sharp(bytes).metadata();
+			// Decode it all, so a truncated file or a pixel bomb is found
+			// here, and holds only its pages, rather than failing the run.
+			await sharp(bytes, { limitInputPixels: MAX_PIXELS }).stats();
 		} catch {
 			images.push({ rel, status: 'unreadable', reason: 'unreadable', asset: null });
 			continue;
 		}
-		const asset = `images/${createHash('sha256').update(bytes).digest('hex').slice(0, 32)}.${OUTPUT_EXTENSION[extOf(rel)]}`;
+		const asset = `images/${createHash('sha256').update(`${ENCODER_VERSION}\u0000`).update(bytes).digest('hex').slice(0, 32)}.${OUTPUT_EXTENSION[extOf(rel)]}`;
 		const ruled = rulingFor(rel);
 		if (ruled) images.push({ rel, status: ruled, reason: 'ruling', asset });
 		else if (isBattleMap(rel)) images.push({ rel, status: 'held', reason: 'battle-map', asset });
 		else images.push({ rel, status: 'publish', reason: 'embedded', asset });
 	}
 	images.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
-	return { version: 1, images };
+	// Rulings that name no image (a typo, or a removed file) are reported,
+	// since an ignored hold would publish.
+	return { version: 1, images, unmatchedRulings: parsed.filter((r) => !r.used).length };
 }
 
 /** The target of an embed's inside (`folder/file.png|300`): the path, without size or heading. */
@@ -133,16 +173,20 @@ export function embedTarget(inner) {
  *   Obsidian finds an embed by its path or its file name, case-insensitively.
  *   If several images could be meant, or a hidden one could, the status is
  *   `ambiguous`; if none, `missing`.
- * - `published(asset)`: true if some publishable image has that asset path.
+ * - `published(asset)`: true if a publishable image has that asset path, and
+ *   no held image does (a byte-identical copy can't get around a hold).
  * - `sourceOf(asset)`: the vault path of a publishable image with that asset.
  */
 export function imageResolver(index) {
 	const images = Array.isArray(index?.images) ? index.images : [];
 	const published = new Map();
-	for (const image of images) if (image.status === 'publish' && image.asset && !published.has(image.asset)) published.set(image.asset, image.rel);
+	const heldAssets = new Set(images.filter((i) => i.status !== 'publish' && i.asset).map((i) => i.asset));
+	for (const image of images) {
+		if (image.status === 'publish' && image.asset && !heldAssets.has(image.asset) && !published.has(image.asset)) published.set(image.asset, image.rel);
+	}
 	return {
 		resolve(target) {
-			const t = String(target).trim().replace(/^\/+/, '').toLowerCase();
+			const t = normalizeTarget(target);
 			if (!t || !isImageFile(t)) return { status: 'not-image', asset: null, reason: null };
 			const matches = images.filter((i) => {
 				const rel = i.rel.toLowerCase();
@@ -151,6 +195,7 @@ export function imageResolver(index) {
 			if (matches.length === 0) return { status: 'missing', asset: null, reason: 'missing' };
 			if (matches.length > 1) return { status: 'ambiguous', asset: null, reason: 'ambiguous' };
 			const [image] = matches;
+			if (image.status === 'publish' && heldAssets.has(image.asset)) return { status: 'held', asset: null, reason: 'copy-of-held' };
 			return { status: image.status, asset: image.status === 'publish' ? image.asset : null, reason: image.reason };
 		},
 		published: (asset) => published.has(asset),
@@ -163,11 +208,32 @@ export function imageResolver(index) {
 	};
 }
 
+/** The image files a note's text embeds, normalized (see `normalizeTarget`). */
+export function embedsIn(text) {
+	const found = new Set();
+	for (const match of String(text).matchAll(/!\[\[([^[\]\n]*)\]\]/g)) {
+		const t = normalizeTarget(match[1]);
+		if (isImageFile(t)) found.add(t);
+	}
+	return found;
+}
+
+/**
+ * True if an embed in a page source names an image its note embeds: the
+ * same target, or the same file name.
+ */
+export function embeddedByNote(target, noteEmbeds) {
+	const t = normalizeTarget(target);
+	const base = t.split('/').at(-1);
+	for (const e of noteEmbeds) if (e === t || e.split('/').at(-1) === base) return true;
+	return false;
+}
+
 /** The relative path from a compiled page (`docs/<slug>.md`) to the content root. */
 export const toContentRoot = (slug) => '../'.repeat(String(slug).split('/').length);
 
 /** A compiled Markdown image reference: `![alt](../../assets/images/<hash>.<ext>)`. */
-const IMAGE_REF = /!\[[^\]\n]*\]\(((?:\.\.\/)+)assets\/(images\/[0-9a-f]{32}\.(?:png|jpg|webp))\)/g;
+const IMAGE_REF = /!\[[^[\]\\\n]*\]\(((?:\.\.\/)+)assets\/(images\/[0-9a-f]{32}\.(?:png|jpg|webp))\)/g;
 
 /** The asset paths a compiled page's text refers to. */
 export function assetsIn(text) {

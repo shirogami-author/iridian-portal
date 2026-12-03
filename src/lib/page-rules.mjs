@@ -112,7 +112,8 @@ const withoutEscapedLt = (prose) => prose.replace(/(?<!\\)((?:\\\\)*)\\</g, '$1'
  * folder, so the `../` count must match the page's depth. The alt text is
  * the page title.
  */
-const IMAGE = /!\[([^[\]\n]*)\]\(((?:\.\.\/)+)assets\/images\/[0-9a-f]{32}\.(?:png|jpg|webp)\)/g;
+// The alt text may not hold a backslash: `![x\](…)](…)` would end it early.
+const IMAGE = /!\[([^[\]\\\n]*)\]\(((?:\.\.\/)+)assets\/images\/[0-9a-f]{32}\.(?:png|jpg|webp)\)/g;
 
 /**
  * Replace each well-formed image with its alt text, so the link and path

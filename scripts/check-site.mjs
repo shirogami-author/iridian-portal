@@ -159,12 +159,12 @@ const imageAttrValues = {
 	height: /^\d+$/,
 };
 
-/** Problems with one <img>, wherever it is in <main>. */
-function imageProblems(attrs) {
+/** Problems with one <img> (or a <picture>'s <source>), wherever it is in <main>. */
+function imageProblems(attrs, { isSource = false } = {}) {
 	const found = [];
 	const get = (name) => attrs.find(([n]) => n === name)?.[1];
-	if (get('alt') === undefined) found.push('image without alt');
-	const urls = [get('src') ?? '', ...(get('srcset') ?? '').split(',').map((part) => part.trim().split(/\s+/)[0]).filter(Boolean)];
+	if (!isSource && get('alt') === undefined) found.push('image without alt');
+	const urls = [...(isSource && get('src') === undefined ? [] : [get('src') ?? '']), ...(get('srcset') ?? '').split(',').map((part) => part.trim().split(/\s+/)[0]).filter(Boolean)];
 	if (!urls.every((url) => imageUrl.test(url))) found.push('image source');
 	for (const [name, value] of attrs) {
 		if (imageAttrValues[name] && !imageAttrValues[name].test(value)) found.push('content attribute');
@@ -203,7 +203,7 @@ function contentProblems(html) {
 			if (at !== -1) stack.length = at;
 			continue;
 		}
-		if (token.name === 'img') for (const problem of imageProblems(token.attrs)) found.add(problem);
+		if (token.name === 'img' || token.name === 'source') for (const problem of imageProblems(token.attrs, { isSource: token.name === 'source' })) found.add(problem);
 		const isOwnAsset = ownAsset.test(token.raw);
 		if (isOwnAsset && token.name === 'script') ownScriptOpen = true;
 		if (unsafeTags.has(token.name) && !isOwnAsset) found.add('unsafe tag');

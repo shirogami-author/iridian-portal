@@ -116,7 +116,7 @@ export function catalog() {
 }
 
 const LINK = new RegExp(`\\]\\(${BASE.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/([^)\\s#]*)(?:#[^)\\s]*)?\\)`, 'g');
-const PORTRAIT = /^\s*!\[[^\]\n]*\]\((?:\.\.\/)+assets\/(images\/[0-9a-f]{32}\.(?:png|jpg|webp))\)/;
+const PORTRAIT = /^\s*!\[[^[\]\\\n]*\]\((?:\.\.\/)+assets\/(images\/[0-9a-f]{32}\.(?:png|jpg|webp))\)/;
 
 /** The staged images, for portraits outside the Markdown (the landing page). */
 const ASSETS = import.meta.glob('/src/content/assets/images/*.{png,jpg,webp}', { eager: true, import: 'default' });

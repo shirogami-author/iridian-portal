@@ -142,10 +142,12 @@ whether the name is known.
   other callout types.
 - **Images:** you may keep an image embed (`![[file.png]]`) that the
   note's own main body embeds, written exactly as the note writes it, and
-  only on that note's page. Put a portrait first in the body, before any
+  only on that note's page (any other embed holds the page). Being in the
+  main body isn't evidence: keep it only when the evidence says the party
+  has seen what it shows, as for a description, and otherwise leave it out
+  and add a held item. Put a portrait first in the body, before any
   heading: the site shows a page's opening image as its portrait. Never
-  embed an image from another note, and never describe what an image shows
-  beyond what the evidence supports. The compiler gives it a hashed name
+  describe what an image shows beyond what the evidence supports. The compiler gives it a hashed name
   and the page title as alt text; a battle map, or an image an `image`
   ruling holds, holds the page, so leave those out unless an
   `image <file>: publish` ruling names them.

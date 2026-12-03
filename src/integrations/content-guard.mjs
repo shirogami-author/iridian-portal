@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { checkCompiledPage } from '../lib/page-rules.mjs';
 
 const ASSET_FILE = /^[0-9a-f]{32}\.(?:png|jpg|webp)$/;
-const IMAGE_REF = /!\[[^\]\n]*\]\((?:\.\.\/)+assets\/(images\/[0-9a-f]{32}\.(?:png|jpg|webp))\)/g;
+const IMAGE_REF = /!\[[^[\]\\\n]*\]\((?:\.\.\/)+assets\/(images\/[0-9a-f]{32}\.(?:png|jpg|webp))\)/g;
 
 /** Check the staged assets folder. Returns `{ images: Set<asset>, problems }`. */
 export async function guardAssets(assetsDir) {

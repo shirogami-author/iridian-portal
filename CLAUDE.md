@@ -254,12 +254,17 @@ text.
 - Cite sessions as links to session pages (`([[Session 03]])`), never to DM
   documents.
 - **Images** are published only when a published page embeds them
-  (`![[file.png]]`), and need evidence like any claim: an image the note
-  itself embeds in its main body, on that note's page. A page's opening
-  image is shown as its portrait. Battle maps are held unless an
-  `image <file>: publish` ruling names them, and an image in `DM Notes/` is
-  never published. The compiler hashes the file name away and uses the page
-  title as alt text.
+  (`![[file.png]]`). A page may embed only an image its own note embeds in
+  its main body (the sync holds any other, `images:not-in-note`), but that
+  isn't evidence by itself, any more than main-body text is. An image is a
+  claim, like a description: publish it only when the party has seen what
+  it shows (the person or place in play, or the picture itself at the
+  table), and hold it otherwise. The checks can't see pixels: a portrait
+  drawn before play, or a map with labels the party hasn't seen, is yours
+  to catch. A page's opening image is its portrait. Battle maps are held
+  unless an `image <file>: publish` ruling names them, and an image in
+  `DM Notes/` is never published. The compiler hashes the file name away
+  and uses the page title as alt text.
 - Write from the shared knowledge of the table, not one character's point
   of view.
 - **When in doubt, leave it out.** Don't paraphrase around a secret ("her

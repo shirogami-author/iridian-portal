@@ -56,7 +56,7 @@ import { AUDITOR_MINUTES, Meter, TIME_CAP_MINUTES, estimate, parseBudget, planBu
 import { ClaudeError, SIMULATE, UsageLimitError, authSpike, stubAuditor, stubGenerator } from './lib/claude.mjs';
 import { MAX_ATTEMPTS, claudeGenerator, handoutSource, partySource, slugFor, withHandouts } from './lib/generator.mjs';
 import { commitAll, deleteRemoteBranch, deletedBySync, forcePushBranch, git, hasRef, head, isAncestor, isRepo, pagesAt, push, slugsAt, treeOf } from './lib/git.mjs';
-import { buildImageIndex, imageResolver, writeAssets } from './lib/images.mjs';
+import { buildImageIndex, embedsIn, imageResolver, writeAssets } from './lib/images.mjs';
 import { backstorySeed, hygieneList, hygieneMarkdown, hygieneScan } from './lib/hygiene.mjs';
 import { loadRegistry } from './lib/names.mjs';
 import { isPartyLine, parsePolicy, rulingsFor } from './lib/policy.mjs';
@@ -582,7 +582,7 @@ export async function generate(run, { generator, work, bin, deny, persist = asyn
  * anything else, or a reverted page that fails again, is dropped and stops
  * being a link target.
  */
-export function compileAndCheck({ published, manifest, registry, previous, today, vaultNames, vaultFolders, hidden, realNames, noteTitles = [], datesFrom = new Map(), images = null }) {
+export function compileAndCheck({ published, manifest, registry, previous, today, vaultNames, vaultFolders, hidden, realNames, noteTitles = [], datesFrom = new Map(), images = null, noteEmbeds = null }) {
 	const exclude = new Set();
 	const drop = new Set();
 	const heldIssues = new Map();
@@ -591,7 +591,7 @@ export function compileAndCheck({ published, manifest, registry, previous, today
 	for (let round = 0; round < 50; round += 1) {
 		const view = { ...manifest };
 		for (const note of drop) view[note] = { ...view[note], status: 'held' };
-		const compiled = compileSources({ sources: sources.filter((s) => !drop.has(s.note)), manifest: view, registry, previous, today, exclude, noteTitles, datesFrom, images });
+		const compiled = compileSources({ sources: sources.filter((s) => !drop.has(s.note)), manifest: view, registry, previous, today, exclude, noteTitles, datesFrom, images, noteEmbeds });
 		for (const failure of compiled.failures) heldIssues.set(failure.note, failure.issues);
 		warnings = new Map();
 		const results = checkPages({ pages: compiled.pages, manifest: view, registry, vaultNames, vaultFolders, mode: 'full', hidden, realNames, warnings, images });
@@ -665,12 +665,14 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 	// `image` rulings (note frontmatter included, merged by readVault).
 	const imageIndex = await buildImageIndex({ root: raw, files: vault.files, rulings: parsePolicy(vault.notes.find((n) => n.cls === 'policy')?.text ?? '').images });
 	const images = imageResolver(imageIndex);
+	// A page may show only the images its own note embeds in its main body.
+	const noteEmbeds = new Map((await readSanitizedNotes(run.sanitizedDir)).map((n) => [n.title, embedsIn(n.body)]));
 	const previous = await readCompiled(content);
 	// PR mode: pages already waiting in the open PR keep their dates there.
 	const datesFrom = run.mode === 'pr' && isRepo(content) && hasRef(content, `refs/remotes/origin/${PR_BRANCH}`) ? pagesAt(content, `refs/remotes/origin/${PR_BRANCH}`) : new Map();
 	const noteTitles = Object.keys(run.noteInfo);
 	applyParty(run);
-	const common = { registry, previous, today: run.date, vaultNames: done.vaultEntries, vaultFolders: done.vaultFolders, hidden: done.hidden, realNames: done.realNames, noteTitles, images };
+	const common = { registry, previous, today: run.date, vaultNames: done.vaultEntries, vaultFolders: done.vaultFolders, hidden: done.hidden, realNames: done.realNames, noteTitles, images, noteEmbeds };
 
 	// 6–7 for pending sources: a pending page that fails the checks is held,
 	// and never reaches the auditor.
@@ -688,7 +690,7 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 			candidates[note] = run.pending[note].text;
 		}
 		const sources = Object.entries(candidates).map(([note, text]) => ({ note, text }));
-		const compiled = compileSources({ sources, manifest: view, registry, previous, today: run.date, noteTitles, images });
+		const compiled = compileSources({ sources, manifest: view, registry, previous, today: run.date, noteTitles, images, noteEmbeds });
 		const results = checkPages({ pages: compiled.pages, manifest: view, registry, vaultNames: done.vaultEntries, vaultFolders: done.vaultFolders, mode: 'full', hidden: done.hidden, realNames: done.realNames, images });
 		for (const failure of compiled.failures) results.set(failure.note, [...(results.get(failure.note) ?? []), ...failure.issues]);
 		for (const note of Object.keys(run.pending)) {
@@ -781,7 +783,7 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 	}
 	await writeContent(tree, final.pages, previous);
 	const assets = await writeAssets(tree, final.pages, { images, root: raw });
-	run.images = { ...assets, index: images.counts() };
+	run.images = { ...assets, index: images.counts(), unmatchedRulings: imageIndex.unmatchedRulings };
 
 	let preflightOk = true;
 	if (preflight) {
@@ -1015,7 +1017,7 @@ export function countsLine(run) {
 	const c = run.content ?? { added: [], updated: [], removed: [] };
 	return [
 		`pages: ${run.compiledPages ?? 0} compiled, ${c.added.length} added, ${c.updated.length} updated, ${c.removed.length} removed`,
-		run.images ? `images: ${run.images.used} on pages, ${run.images.written} written, ${run.images.removed} removed` : null,
+		run.images ? `images: ${run.images.used} on pages, ${run.images.written} written, ${run.images.removed} removed${run.images.unmatchedRulings ? `; ${run.images.unmatchedRulings} image ruling(s) name no image` : ''}` : null,
 		`held: ${run.held.length} open (${run.checkFailures?.length ?? 0} from checks)`,
 		`queue: ${Object.keys(run.queue).length} (${run.actionable.filter((n) => Object.hasOwn(run.queue, n)).length} for the generator)`,
 		`generated ${run.generated.length}, audited ${run.audited.length} (${run.auditedCarried} carried over), pending ${Object.keys(run.pending).length}`,

@@ -732,10 +732,12 @@ test('held items from the checks ask a usable question, with a ruling that would
 test('images: an embedded image is published hash-named, and an image ruling takes it down with its page', async () => {
 	const w = await world();
 	await w.run();
-	// A vault image, and a published source that embeds it by file name.
+	// A vault image that the note embeds in its main body, and a published
+	// source that embeds it by file name.
 	const art = path.join(w.vault, 'Attachments', 'Art');
 	await mkdir(art, { recursive: true });
 	await cp(path.join(fixtures, 'world', 'images', 'Art', 'Portraits', 'wren-sketch-0417.png'), path.join(art, 'amulet-sketch.png'));
+	await edit(path.join(w.vault, 'Items', 'Sunstone Amulet.md'), '# Overview\n', '# Overview\n\n![[amulet-sketch.png]]\n');
 	w.vaultCommit('an image');
 	const manifest = JSON.parse(await readFile(path.join(w.state, 'manifest.json'), 'utf8'));
 	manifest['Sunstone Amulet'] = { status: 'published', slug: 'items/a-curious-trinket' };

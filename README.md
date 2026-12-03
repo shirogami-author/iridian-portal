@@ -80,6 +80,15 @@ its `excluded` status from the note's entry in the state repo's
 `manifest.json` (for a session page, delete the entry), and push. From M5, a
 Policy ruling that names the note also restores it.
 
+**Taking an image down.** Don't delete an image from `assets/images/` on
+its own: a page that still shows it fails the build guard, so the deploy
+fails and the old site, image included, stays live; and the next refresh
+writes it back. Delete the pages that show it instead (above), or add
+`"image <file>: hold"` to the note's `portal` frontmatter (or an `image`
+line to the Portal Policy). The next refresh or run then drops every page
+that shows it, and its asset with them, until the pages are rewritten
+without it.
+
 **Only deletions stick.** Editing a page in the content repo by hand, to
 redact a sentence say, does *not* last: the next sync recompiles every page
 from the state repo's sources and overwrites the edit. Delete the page

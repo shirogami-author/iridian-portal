@@ -66,6 +66,7 @@ test('rendered content fails on comments, scripts, handlers, outside links, and 
 		['<img alt="" src="/iridian-portal/_astro/harbor-map.Ab_Cd.webp">', 'image source'],
 		[`<img alt="" src="/iridian-portal/_astro/${HASH}.Ab_Cd.webp" srcset="/iridian-portal/_astro/${HASH}.Ab_Cd.webp 1x, /iridian-portal/_astro/harbor-map.Ab_Ef.webp 2x">`, 'image source'],
 		[`<img alt="" src="/iridian-portal/_astro/${HASH}.Ab_Cd.webp" loading="later">`, 'content attribute'],
+		['<source srcset="/iridian-portal/_astro/harbor-map.Ab_Cd.webp 1x">', 'image source'],
 		['<table><tr><td><span class="sr-only">X</span></td></tr></table>', 'content class'],
 		['<span class="sl-hidden">X</span>', 'content class'],
 		['<input type="text" disabled>', 'content attribute'],

@@ -151,6 +151,10 @@ export function nameMatcher(entries) {
 function pageText(text) {
 	return (
 		String(text)
+			// An image reads as nothing, like the embed it was, so it can't
+			// split a name (`Mae![x](…)lis` is still "Maelis"). Its alt text is
+			// the title, which is checked on its own line.
+			.replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, '\u0000')
 			.replace(/\]\([^)\n]*\)/g, '] ')
 			.replace(/^lastUpdated:.*$/m, '')
 			// A region is slug-shaped (`saltglass-coast/old-town`); hyphens
@@ -394,9 +398,9 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
  * Compile sources in memory and check them. Returns every source's issues,
  * compile failures included: `{ results: Map(note → issues), pages }`.
  */
-export function checkSources({ sources, manifest, registry, vaultNames, vaultFolders, mode = 'generator', hidden, realNames, warnings, today = todayUtc(), images = null }) {
+export function checkSources({ sources, manifest, registry, vaultNames, vaultFolders, mode = 'generator', hidden, realNames, warnings, today = todayUtc(), images = null, noteEmbeds = null }) {
 	const noteTitles = vaultNames.filter((v) => v && typeof v === 'object' && v.name === v.note).map((v) => v.note);
-	const { pages, failures } = compileSources({ sources, manifest, registry, today, noteTitles, images });
+	const { pages, failures } = compileSources({ sources, manifest, registry, today, noteTitles, images, noteEmbeds });
 	const results = checkPages({ pages, manifest, registry, vaultNames, vaultFolders, mode, hidden, realNames, warnings, images });
 	for (const failure of failures) results.set(failure.note, [...(results.get(failure.note) ?? []), ...failure.issues]);
 	return { results, pages };

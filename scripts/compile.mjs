@@ -42,7 +42,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { FrontmatterError, formatPage, parsePage } from '../src/lib/frontmatter.mjs';
 import { INDEX_SLUG, PAGE_FIELDS, SOURCE_FIELDS, slugToHref } from '../src/lib/model.mjs';
-import { buildImageIndex, embedTarget, imageResolver, isImageFile, toContentRoot, writeAssets } from './lib/images.mjs';
+import { buildImageIndex, embedTarget, embeddedByNote, imageResolver, isImageFile, toContentRoot, writeAssets } from './lib/images.mjs';
 import { loadRegistry } from './lib/names.mjs';
 import { parsePolicy } from './lib/policy.mjs';
 import { WIKILINK, createSlugger, githubSlug, headingText, parseWikilink } from './lib/wikilinks.mjs';
@@ -214,10 +214,13 @@ export function collectHeadings(lines) {
  *   Manifest keys are used as well.
  * @param {ReturnType<typeof imageResolver>} [options.images]  the image
  *   index. Without it, every embed is stripped (as before M7).
+ * @param {Map<string, Set<string>>} [options.noteEmbeds]  note → the images
+ *   its sanitized text embeds (`embedsIn`). When given, a page may embed only
+ *   its own note's images (`images:not-in-note`).
  * @returns {{ pages: object[], failures: object[], stats: object }} `pages`
  *   includes held pages kept at their previous version (`reverted: true`).
  */
-export function compileSources({ sources, manifest, registry, previous = new Map(), today, exclude = new Set(), noteTitles = [], datesFrom = new Map(), images = null }) {
+export function compileSources({ sources, manifest, registry, previous = new Map(), today, exclude = new Set(), noteTitles = [], datesFrom = new Map(), images = null, noteEmbeds = null }) {
 	const index = manifestIndex(manifest);
 	// Which note a bare link's target is the title of, case-insensitively.
 	const titleOf = new Map();
@@ -296,10 +299,18 @@ export function compileSources({ sources, manifest, registry, previous = new Map
 		// Image embeds become hash-named Markdown images (SPEC §5.6). Their
 		// alt text is the page title, never the file name. Anything else
 		// embedded is stripped.
-		const alt = typeof data.title === 'string' ? escapeLabel(data.title) : '';
+		// Brackets and backslashes are left out of the alt text, so it can't end early.
+		const alt = typeof data.title === 'string' ? data.title.replace(/[[\]\\]/g, '') : '';
 		const embed = (inner) => {
 			const target = embedTarget(inner);
 			if (images && isImageFile(target) && typeof slug === 'string') {
+				// A page shows only images its own note embeds in its main body
+				// (deterministic pages copy theirs from the note itself).
+				if (noteEmbeds && !exempt && !embeddedByNote(target, noteEmbeds.get(note) ?? new Set())) {
+					fail('images:not-in-note', target);
+					stats.embedsStripped += 1;
+					return '';
+				}
 				const image = images.resolve(target);
 				if (image.status === 'publish') {
 					stats.imagesEmbedded += 1;

@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import sharp from 'sharp';
 import { checkPages, checkSources } from '../../scripts/check.mjs';
 import { compileSources } from '../../scripts/compile.mjs';
-import { assetsIn, buildImageIndex, embedTarget, imageResolver, isBattleMap, writeAssets } from '../../scripts/lib/images.mjs';
+import { assetsIn, buildImageIndex, embedTarget, embedsIn, imageResolver, isBattleMap, writeAssets } from '../../scripts/lib/images.mjs';
 import { noteRulings } from '../../scripts/lib/vault.mjs';
 import { checkCompiledPage } from '../../src/lib/page-rules.mjs';
 import { guardContent } from '../../src/integrations/content-guard.mjs';
@@ -28,7 +28,7 @@ async function imageFolder(files) {
 }
 
 test('battle maps are recognized from any word of the path', () => {
-	for (const rel of ['Attachments/Harbor Map.png', 'a/harbor_map_2.jpg', 'HarborMap.png', 'citymaps/inn.png', 'Battle/inn.png', 'x/battlemaps/y.webp']) assert.ok(isBattleMap(rel), rel);
+	for (const rel of ['Attachments/Harbor Map.png', 'a/harbor_map_2.jpg', 'HarborMap.png', 'citymaps/inn.png', 'Battle/inn.png', 'x/battlemaps/y.webp', 'Docks Encounter.png', 'Combat grid.jpg', 'tactical/inn.png']) assert.ok(isBattleMap(rel), rel);
 	for (const rel of ['Attachments/Portrait.png', 'mapleton-inn.png', 'Art/Amapola.png', 'Combatant.png']) assert.ok(!isBattleMap(rel), rel);
 });
 
@@ -195,4 +195,62 @@ test('staging refuses an asset that is not a hash-named image', async () => {
 test('an image ruling in a note frontmatter is the Policy image line', () => {
 	const note = { title: 'Wren Ashdown', frontmatter: { portal: ['image Wren Portrait.png: publish', 'exclude'] } };
 	assert.deepEqual(noteRulings(note), ['- image Wren Portrait.png: publish', '- [[Wren Ashdown]]: exclude']);
+});
+
+test('image rulings: any form of the file name matches, a hold beats a publish, and only a plain "publish" publishes', async () => {
+	const { root: dir, files } = await imageFolder({ 'Art/x.webp': await sharp(await png()).webp().toBuffer(), 'Art/y.png': await png(), 'Art/Old Map.png': await png(31, 31) });
+	const statusOf = async (rulings, rel = 'Art/x.webp') => (await buildImageIndex({ root: dir, files, rulings })).images.find((i) => i.rel === rel).status;
+	for (const file of ['[[x.webp]]', '![[x.webp]]', '![[x.webp|300]]', 'x', 'Art/x.webp', '/Art/X.WEBP']) {
+		assert.equal(await statusOf([{ file, text: 'hold' }]), 'held', file);
+	}
+	assert.equal(await statusOf([{ file: 'x.webp', text: 'publish' }, { file: 'Art/x.webp', text: 'hold' }]), 'held');
+	assert.equal(await statusOf([{ file: 'x.webp', text: 'publish? not yet' }]), 'held');
+	assert.equal(await statusOf([{ file: 'Old Map.png', text: 'publish once they arrive' }], 'Art/Old Map.png'), 'held');
+	assert.equal(await statusOf([{ file: 'Old Map.png', text: 'publish (shown in [[Session 04]])' }], 'Art/Old Map.png'), 'publish');
+	// A ruling that names no image is counted, so the report can say so.
+	assert.equal((await buildImageIndex({ root: dir, files, rulings: [{ file: 'Wrong/Prefix/x.webp', text: 'hold' }, { file: 'y.png', text: 'hold' }] })).unmatchedRulings, 1);
+});
+
+test('a held image keeps its byte-identical copies down too', async () => {
+	const bytes = await png();
+	const { root: dir, files } = await imageFolder({ 'Art/kept.png': bytes, 'Art/copy.png': bytes });
+	const images = imageResolver(await buildImageIndex({ root: dir, files, rulings: [{ file: 'kept.png', text: 'hold' }] }));
+	assert.deepEqual(images.resolve('copy.png'), { status: 'held', asset: null, reason: 'copy-of-held' });
+});
+
+test('a truncated image is unreadable in the index, so it holds only its pages', async () => {
+	const whole = await sharp({ create: { width: 400, height: 400, channels: 3, background: '#123456' } }).jpeg().toBuffer();
+	const { root: dir, files } = await imageFolder({ 'Art/cut.jpg': whole.subarray(0, Math.floor(whole.length / 2)) });
+	assert.equal((await buildImageIndex({ root: dir, files })).images[0].status, 'unreadable');
+});
+
+test('a page may embed only images its own note embeds', async () => {
+	const { root: dir, files } = await imageFolder({ 'Art/hero.png': await png(), 'Art/other.png': await png(41, 41) });
+	const images = imageResolver(await buildImageIndex({ root: dir, files }));
+	const manifest = { Hero: { status: 'published', slug: 'party/main/wren' } };
+	const sources = [{ note: 'Hero', text: source({ title: 'Wren', category: 'hero', campaign: 'main' }, '![[hero.png]]\n\n![[Art/other.png]]\n\nText.') }];
+	const noteEmbeds = new Map([['Hero', embedsIn('Intro.\n\n![[Art/hero.png|200]]\n')]]);
+	const { failures } = compileSources({ sources, manifest, registry: registryOf([]), today: '2026-12-02', images, noteEmbeds });
+	assert.deepEqual(failures[0].issues.map((i) => [i.code, i.detail]), [['images:not-in-note', 'Art/other.png']]);
+});
+
+test('an escaped bracket in alt text can not end it early, and a title with brackets still compiles', async () => {
+	const hash = 'e'.repeat(32);
+	const page = (body) => `---\ntitle: "Wren"\ncategory: "ally"\n---\n\n${body}\n`;
+	const codes = checkCompiledPage('people/wren.md', page(`![x\\](../../assets/images/${hash}.webp)](/iridian-portal/_astro/zz.png)`)).issues.map((i) => i.code);
+	assert.ok(codes.includes('images:markdown'), codes.join(', '));
+	const { root: dir, files } = await imageFolder({ 'Art/hero.png': await png() });
+	const images = imageResolver(await buildImageIndex({ root: dir, files }));
+	const sources = [{ note: 'Hero', text: source({ title: 'Wren [the Elder]', category: 'ally' }, '![[hero.png]]\n\nText.') }];
+	const { pages, failures } = compileSources({ sources, manifest: { Hero: { status: 'published', slug: 'people/wren-the-elder' } }, registry: registryOf([]), today: '2026-12-02', images });
+	assert.deepEqual(failures, []);
+	assert.match(pages[0].body, /^!\[Wren the Elder\]\(/);
+	assert.deepEqual(checkCompiledPage('people/wren-the-elder.md', pages[0].text).issues, []);
+});
+
+test('an image between the halves of a hidden name still reads as the name', async () => {
+	const world = await loadWorld();
+	const text = `---\ntitle: "A Harbor"\ncategory: "place"\nregion: "saltglass-coast"\n---\n\nMae![A Harbor](../../../assets/images/${'f'.repeat(32)}.png)lis was here.\n`;
+	const results = checkPages({ pages: [{ note: 'Harbor', slug: 'places/saltglass-coast/a-harbor', text }], manifest: {}, registry: world.registry, vaultNames: [], vaultFolders: [], mode: 'full', hidden: [{ name: 'Maelis', note: 'Maelis Corrow' }], realNames: [], images: world.images });
+	assert.ok(results.get('Harbor').some((i) => i.code === 'names:hidden'));
 });
