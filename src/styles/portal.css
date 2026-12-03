@@ -101,6 +101,8 @@
 	width: 100%;
 	border: 3px solid var(--portal-card);
 	outline: 1px solid var(--portal-brass);
+	/* Portraits are often cut out, with a transparent background. */
+	background: radial-gradient(circle at 50% 35%, var(--portal-card-hover), var(--portal-card));
 }
 @media (min-width: 40rem) {
 	.sl-markdown-content > p:first-child:has(> img:only-child) {
@@ -111,6 +113,11 @@
 	/* The first heading sits beside the portrait, not below it. */
 	.sl-markdown-content > p:first-child:has(> img:only-child) + :is(h2, h3, .sl-heading-wrapper) {
 		margin-top: 0;
+	}
+	/* Headings (and their rules), lists, and quotes sit beside a floated
+	   portrait rather than running underneath it. */
+	.sl-markdown-content > :is(.sl-heading-wrapper, ul, ol, blockquote) {
+		display: flow-root;
 	}
 	/* Asides and tables start below a floated portrait. */
 	.sl-markdown-content > :is(.starlight-aside, table, pre, .expressive-code) {
@@ -212,7 +219,7 @@
 	object-fit: cover;
 	object-position: top;
 	border-radius: 0.4rem;
-	background: var(--portal-tone-accent-bg);
+	background: radial-gradient(circle at 50% 35%, var(--portal-tone-accent-bg), var(--sl-color-gray-6));
 }
 .portal-monogram {
 	display: grid;
