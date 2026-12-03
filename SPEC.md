@@ -90,6 +90,13 @@ Changed at the close of M5 (2026-12-02), by the DM:
 - **The auditor and automatic publishing (M6) are deferred** until unattended publishing returns. Until then `direct` mode stays refused, and the DM's review is the audit: in the session, or of the sync PR. The leak sweep is deferred with them.
 - **Next is the Iridia look (M7)**, built while the DM works through the backlog interactively. M8 becomes the interactive bootstrap and its operations.
 
+Changed while building M7 (2026-12-02):
+
+- **A page shows only images its own note embeds** in its main body ([§5.6](#56-link-and-page-compiler)). That's required, not evidence: an image is a claim, like a description ([§3.2](#32-what-may-be-published)).
+- **Battle maps are found by name**, and an `image` ruling's hold beats a publish ([§5.11](#511-the-sync-report-and-portal-policy)). Whether other images should also be held by default is open with the DM.
+- **The landing page, badges, backlinks, and browse pages are site code** computed from the compiled pages, with no new frontmatter ([§5.2](#52-site)). A page's opening image is its portrait.
+- **A performance budget** is part of `check-site` ([§5.2](#52-site)).
+
 ## 3. Publication policy
 
 This is the heart of the project.
@@ -122,6 +129,8 @@ A claim, name, alias, or description may be published only with at least one of 
 4. **Genuine common knowledge in Iridia:** geography, widely known history, and the public faces of gods, nations, cities, and organizations. These are things a well-read citizen would know.
    - The note itself calling something a rumor, legend, or open secret is **not** enough. A rumor in the world isn't one the party has heard.
    - Common knowledge that the party hasn't encountered in play still needs a `Portal Policy` global rule to cover it (for example, "the public lore of the Prime Deities is common knowledge").
+
+**Images** follow the same rule. A page may show only an image its own note embeds in its main body, and that isn't evidence by itself: an image is a claim, like a description, so it needs the party to have seen what it shows (the person or place in play, or the picture at the table). The checks can't see pixels, so a portrait drawn before play is the writer's and the DM's to catch.
 
 **Meeting a character or visiting a place is not evidence in itself.** A description needs the same support as any other claim: recap text, a cited clause, or a ruling. A prepared `# Physical Description` can hold details the party hasn't seen, or truths behind what they saw. Two seeded global rules cover the common cases: "hero appearance is known" (the DM's decision on player characters), and "*Where Things Stand* in `Home.md` is party-known".
 
@@ -330,7 +339,7 @@ iridian-portal-content/
 │   ├── organizations/  items/  history/  lore/
 │   ├── handouts/                 # Policy-allowlisted handouts, verbatim
 │   └── sessions/{act-1,act-1-5,act-2,prison-break}/
-└── assets/images/                # optimized, hash-named images (from M7)
+└── assets/images/                # hash-named, resized images, without metadata (§5.6)
 ```
 
 Compiled pages are standard Markdown (`.md`, never `.mdx`) plus Starlight asides (`:::note`). All links are already resolved to site URLs. Frontmatter is enforced by a zod schema that extends Starlight's `docsSchema`:
@@ -375,7 +384,14 @@ The vault's `Minor NPCs.md` becomes one page, *Minor Acquaintances*. Each entry 
   - **Permissions and environment:** `pages: write`, `id-token: write`, `contents: read`; the `github-pages` environment.
   - **Concurrency:** `concurrency: pages` without cancel-in-progress.
   - The Pages source is set to **GitHub Actions**.
-- **Later, in M7:** backlinks (a "Mentioned in" list, computed from the compiled links), image components, "Recently updated" (from `lastUpdated`), and the custom theme.
+- **The Iridia look** (M7):
+  - a theme (`src/styles/`): an iridian and brass palette, dark (ink) and light (parchment) modes with every text colour at least 4.5:1, a book face for headings and reading text, and no web fonts, so nothing loads from elsewhere;
+  - component overrides (`src/components/`): the header title with an inline-SVG emblem; badges under each title (category, a place's region, a hero's or party's campaign, a session's campaign and act) and "Also known as" for aliases; and the page body, which adds "Mentioned in" (backlinks from the compiled links, sessions first) after the content. They sit outside `.sl-markdown-content`, so `check-site`'s content allowlist still covers exactly the compiled Markdown;
+  - the **landing page**: the latest session of each campaign, The Story So Far, each campaign's party page and heroes with portraits (a monogram without one), tiles for each browse page and session index, and the eight most recently updated pages (from `lastUpdated`);
+  - **portraits**: a page whose body opens with an image shows it as a portrait, by CSS alone; the landing page uses it for the hero's card;
+  - **browse pages** at `/browse/<group>/`: People (by category), Places (by top-level region), Organizations, Items, History, Lore, Handouts; a group with no pages has none;
+  - all of it computed from the compiled pages at build time (`src/site/catalog.mjs`), so it shows nothing the pages don't.
+- **Performance budget**, in `check-site`: each HTML page under 250 KB, each optimized image under 300 KB, and the site's CSS under 150 KB and JavaScript under 200 KB in total, uncompressed. Pages must work at 360 px wide with no horizontal scroll.
 
 ### 5.3 Sanitizer
 
@@ -503,7 +519,14 @@ A registered variant doesn't make other forms of the same name known. A full nam
 - **Bare `[[Target]]` links** resolve the same way when `Target` is a registry name. Otherwise they're a **check failure** that holds the page. Verbatim recap pages are exempt: they were read aloud, and a recap's bare links already put their targets in the registry.
 - **Same-page links.** A bare `[[#Heading]]` prints the heading's text, so it is a failure unless that heading is on the compiled page.
 - **Callouts** (`> [!note]`, `[!tip]`, `[!warning]`, and Starlight's `[!caution]` and `[!danger]`) become Starlight asides; `[!warning]` becomes a caution aside titled "Warning". A callout runs while lines start with `>`, plus CommonMark lazy-continuation lines. Any `[!secret]`, and any other callout type, is a failure.
-- **Image embeds** (`![[file.png]]`): until M7, they're stripped. From M7, an embed whose page is published and whose image the Policy hasn't held is copied to `assets/images/<content-hash>.<ext>`, so no original file name reaches the public. Alt text comes from the page title, never the file name. Astro optimizes the image at build time. Battle maps are held by default.
+- **Image embeds** (`![[file.png]]`, by name or path, with or without a `|size`; `scripts/lib/images.mjs`):
+  - an **image index** of the raw vault's images (`png`, `jpg`, `webp`, `gif`), built at step 5 with the Policy's `image` rulings. It holds vault paths, so it stays private (local mode writes it to the work folder for the interactive helper);
+  - an image in a `DM Notes` folder or a dot folder is never published, and neither is a byte-identical copy of one, or of a held image. **Battle maps are held by default**: any path word that is or ends in "map", or is "battle", "combat", "encounter", "grid", or "tactical";
+  - a page may embed only an image its **own note** embeds in the sanitized view, compared by the file each resolves to (`images:not-in-note`);
+  - a publishable image becomes `![<page title>](../…/assets/images/<hash>.<ext>)`, relative to the page. The alt text is the page title, never the file name. An image that is held, hidden, missing, ambiguous, unreadable, or over 25 MB holds the page (`images:*`, a formatting code, so the page reverts), except on a handout, which drops the image and keeps its text. A source that writes a Markdown image itself is held;
+  - the sync writes each image the final pages use to the content repo as `assets/images/<hash>.<ext>`, resized to at most 1600 px and re-encoded, which drops all metadata, and removes assets no page uses. The hash covers the source bytes and an encoder version, so an asset is never rewritten in place;
+  - Astro optimizes each image again at build time, into hash-named WebP files with a `srcset`;
+  - with no index (the CI generator's check), embeds are stripped, as before M7. Images in recaps still make a session non-verbatim (§5.4).
 
 Because compiling is repeated in full every run from `sources/published/`, publishing, renaming, or removing a page updates every link to it **without any Claude work**. Renamed and deleted vault notes are handled the same way: the page is moved or removed, and links are recompiled.
 
@@ -622,13 +645,13 @@ The CI sync's generator. The skill lives at `.claude/skills/sync-portal/SKILL.md
 | Check | Fails when |
 | --- | --- |
 | Schema | Frontmatter doesn't match; a category is unknown; two pages share a title or an alias |
-| Structure | A `[!secret]`, "DM Only", "DM Notes", "Planning" (a heading containing the word, a `[!planning]` callout, `(planning)`, or `Planning:` at the start of a line), or "(DM only)" marker appears; a raw, escaped, or entity-encoded `[[` survives; a callout survives; a vault path or tag appears; raw HTML outside a small inline allowlist, any line that could open an HTML block, or comment-like markup (`<!…>`, `<?…?>`) appears (a `<` after an odd number of backslashes is literal text); code is ambiguous (an escaped backtick, an unclosed fence, `:::` inside a fence); an unknown directive or a Markdown image (until M7) appears |
+| Structure | A `[!secret]`, "DM Only", "DM Notes", "Planning" (a heading containing the word, a `[!planning]` callout, `(planning)`, or `Planning:` at the start of a line), or "(DM only)" marker appears; a raw, escaped, or entity-encoded `[[` survives; a callout survives; a vault path or tag appears; raw HTML outside a small inline allowlist, any line that could open an HTML block, or comment-like markup (`<!…>`, `<?…?>`) appears (a `<` after an odd number of backslashes is literal text); code is ambiguous (an escaped backtick, an unclosed fence, `:::` inside a fence); an unknown directive, or a Markdown image other than the compiler's form (`![<title>](../…/assets/images/<hash>.<ext>)` at the page's own depth, with no backslash or bracket in the alt text), appears |
 | Links | A bare link targets a non-registry name; an internal link or anchor doesn't resolve; a link is external or relative, has a title, or is reference-style |
 | Registry | A title or alias isn't a registry name and looks like a name (capitalized words matching any vault note title or alias); a bare link targets a non-registry name |
 | Proper nouns (*warning*) | A capitalized proper-noun phrase in a generated page is neither a registry name nor inside a cited clause (a sentence or item that links to a session page). These are usually district, ship, or event names that aren't note titles. Warnings don't hold the page by themselves. They go to the report, and to the interactive session's `check` output; from M6, into the auditor's evidence bundle, where the auditor must rule on each one. |
 | **Hidden names** | A hidden-name-list entry appears as a whole word anywhere in a non-recap page: title, description, aliases, summary, region (as words), or body, with link destinations left out. Names are matched as a reader sees the text: entities decoded, emphasis and allowed tags dropped, hyphens splitting words, and both with markers dropped and as spaces. A hidden name inside a registered name of the same note (a first name inside a known full name) isn't a hit. A hidden name the party knows for *another* note is a warning (`warning:shared-name`) on other pages, and holds its own note's page. |
 | **Real names** | An entry from the real-name list appears anywhere, recaps included. The list is built from the vault's `player:` values plus a private Policy list (the DM, co-authors, and guest players). A real name matches only where each of its words is capitalized in the text, so a name that is also an ordinary word doesn't hold a page; a sentence-initial word still counts. |
-| Images | An embedded image is missing, held, or not published |
+| Images | An embedded image is held, hidden, missing, ambiguous, unreadable, or not the note's own; a page refers to an asset the image index doesn't publish; an image's alt text isn't the page title. An image reads as nothing to the name checks where it stands, and its alt text is checked separately. |
 
 Named entities outside a plain set (`&Eacute;`, `&ZeroWidthSpace;`) are refused (`structure:entity`), in the checks and the build guard, since they could spell or split a name. A held item from the checks carries a question and a proposed ruling: a `known name` ruling for a hidden name, or "leave it out" for a `DM Notes/` title, which no ruling can make known.
 
@@ -750,7 +773,7 @@ portal:
 - **`known`:** `- [[Note]]: known name` registers the note's title, and `- [[Note|Alias]]: known name` registers the label. Obsidian doesn't resolve a bare link to an alias, so aliases take the labeled form. `known` alone is accepted.
 - **`exclude`:** takes the page down without Claude (manifest `excluded`, `policy_excluded: true`) and keeps the note off the queue. Removing the ruling decides the note again. An `exclude` on the landing page, or on a note that doesn't exist, is reported and ignored. An `exclude` keeps a hand-deleted page down; any other ruling that names a session page taken down by hand restores it.
 - **`publish verbatim`:** allowlists a `DM Notes/` handout (§5.3). It publishes only the handout text, never its banner, provenance, or status notes, through the same checks as any page.
-- **`image <file>:`** rulings, for M7.
+- **`image <file>: <ruling>`:** the file by name, path, or wikilink (`[[x.png]]`), case-insensitively; a name with no extension matches any image with that base name. Only exactly `publish`, optionally with a parenthetical that cites a note (`publish (shown in [[Session 04]])`), publishes; any other text holds the image, and a hold beats a publish. (The parenthetical isn't read further: write a hedge as a hold.) A publish that matches several images publishes none. A note's frontmatter may carry them (`portal: ["image Portrait.png: publish"]`). Rulings that name no image are counted in the report.
 - **Anything else** about a note or a section (`[[Note]]#Section:` or `[[Note#Section]]:`) is a one-line ruling passed to whoever writes the page.
 
 A changed ruling re-queues the notes it names; `party` rules re-queue nothing, since the tooling applies them without Claude. The generator's copy of the Policy drops `real-names`, `known-folder`, and lines that link to hidden `DM Notes/` notes. The DM edits the Policy like any vault note, in Obsidian or in a Claude session in the vault.
@@ -823,10 +846,10 @@ Its private outputs (the sanitized view, the registry and hidden-name lists, the
 
 | Command | Does |
 | --- | --- |
-| `refresh [--preflight]` | Checks the clones (fast-forwards them from origin; refuses during a CI run, with a sync PR open, or with a dirty portal checkout; if `gh` can't check runs or PRs, it only warns). Runs `sync-local --generator stub --budget 0 --no-git` on the vault's **working copy**, and commits state and content to their `main`s **locally**, with the `Portal-Sync-Run` trailer. Never pushes. Prints what changed. `--preflight` also runs the site build. |
+| `refresh [--preflight]` | Checks the clones (fast-forwards them from origin; refuses during a CI run, with a sync PR open, or with a dirty portal checkout; if `gh` can't check runs or PRs, it only warns). Runs `sync-local --generator stub --budget 0 --no-git` on the vault's **working copy**, and commits state and content (`docs/` and `assets/`) to their `main`s **locally**, with the `Portal-Sync-Run` trailer. Never pushes. Prints what changed. `--preflight` also runs the site build. |
 | `queue` | The queue, in the §5.7 priority order, with each note's reasons and open questions. |
-| `context <note>` | Everything about one note: its hints and rulings, its known and hidden names, the known names of the notes it links to, cited sessions, recaps that mention it, open questions from earlier runs, and the paths of its sanitized note, vault note, current source, and draft. |
-| `check <note>` | Compiles the draft with every published page and runs the **full** checks (§5.9), hidden and real names included. Writes the compiled preview beside the draft. |
+| `context <note>` | Everything about one note: its hints and rulings, its known and hidden names, the known names of the notes it links to, cited sessions, recaps that mention it, the images it embeds and whether each can be published, open questions from earlier runs, and the paths of its sanitized note, vault note, current source, and draft. |
+| `check <note>` | Compiles the draft with every published page and runs the **full** checks (§5.9), hidden and real names included, with the last refresh's image index and the notes' own embeds (§5.6). Writes the compiled preview beside the draft. |
 | `apply <note>` | Records the decision (publish, exclude, or hold) in the state clone: the source in `sources/published/`, the manifest entry, the queue, and held items. Discards any pending CI source for the note. Refuses to publish a draft that fails `check`. |
 | `push` | Pushes the vault, then content (which deploys), then state. Only when the DM says so. |
 
@@ -842,7 +865,7 @@ Its private outputs (the sanitized view, the registry and hidden-name lists, the
 6. **Apply** the decision with a short private reason. Questions the DM deferred become held items (`partial` on a published page). Then `refresh`, and tell the DM about any other page the session's rulings changed.
 7. **Next note, or finish:** commit the vault (with the DM's approval, only the files the session changed), `refresh --preflight`, list what will go live, and `push` on the DM's yes. If the DM stops without pushing, the local commits wait for the next session's refresh.
 
-**The helper's interface.** The helper imports this repo's modules directly, from the DM's checkout: `scripts/lib/{vault,policy,generator,names,state,queue,sessions}.mjs`, `scripts/sanitize.mjs`, `scripts/check.mjs`, and `src/lib/{frontmatter,model}.mjs`, and it runs `scripts/sync-local.mjs` with the flags above. Those exports and flags are an interface. This repo's tests can't run the helper, since it lives in the private vault, so a change to them is checked against the helper (a `refresh` and a `check` on the real vault, reporting counts only) before it's pushed.
+**The helper's interface.** The helper imports this repo's modules directly, from the DM's checkout: `scripts/lib/{vault,policy,generator,names,state,queue,sessions,images}.mjs`, `scripts/sanitize.mjs`, `scripts/check.mjs`, and `src/lib/{frontmatter,model}.mjs`, and it runs `scripts/sync-local.mjs` with the flags above. Those exports and flags are an interface. This repo's tests can't run the helper, since it lives in the private vault, so a change to them is checked against the helper (a `refresh` and a `check` on the real vault, reporting counts only) before it's pushed.
 
 ### 5.15 Publishing after a session (`/ingest-session`)
 
@@ -865,7 +888,7 @@ It never edits the content repo or the PR branch: every run recompiles every pag
 
 Each milestone ends with something that works and can be checked on its own, and they're sized to take roughly equal effort. Every milestone's review includes confirming that nothing campaign-secret entered this repo; the automated leak sweep would also check this, but it's deferred with M6.
 
-M1–M5 are done. M6 is deferred (§2, 2026-12-02), and M7 is next. M1–M5 are kept as they were planned; `STATUS.md` records how each was built and where the build differs.
+M1–M5 are done. M6 is deferred (§2, 2026-12-02). M7 is built and live, and waits on the DM's approval of the design. M1–M5 are kept as they were planned; `STATUS.md` records how each was built and where the build differs.
 
 ### M1: Live skeleton, hardened
 
@@ -1013,7 +1036,7 @@ M1–M5 are done. M6 is deferred (§2, 2026-12-02), and M7 is next. M1–M5 are 
 
 ### M7: The Iridia look
 
-**Next** (2026-12-02), built while the DM works through the backlog with `/portal-page`.
+**Built** (2026-12-02), while the DM works through the backlog with `/portal-page`; its last criterion is the DM's approval of the design. The vault's `/portal-page` was updated for images in the same change (its helper commits `assets/`, and its `check` uses the image index).
 
 **Deliverable:** the site looks and feels like the campaign, with images.
 

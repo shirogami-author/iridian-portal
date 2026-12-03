@@ -50,7 +50,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { BASE, INDEX_SLUG } from '../src/lib/model.mjs';
-import { checkCompiledPage } from '../src/lib/page-rules.mjs';
+import { checkCompiledPage, stripCode } from '../src/lib/page-rules.mjs';
 import { collectHeadings, compileSources, quietErrors, readJson, readSources, todayUtc } from './compile.mjs';
 import { assetsIn, imageResolver } from './lib/images.mjs';
 import { loadRegistry, normalizeName } from './lib/names.mjs';
@@ -336,7 +336,7 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
 		}
 		// Alt text is the page title, as the compiler writes it.
 		const title = String(parsed.get(page.note).data?.title ?? '').replace(/[[\]\\]/g, '');
-		for (const match of parsed.get(page.note).body.matchAll(/!\[([^\]\n]*)\]\(/g)) {
+		for (const match of stripCode(parsed.get(page.note).body).prose.matchAll(/!\[([^\]\n]*)\]\(/g)) {
 			if (match[1] !== title) results.get(page.note).push({ code: 'images:alt', detail: '' });
 		}
 	}

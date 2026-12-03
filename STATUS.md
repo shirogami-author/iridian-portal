@@ -17,7 +17,7 @@ milestones.
 | M4: Nightly pipeline, without Claude | **Done** | 2026-11-30 |
 | M5: Claude generator, with the DM as the gate | **Done** | 2026-12-02 |
 | M6: Auditor and automatic publishing | **Deferred** (SPEC §2, 2026-12-02) | |
-| M7: The Iridia look | Not started (**next**) | |
+| M7: The Iridia look | **Built and live**; waiting on the DM's approval of the design | |
 | M8: Interactive bootstrap and operations | Not started | |
 
 ## M1: Live skeleton, hardened
@@ -1373,9 +1373,273 @@ real name in the doc diff or in those commits.
 at the close. `/portal-page` refuses to run while it is, so the DM merges or
 closes it before the next interactive session.
 
+## M7: The Iridia look
+
+### Delivered
+
+- **Images through the compiler** (`scripts/lib/images.mjs`, SPEC §5.6):
+  - an **image index** of the raw vault's images (`png`, `jpg`, `webp`,
+    `gif`), each with a content hash. It holds vault paths, so it's private:
+    local mode writes it to the work folder as `images.json`, never to a
+    repo;
+  - images in a `DM Notes` folder or a dot folder are never published. An
+    embed that could also mean one of them, or several images, is
+    `ambiguous` and holds the page;
+  - **battle maps are held by default**: any path word that is or ends in
+    "map" or "maps", or is "battle", "combat", "encounter", "grid", or
+    "tactical" (`Harbor Map.png`, `HarborMap.png`, `citymaps/…`);
+  - **`image <file>: …` rulings**: the file by name, path, or wikilink,
+    case-insensitively (no extension matches any). Only exactly "publish",
+    optionally with a parenthetical that cites a note, publishes; anything
+    else holds, and a hold beats a publish. A publish that matches several
+    files publishes none. Rulings that name no image are counted in the
+    report. A note's frontmatter may carry them too
+    (`portal: ["image Portrait.png: publish"]`), and the vault reader turns
+    that entry into the Policy's own `- image …` line;
+  - **a page may embed only an image its own note embeds** in the sanitized
+    view, compared by the file each resolves to (`images:not-in-note`).
+    That's required, not evidence: an image is a claim, like a description
+    (SPEC §3.2);
+  - the compiler turns `![[file.png]]` (by name or path, with or without a
+    `|size`) into `![<page title>](../…/assets/images/<hash>.<ext>)`,
+    relative to the page, so Astro optimizes it. Alt text is the page title,
+    without brackets or backslashes. A held, missing, ambiguous, hidden,
+    unreadable, or too-large (over 25 MB) image holds the page (`images:*`,
+    a formatting code, so the page reverts), except on a handout, which
+    drops the image and keeps its text. A source that writes a Markdown
+    image itself is held. Without an index, every embed is stripped, as
+    before;
+  - images are fully decoded when indexed (with a pixel limit), so a
+    damaged file holds only its pages. A held or hidden image keeps its
+    byte-identical copies held too. The asset hash covers an encoder
+    version, so a change to the encoder renames every asset;
+  - `writeAssets` writes each image the final pages use to the content
+    repo's `assets/images/<hash>.<ext>`, resized to at most 1600 px on its
+    longest side and re-encoded, which drops EXIF and every other metadata
+    field. It never rewrites an existing asset (its name is its source's
+    hash), and removes assets no page uses, so an image comes down with the
+    last page that shows it.
+- **Checks and guards:**
+  - the page rules accept exactly that image form, at the page's own depth;
+    anything else is `images:markdown` (and a relative link is still
+    `links:external`);
+  - `checkPages` refuses a page that refers to an asset the index doesn't
+    publish (`images:missing`), so a page reverted to a version that shows
+    a now-held image is dropped, and its asset removed. Without an index,
+    any image fails (`images:unverified`). An image's alt text must be the
+    page title (`images:alt`). To the name checks an image reads as
+    nothing where it stands (so it can't split a name), and its alt text
+    is checked on its own;
+  - the build guard refuses anything in `assets/` but hash-named images,
+    and a page whose image isn't staged;
+  - `check-site` allows `<img>` and `<source>` only from hash-named
+    `_astro/` files (`<32 hex>.<astro hash>.<ext>`, `src` and every
+    `srcset` entry), an `<img>` only with an `alt` attribute, and only the
+    attribute values Astro writes.
+- **The sync** builds the index in `finish` (from the raw vault, with the
+  merged Policy's image rulings), passes it to the compiler and the checks,
+  writes assets after the pages, and commits `docs` and `assets` together
+  (`CONTENT_DIRS`). The off-mode preview copies both. `commitAll` skips a
+  path that is neither on disk nor tracked, since a content repo may have no
+  `assets/` yet. The report and the counts line give image counts.
+- **Staging:** `stage-content` copies `assets/` to `src/content/assets/`
+  (git-ignored), where the pages' relative paths point, and refuses any
+  other file there.
+- **The theme** (`src/styles/theme.css`, `portal.css`): an iridian
+  green-blue and brass palette; dark mode is ink, light mode parchment.
+  Every text and badge colour pair is at least 4.5:1 (checked by script).
+  Headings and reading text in a book face from the reader's own fonts
+  (Iowan Old Style, Palatino, Georgia), UI in the system face; no web
+  fonts, so the site loads nothing from elsewhere.
+- **Component overrides** (`src/components/`):
+  - `SiteTitle`: an inline-SVG emblem, the title, and the campaign's name on
+    wide screens. The favicon is the same emblem, with a dark-mode variant;
+  - `PageTitle`: badges under the title (category; a place's region path; a
+    hero's or party page's campaign; a session's campaign and act) and
+    "Also known as" for aliases. Only frontmatter the page already carries;
+  - `MarkdownContent`: renders the compiled Markdown as Starlight does, then
+    "Mentioned in" (backlinks, sessions first in play order, then pages by
+    title) on every page but the landing page, which gets its own sections
+    instead. They sit outside `.sl-markdown-content`, and the override has
+    no scoped styles, so `check-site`'s content allowlist still covers
+    exactly the compiled Markdown.
+- **The landing page** (`Landing.astro`): the latest session of each
+  campaign, then The Story So Far (the compiled landing page), then each
+  campaign's party page and heroes with portraits (a monogram when a hero
+  has none), browse tiles with counts, a tile for each session index, and
+  the eight most recently updated pages (from `lastUpdated`).
+- **Portraits:** a page whose body opens with an image shows it as a framed
+  portrait, floated right on wide screens and centred above the text on
+  narrow ones (CSS only, no new frontmatter). The landing page uses the
+  same image for the hero's card, through `astro:assets`.
+- **Browse pages** (`src/pages/browse/[group].astro`): People (by category),
+  Places (by top-level region), Organizations, Items, History, Lore,
+  Handouts. A group with no pages has no page.
+- **Site data** (`src/site/catalog.mjs`): backlinks, latest sessions,
+  parties, recently updated, groups, and portraits, all computed from the
+  compiled pages at build time. It lives outside `src/lib/`, which must not
+  depend on Astro.
+- **Images in Astro** (`astro.config.mjs`): `layout: 'constrained'` with
+  responsive styles, so every image gets a `srcset` of WebP widths.
+- **The performance budget** (`check-site`): each HTML page under 250 KB,
+  each optimized image under 300 KB, and the site's CSS under 150 KB and
+  JavaScript under 200 KB in total (uncompressed).
+- **The `/sync-portal` skill and the publication policy in `CLAUDE.md`**
+  now allow an image embed that the note itself embeds, on its own page,
+  with the portrait first.
+- **Fixtures:** invented images in `test/fixtures/world/images/` (three
+  portraits, a map published by a ruling in `test/fixtures/world/policy.md`,
+  a battle map held by default, and a `DM Notes` image), embedded by four
+  fixture sources; two new failing fixtures (`images:held`,
+  `images:hidden`); the image file names are on the fixture's list of
+  strings that must never reach the built site.
+- **The vault's `/portal-page`** (with the DM's go-ahead, 2026-12-02; two
+  local vault commits, pushed with the next session's `push`): the helper
+  imports `scripts/lib/images.mjs`; `refresh` commits the content clone's
+  `docs/` and `assets/`; `check` passes the last refresh's image index
+  (`images.json`) and the sanitized notes' embeds to `checkSources`;
+  `context` lists the images a note embeds and whether each can be
+  published, with the ruling that would publish a held one. The skill
+  allows an image the note itself embeds, portrait first, and says an
+  embed isn't evidence by itself.
+- **Tests:** 186 unit tests (up from 165) and 16 site tests (up from 11).
+
+### Verification (2026-12-02)
+
+Checked locally first, against the fixture build and a local build of the
+real content (staged from the content clone, git-ignored, nothing
+committed; counts only here):
+
+- **Lighthouse** 12.3 (mobile, headless Chromium 131): accessibility,
+  performance, and best practices all **100**, in both light and dark mode,
+  on the real landing page, a hero page, and a session page; and 100 on the
+  fixture's landing page, a hero page with a portrait, a place with a map,
+  and a browse page.
+- **360 px:** every page of the real build (157 pages) and of the fixture
+  build (30), in both themes, has no horizontal scroll (Playwright,
+  `scrollWidth` at a 360 px viewport).
+- **No image's original file name in the built site:** the fixture's six
+  image file names are on its list of strings that must never appear, and
+  the site test searches every built file, Pagefind's index decompressed.
+  Every built image is named `<32 hex>.<astro hash>.webp`, and `check-site`
+  refuses any other image source.
+- **Content `main` stays buildable:** origin's content `main` (169 pages)
+  builds with this code, and `check-site` passes on it (179 HTML pages,
+  within the performance budget). The real site had 90 KB of HTML on its
+  largest page, 100 KB of CSS, and 120 KB of JavaScript.
+- **Colour contrast:** every text and badge colour pair is at least 4.5:1
+  in both themes (computed; the lowest is 6.7:1 for badges).
+- **The vault helper:** `refresh`, `context`, and `check` run against
+  throwaway clones of the content and state repos (`PORTAL_PAGE_STATE`,
+  `PORTAL_PAGE_CONTENT`, `PORTAL_PAGE_WORK`), with the real vault: 169
+  pages, nothing changed, nothing held; 18 vault images, all publishable by
+  default; a real note's own image compiles to a hash-named asset in
+  `check`, and an image the note doesn't embed fails `images:not-in-note`.
+  `apply` followed by `refresh` wasn't run, even on the throwaway clones:
+  the auto-mode classifier refused it as an outward action.
+- **The DM's approval of the design:** waiting. The design is live for the
+  DM to judge.
+
+### Review
+
+Three rounds of independent review (Opus, medium effort), with probes on
+invented images, sources, and pages:
+
+1. **Round 1:** no leak path; four should-fix findings and several minor
+   ones, all fixed:
+   - an escaped bracket in alt text (`![x\](…)](…)`) passed the page rules
+     and let any same-site path become an image source (`check-site` would
+     have caught it at deploy);
+   - `image` rulings failed open when written as a wikilink, without an
+     extension, with a hedge, or after an earlier publish;
+   - "an image the note embeds" wasn't enforced, so an embed copied out of
+     a DM-only callout would publish;
+   - deleting an asset by hand neither took it down nor stayed deleted
+     (documented: take an image down with a hold ruling);
+   - minor: an image could split a hidden name past the name checks; a
+     truncated image would fail the whole run; a byte-identical copy got
+     around a hold; existing assets were never re-encoded; `<source>` wasn't
+     checked; more battle-map words.
+
+   Also raised: the vault helper committed only `docs/` and checked drafts
+   without the image index. The DM had already asked for the helper to be
+   updated, and it was.
+2. **Round 2:** no leak; three should-fix and six minor findings, all
+   fixed: the note rule compared file names, not images; a source could
+   write the compiled image form itself (skipping the note rule and the
+   alt text's name check); a handout with an image would be held; a hedge
+   in parentheses published; rulings on hidden images counted as matching
+   nothing; a shared-name publish covered every file of that name; copies
+   of hidden images were published.
+3. **Round 3:** nothing blocking, no leak; five minor findings. Fixed:
+   image syntax in inline or fenced code failed the new rules; a publish
+   with a folder could still match several files. Documented: bumping the
+   encoder version drops reverted pages with images for one run; a
+   parenthetical after "publish" isn't read beyond needing a citation.
+
+### Findings
+
+- **Images need site code and compiler code together.** Astro optimizes a
+  Markdown image only by a relative path from the page, so the compiler
+  writes `../…/assets/images/…` and staging puts `assets/` next to `docs/`
+  in `src/content/`, where those paths land. The page rules check the
+  `../` count against the page's depth.
+- **Astro keeps the source file name in its output** (`<name>.<hash>.webp`),
+  so hashing the name in the compiler is what keeps original names out of
+  the site. Astro's own re-encode drops metadata too, but the content repo
+  holds exactly what is public, so the compiler strips it first.
+- **Starlight gives the landing page an empty id** in route data, while the
+  collection calls it `index`; the body override accepts both.
+- **A component's scoped styles would put attributes on
+  `.sl-markdown-content`** and fail `check-site`'s content allowlist, so the
+  overrides have no scoped styles; all styles are global, in
+  `src/styles/`.
+- **Starlight wraps headings** (`.sl-heading-wrapper`) for their anchor
+  links, so heading rules and spacing target the wrapper.
+- **The battle-map rule is a name heuristic.** A battle map named, say,
+  "Docks at night.png" publishes if a published page embeds it. The
+  evidence rule and the DM's review cover it; a hold ruling fixes one.
+  **For the DM:** should images other than hero portraits be held by
+  default, like maps? Not built.
+- **The index reads every vault image on every run** (18 now, all small).
+  Cache it by size and modification time if that grows slow.
+- **Images in recaps** still make a session non-verbatim (`extractRecap`),
+  so its page isn't published until the recap has no embed. Raise with the
+  DM before M8's read-through.
+- **Playwright's Chromium download stalled** at the unzip step under
+  Node 26. Unzipping the downloaded archive by hand (`ditto -x -k`) into
+  the browser cache worked. Lighthouse and Playwright were installed in a
+  scratch folder, never in this repo.
+- **The DM decided M5's round 4 code findings are non-issues** (2026-12-02),
+  so they weren't fixed before M7's push, as Carried forward had asked.
+
+### Where M7 differs from the spec
+
+All of these went into SPEC.md at this close (§2, §3.2, §5.1, §5.2, §5.6,
+§5.9, §5.11, §5.14, §6), with a dated note in §2.
+
+- A page may show only images its own note embeds, and that isn't
+  evidence by itself (§3.2, §5.6).
+- Battle maps are found by name, with more words than "map"; a hold beats
+  a publish; rulings match any form of the file name (§5.11).
+- Handouts drop an image they may not show instead of being held (§5.6).
+- The landing page, badges, backlinks, browse pages, and portraits are
+  site code, with no new frontmatter; a performance budget is part of
+  `check-site` (§5.2).
+- The helper's interface gains `scripts/lib/images.mjs`, and `refresh`
+  commits `assets/` (§5.14).
+
 ## Proposed spec changes
 
 None pending.
+
+### Folded in from M7 (2026-12-02)
+
+M7's changes went into SPEC.md as it was built (see M7, "Where M7 differs
+from the spec"), with a dated note in §2: §3.2 (images are claims), §5.1,
+§5.2 (the look, the landing page, and the performance budget), §5.6
+(images), §5.9 (the image rules), §5.11 (`image` rulings), §5.14 (the
+helper's interface), and §6.
 
 ### Folded in from M5 (2026-12-02)
 
@@ -1632,9 +1896,8 @@ Findings that affect later milestones, grouped by the milestone they affect.
   helper. Treat `--no-git` as a production flag, not a test hook.
 - **Review round 4's code findings** (M5, Review round 4): two
   should-fix and two minor, all fail-open or silent-failure edges that
-  no current vault data triggers. Fix them, with tests, before M7's first
-  push, or sooner if the DM adds a real name with a lowercase word or a
-  rulings key in another spelling.
+  no current vault data triggers. *Update (2026-12-02): the DM considers
+  them non-issues, not worth fixing.*
 - **The two publishing paths share state.** Anything that changes how a run
   records itself (`state.json`'s `runs`, the trailer, the manifest) has to
   keep the helper's commits readable to the CI sync, and the other way round.
@@ -1807,15 +2070,14 @@ Deferred (SPEC §2, 2026-12-02). These notes wait for it.
 
 ### M7
 
-- **The vault's `/portal-page` forbids images and embeds** in its drafts.
-  When the compiler takes images, tell the DM what to change in the skill.
-- **Images in recaps:** `extractRecap` treats an embed as unexpected and
-  skips the session. Revisit when images arrive.
-- **The landing page needs a component.** The guard refuses `template` and
-  `hero`, so the M7 landing page (portraits, latest session, quick links)
-  should be built in site code.
-- **Images:** the guard and the page rules refuse Markdown images
-  (`images:markdown`) until M7 adds them through the compiler.
+Each note below was handled in M7 (see that section), except where it says
+otherwise.
+
+- **The vault's `/portal-page` forbids images:** the skill and its helper
+  were updated in the vault, with the DM's go-ahead.
+- **Images in recaps:** unchanged; moved to M8.
+- **The landing page needs a component:** built in site code.
+- **Images:** the page rules accept the compiler's image form only.
 
 ### M8
 
@@ -1828,6 +2090,13 @@ Deferred (SPEC §2, 2026-12-02). These notes wait for it.
   deploy depends on the second. The runbook records both dates.
 - **A usage-limit drill** moved to M6; M8's runbook covers a session
   stopped by the limit instead.
+- **Images in recaps** (from M7): a recap with an embed is still skipped as
+  non-verbatim. Ask the DM whether recaps should carry images.
+- **Image defaults** (from M7): ask the DM whether images other than hero
+  portraits should be held by default, like battle maps.
+- **The runbook** should say how to take an image down (a hold ruling, or
+  deleting its pages; never the asset alone), and that `ENCODER_VERSION` is
+  bumped only when no page is held.
 
 ### Tooling notes
 

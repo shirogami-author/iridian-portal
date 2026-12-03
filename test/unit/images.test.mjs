@@ -298,3 +298,16 @@ test('round 2: hedged publishes hold; rulings on hidden images count as matched;
 	assert.equal(shared.unmatchedRulings, 1);
 	assert.equal(status(await index([{ file: 'Art/Old Map.png', text: 'publish' }]), 'Art/Old Map.png'), 'publish');
 });
+
+test('round 3: image syntax in code is not an image; a publish naming several files publishes none', async () => {
+	const { root: dir, files } = await imageFolder({ 'A/Art/x.png': await png(), 'B/Art/x.png': await png(46, 46) });
+	const index = await buildImageIndex({ root: dir, files, rulings: [{ file: 'Art/x.png', text: 'publish' }] });
+	assert.equal(index.unmatchedRulings, 1);
+	const images = imageResolver(index);
+	const manifest = { Note: { status: 'published', slug: 'lore/markdown' } };
+	const body = 'Write `![alt](x)` in Markdown.\n\n```\n![alt](x)\n```\n';
+	const { pages, failures } = compileSources({ sources: [{ note: 'Note', text: source({ title: 'Markdown', category: 'lore' }, body) }], manifest, registry: registryOf([]), today: '2026-12-02', images });
+	assert.deepEqual(failures, []);
+	const results = checkPages({ pages, manifest, registry: registryOf([]), vaultNames: [], vaultFolders: [], images });
+	assert.deepEqual(results.get('Note'), []);
+});

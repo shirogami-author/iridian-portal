@@ -38,7 +38,10 @@ export const ASSET_FILE = /^[0-9a-f]{32}\.(?:png|jpg|webp)$/;
 export const MAX_DIMENSION = 1600;
 /**
  * Part of every asset's hash. Bump it when `encode` changes, so every asset
- * is written again under a new name.
+ * is written again under a new name. On the first run after a bump, a page
+ * kept at its last version (reverted for some other reason) still refers to
+ * an old name, so it's dropped (`images:missing`) until it compiles again:
+ * bump it when no page is held.
  */
 export const ENCODER_VERSION = 'v1';
 /** Source images with more pixels than this aren't decoded (`unreadable`). */
@@ -116,9 +119,10 @@ function names(target, rel) {
 export async function buildImageIndex({ root, files, rulings = [] }) {
 	const parsed = rulings.map(({ file, text }) => ({ target: normalizeTarget(file), status: rulingStatus(text), used: false })).filter((r) => r.target);
 	const imageFiles = files.map((f) => f.rel).filter(isImageFile);
-	// A publish ruling that names a file only by a name several files share
-	// (`image Portrait.png: publish`) publishes none of them; it's reported.
-	for (const r of parsed) r.ambiguous = r.status === 'publish' && !r.target.includes('/') && imageFiles.filter((rel) => names(r.target, rel)).length > 1;
+	// A publish ruling that names several files (`image Portrait.png:
+	// publish`, with two portraits of that name) publishes none of them;
+	// it's reported.
+	for (const r of parsed) r.ambiguous = r.status === 'publish' && imageFiles.filter((rel) => names(r.target, rel)).length > 1;
 	// Every ruling that names a file counts, and a hold beats a publish.
 	const rulingFor = (rel) => {
 		const matching = parsed.filter((r) => names(r.target, rel));

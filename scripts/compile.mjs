@@ -42,6 +42,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { FrontmatterError, formatPage, parsePage } from '../src/lib/frontmatter.mjs';
 import { INDEX_SLUG, PAGE_FIELDS, SOURCE_FIELDS, slugToHref } from '../src/lib/model.mjs';
+import { stripCode } from '../src/lib/page-rules.mjs';
 import { buildImageIndex, embedTarget, embeddedByNote, imageResolver, isImageFile, toContentRoot, writeAssets } from './lib/images.mjs';
 import { loadRegistry } from './lib/names.mjs';
 import { parsePolicy } from './lib/policy.mjs';
@@ -325,10 +326,8 @@ export function compileSources({ sources, manifest, registry, previous = new Map
 		};
 		// Images come only from embeds: a source that writes a Markdown image
 		// itself would skip the image rules.
-		mapProseLines(body.split('\n'), (line) => {
-			if (/!\[[^\]\n]*\]\(/.test(line)) fail('images:markdown');
-			return line;
-		});
+		// Code (fenced or inline) is left alone.
+		if (/!\[[^\]\n]*\]\(/.test(stripCode(body).prose)) fail('images:markdown');
 		let lines = mapProseLines(body.split('\n'), (line) => line.replace(/!\[\[([^[\]\n]*)\]\]/g, (_, inner) => embed(inner)));
 		lines = convertCallouts(lines, ctx).lines;
 		mapProseLines(lines, (line) => {
