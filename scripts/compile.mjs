@@ -306,7 +306,7 @@ export function compileSources({ sources, manifest, registry, previous = new Map
 			if (images && isImageFile(target) && typeof slug === 'string') {
 				// A page shows only images its own note embeds in its main body
 				// (deterministic pages copy theirs from the note itself).
-				if (noteEmbeds && !exempt && !embeddedByNote(target, noteEmbeds.get(note) ?? new Set())) {
+				if (noteEmbeds && !exempt && !embeddedByNote(target, noteEmbeds.get(note) ?? new Set(), images)) {
 					fail('images:not-in-note', target);
 					stats.embedsStripped += 1;
 					return '';
@@ -316,11 +316,19 @@ export function compileSources({ sources, manifest, registry, previous = new Map
 					stats.imagesEmbedded += 1;
 					return `![${alt}](${toContentRoot(slug)}assets/${image.asset})`;
 				}
-				fail(`images:${image.status}`, image.reason === image.status ? target : `${image.reason}: ${target}`);
+				// A handout is the DM's text, published as written: an image it
+				// may not show is left out, rather than holding the handout.
+				if (data.category !== 'handout') fail(`images:${image.status}`, image.reason === image.status ? target : `${image.reason}: ${target}`);
 			}
 			stats.embedsStripped += 1;
 			return '';
 		};
+		// Images come only from embeds: a source that writes a Markdown image
+		// itself would skip the image rules.
+		mapProseLines(body.split('\n'), (line) => {
+			if (/!\[[^\]\n]*\]\(/.test(line)) fail('images:markdown');
+			return line;
+		});
 		let lines = mapProseLines(body.split('\n'), (line) => line.replace(/!\[\[([^[\]\n]*)\]\]/g, (_, inner) => embed(inner)));
 		lines = convertCallouts(lines, ctx).lines;
 		mapProseLines(lines, (line) => {

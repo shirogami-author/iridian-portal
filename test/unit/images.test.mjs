@@ -215,7 +215,10 @@ test('a held image keeps its byte-identical copies down too', async () => {
 	const bytes = await png();
 	const { root: dir, files } = await imageFolder({ 'Art/kept.png': bytes, 'Art/copy.png': bytes });
 	const images = imageResolver(await buildImageIndex({ root: dir, files, rulings: [{ file: 'kept.png', text: 'hold' }] }));
-	assert.deepEqual(images.resolve('copy.png'), { status: 'held', asset: null, reason: 'copy-of-held' });
+	assert.deepEqual(images.resolve('copy.png'), { status: 'held', asset: null, reason: 'copy-of-held', rel: 'Art/copy.png' });
+	// So does a DM-folder image: its copy in a public folder isn't published.
+	const hidden = await imageFolder({ 'DM Notes/sketch.png': bytes, 'Art/sketch-copy.png': bytes });
+	assert.equal(imageResolver(await buildImageIndex(hidden)).resolve('sketch-copy.png').status, 'held');
 });
 
 test('a truncated image is unreadable in the index, so it holds only its pages', async () => {
@@ -253,4 +256,45 @@ test('an image between the halves of a hidden name still reads as the name', asy
 	const text = `---\ntitle: "A Harbor"\ncategory: "place"\nregion: "saltglass-coast"\n---\n\nMae![A Harbor](../../../assets/images/${'f'.repeat(32)}.png)lis was here.\n`;
 	const results = checkPages({ pages: [{ note: 'Harbor', slug: 'places/saltglass-coast/a-harbor', text }], manifest: {}, registry: world.registry, vaultNames: [], vaultFolders: [], mode: 'full', hidden: [{ name: 'Maelis', note: 'Maelis Corrow' }], realNames: [], images: world.images });
 	assert.ok(results.get('Harbor').some((i) => i.code === 'names:hidden'));
+});
+
+test('round 2: the note rule compares images, not file names; sources may not write images; handouts drop held images', async () => {
+	const { root: dir, files } = await imageFolder({ 'Art/hero.png': await png(), 'Secret/hero.png': await png(42, 42), 'DM Notes/letter-seal.png': await png(43, 43) });
+	const images = imageResolver(await buildImageIndex({ root: dir, files }));
+	const manifest = { Hero: { status: 'published', slug: 'party/main/wren' }, Letter: { status: 'published', slug: 'handouts/a-letter' } };
+	const compile = (sources, noteEmbeds) => compileSources({ sources, manifest, registry: registryOf([]), today: '2026-12-02', images, noteEmbeds });
+	const hero = (body) => [{ note: 'Hero', text: source({ title: 'Wren', category: 'hero', campaign: 'main' }, body) }];
+	const notes = new Map([['Hero', embedsIn('![[Art/hero.png]]')], ['Letter', embedsIn('![[letter-seal.png]]')]]);
+	// Same file name, another folder: a different image.
+	assert.deepEqual(compile(hero('![[Secret/hero.png]]\n\nText.'), notes).failures[0].issues.map((i) => i.code), ['images:not-in-note']);
+	assert.deepEqual(compile(hero('![[Art/hero.png]]\n\nText.'), notes).failures, []);
+	// A source can't write the compiled image form itself.
+	const [asset] = assetsIn(compile(hero('![[Art/hero.png]]\n\nText.'), notes).pages[0].text);
+	assert.ok(compile(hero(`![Maelis Corrow](../../../assets/${asset})\n\nText.`), notes).failures[0].issues.some((i) => i.code === 'images:markdown'));
+	// A handout keeps its text and loses an image it may not show.
+	const letter = [{ note: 'Letter', text: source({ title: 'A Letter', category: 'handout' }, 'Dear friends,\n\n![[letter-seal.png]]\n\nYours.') }];
+	const result = compile(letter, notes);
+	assert.deepEqual(result.failures, []);
+	assert.equal(assetsIn(result.pages[0].text).length, 0);
+});
+
+test('round 2: alt text must be the page title', async () => {
+	const world = await loadWorld();
+	const page = (alt) => ({ note: 'Orla', slug: 'people/orla', text: `---\ntitle: "Orla"\ncategory: "ally"\n---\n\n![${alt}](../../assets/images/${'a'.repeat(32)}.png)\n` });
+	const codes = (alt) => checkPages({ pages: [page(alt)], manifest: {}, registry: registryOf([]), vaultNames: [], vaultFolders: [], images: world.images }).get('Orla').map((i) => i.code);
+	assert.ok(codes('Maelis Corrow').includes('images:alt'));
+	assert.ok(!codes('Orla').includes('images:alt'));
+});
+
+test('round 2: hedged publishes hold; rulings on hidden images count as matched; a shared-name publish publishes nothing', async () => {
+	const { root: dir, files } = await imageFolder({ 'Art/Old Map.png': await png(), 'Maps/Old Map.png': await png(44, 44), 'DM Notes/plan.png': await png(45, 45) });
+	const index = async (rulings) => buildImageIndex({ root: dir, files, rulings });
+	const status = (i, rel) => i.images.find((x) => x.rel === rel).status;
+	assert.equal(status(await index([{ file: 'Art/Old Map.png', text: 'publish (not yet)' }]), 'Art/Old Map.png'), 'held');
+	assert.equal((await index([{ file: 'plan.png', text: 'hold' }])).unmatchedRulings, 0);
+	const shared = await index([{ file: 'Old Map.png', text: 'publish' }]);
+	assert.equal(status(shared, 'Art/Old Map.png'), 'held');
+	assert.equal(status(shared, 'Maps/Old Map.png'), 'held');
+	assert.equal(shared.unmatchedRulings, 1);
+	assert.equal(status(await index([{ file: 'Art/Old Map.png', text: 'publish' }]), 'Art/Old Map.png'), 'publish');
 });

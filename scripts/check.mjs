@@ -149,12 +149,17 @@ export function nameMatcher(entries) {
 
 /** A compiled page's text for name matching: frontmatter values and body, without link destinations. */
 function pageText(text) {
+	// An image reads as nothing where it stands, like the embed it was, so it
+	// can't split a name (`Mae![x](…)lis` is still "Maelis"). Its alt text
+	// is checked too, on a line of its own at the end.
+	const alts = [];
 	return (
 		String(text)
-			// An image reads as nothing, like the embed it was, so it can't
-			// split a name (`Mae![x](…)lis` is still "Maelis"). Its alt text is
-			// the title, which is checked on its own line.
-			.replace(/!\[[^\]\n]*\]\([^)\n]*\)/g, '\u0000')
+			.replace(/!\[([^\]\n]*)\]\([^)\n]*\)/g, (_, alt) => {
+				alts.push(alt);
+				return '\u0000';
+			})
+			.concat(`\n\n${alts.join('\n\n')}\n`)
 			.replace(/\]\([^)\n]*\)/g, '] ')
 			.replace(/^lastUpdated:.*$/m, '')
 			// A region is slug-shaped (`saltglass-coast/old-town`); hyphens
@@ -328,6 +333,11 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
 		for (const asset of new Set(assetsIn(page.text))) {
 			if (!images) results.get(page.note).push({ code: 'images:unverified', detail: asset });
 			else if (!images.published(asset)) results.get(page.note).push({ code: 'images:missing', detail: asset });
+		}
+		// Alt text is the page title, as the compiler writes it.
+		const title = String(parsed.get(page.note).data?.title ?? '').replace(/[[\]\\]/g, '');
+		for (const match of parsed.get(page.note).body.matchAll(/!\[([^\]\n]*)\]\(/g)) {
+			if (match[1] !== title) results.get(page.note).push({ code: 'images:alt', detail: '' });
 		}
 	}
 

@@ -87,7 +87,9 @@ writes it back. Delete the pages that show it instead (above), or add
 `"image <file>: hold"` to the note's `portal` frontmatter (or an `image`
 line to the Portal Policy). The next refresh or run then drops every page
 that shows it, and its asset with them, until the pages are rewritten
-without it.
+without it. Removing the embed from the vault note isn't enough
+on its own: the page then fails its check and keeps its last version,
+image included, until it's rewritten.
 
 **Only deletions stick.** Editing a page in the content repo by hand, to
 redact a sentence say, does *not* last: the next sync recompiles every page

@@ -76,10 +76,11 @@ const BATTLE_WORDS = new Set(['battle', 'combat', 'encounter', 'grid', 'tactical
 
 /**
  * The status an image ruling gives: `publish` only for exactly "publish",
- * optionally followed by a parenthetical ("publish (shown in [[Session 04]])").
- * Anything else, a hedged "publish? not yet" included, holds the image.
+ * optionally followed by a parenthetical that cites a note ("publish (shown
+ * in [[Session 04]])"). Anything else holds the image: a hedge such as
+ * "publish? not yet" or "publish (not yet)" included.
  */
-const rulingStatus = (text) => (/^publish[ \t]*(?:\([^)]*\))?[ \t]*\.?$/i.test(String(text).trim()) ? 'publish' : 'held');
+const rulingStatus = (text) => (/^publish[ \t]*(?:\((?=[^)]*\[\[)[^)]*\))?[ \t]*\.?$/i.test(String(text).trim()) ? 'publish' : 'held');
 
 /**
  * The file a ruling or an embed names, normalized for matching: wikilink
@@ -114,38 +115,43 @@ function names(target, rel) {
  */
 export async function buildImageIndex({ root, files, rulings = [] }) {
 	const parsed = rulings.map(({ file, text }) => ({ target: normalizeTarget(file), status: rulingStatus(text), used: false })).filter((r) => r.target);
+	const imageFiles = files.map((f) => f.rel).filter(isImageFile);
+	// A publish ruling that names a file only by a name several files share
+	// (`image Portrait.png: publish`) publishes none of them; it's reported.
+	for (const r of parsed) r.ambiguous = r.status === 'publish' && !r.target.includes('/') && imageFiles.filter((rel) => names(r.target, rel)).length > 1;
 	// Every ruling that names a file counts, and a hold beats a publish.
 	const rulingFor = (rel) => {
 		const matching = parsed.filter((r) => names(r.target, rel));
 		for (const r of matching) r.used = true;
-		if (matching.length === 0) return null;
-		return matching.some((r) => r.status === 'held') ? 'held' : 'publish';
+		if (matching.some((r) => r.status === 'held')) return 'held';
+		return matching.some((r) => !r.ambiguous) ? 'publish' : null;
 	};
+	const hashOf = (bytes) => createHash('sha256').update(`${ENCODER_VERSION}\u0000`).update(bytes).digest('hex').slice(0, 32);
 
 	const images = [];
-	for (const { rel } of files) {
-		if (!isImageFile(rel)) continue;
-		if (isHiddenPath(rel)) {
-			images.push({ rel, status: 'hidden', reason: 'dm-or-dot-folder', asset: null });
-			continue;
-		}
+	for (const rel of imageFiles) {
+		const ruled = rulingFor(rel);
 		const full = path.join(root, ...rel.split('/'));
 		const { size } = await stat(full);
 		if (size > MAX_BYTES) {
-			images.push({ rel, status: 'too-large', reason: 'too-large', asset: null });
+			images.push({ rel, status: isHiddenPath(rel) ? 'hidden' : 'too-large', reason: isHiddenPath(rel) ? 'dm-or-dot-folder' : 'too-large', asset: null });
 			continue;
 		}
 		const bytes = await readFile(full);
+		const asset = `images/${hashOf(bytes)}.${OUTPUT_EXTENSION[extOf(rel)]}`;
+		// A hidden image's hash is kept, so a byte-identical copy elsewhere is held too.
+		if (isHiddenPath(rel)) {
+			images.push({ rel, status: 'hidden', reason: 'dm-or-dot-folder', asset });
+			continue;
+		}
 		try {
 			// Decode it all, so a truncated file or a pixel bomb is found
 			// here, and holds only its pages, rather than failing the run.
 			await sharp(bytes, { limitInputPixels: MAX_PIXELS }).stats();
 		} catch {
-			images.push({ rel, status: 'unreadable', reason: 'unreadable', asset: null });
+			images.push({ rel, status: 'unreadable', reason: 'unreadable', asset });
 			continue;
 		}
-		const asset = `images/${createHash('sha256').update(`${ENCODER_VERSION}\u0000`).update(bytes).digest('hex').slice(0, 32)}.${OUTPUT_EXTENSION[extOf(rel)]}`;
-		const ruled = rulingFor(rel);
 		if (ruled) images.push({ rel, status: ruled, reason: 'ruling', asset });
 		else if (isBattleMap(rel)) images.push({ rel, status: 'held', reason: 'battle-map', asset });
 		else images.push({ rel, status: 'publish', reason: 'embedded', asset });
@@ -153,7 +159,7 @@ export async function buildImageIndex({ root, files, rulings = [] }) {
 	images.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
 	// Rulings that name no image (a typo, or a removed file) are reported,
 	// since an ignored hold would publish.
-	return { version: 1, images, unmatchedRulings: parsed.filter((r) => !r.used).length };
+	return { version: 1, images, unmatchedRulings: parsed.filter((r) => !r.used || r.ambiguous).length };
 }
 
 /** The target of an embed's inside (`folder/file.png|300`): the path, without size or heading. */
@@ -195,8 +201,8 @@ export function imageResolver(index) {
 			if (matches.length === 0) return { status: 'missing', asset: null, reason: 'missing' };
 			if (matches.length > 1) return { status: 'ambiguous', asset: null, reason: 'ambiguous' };
 			const [image] = matches;
-			if (image.status === 'publish' && heldAssets.has(image.asset)) return { status: 'held', asset: null, reason: 'copy-of-held' };
-			return { status: image.status, asset: image.status === 'publish' ? image.asset : null, reason: image.reason };
+			if (image.status === 'publish' && heldAssets.has(image.asset)) return { status: 'held', asset: null, reason: 'copy-of-held', rel: image.rel };
+			return { status: image.status, asset: image.status === 'publish' ? image.asset : null, reason: image.reason, rel: image.rel };
 		},
 		published: (asset) => published.has(asset),
 		sourceOf: (asset) => published.get(asset) ?? null,
@@ -219,13 +225,14 @@ export function embedsIn(text) {
 }
 
 /**
- * True if an embed in a page source names an image its note embeds: the
- * same target, or the same file name.
+ * True if an embed in a page source resolves to the same image file as one
+ * of its note's own embeds. A note embed that is missing or ambiguous counts
+ * for nothing.
  */
-export function embeddedByNote(target, noteEmbeds) {
-	const t = normalizeTarget(target);
-	const base = t.split('/').at(-1);
-	for (const e of noteEmbeds) if (e === t || e.split('/').at(-1) === base) return true;
+export function embeddedByNote(target, noteEmbeds, images) {
+	const page = images.resolve(target).rel;
+	if (!page) return false;
+	for (const e of noteEmbeds) if (images.resolve(e).rel === page) return true;
 	return false;
 }
 
