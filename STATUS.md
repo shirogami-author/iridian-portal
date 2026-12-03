@@ -1540,6 +1540,20 @@ committed; counts only here):
 - **The DM's approval of the design:** waiting. The design is live for the
   DM to judge.
 
+**Live (2026-12-02),** after pushing `6d5b833`: CI and the dispatched deploy
+passed, and the public deploy log shows counts only ("staged 169 page(s),
+0 image(s)", "Build passed: 179 HTML page(s)", and the `check-site` pass
+with the performance budget).
+
+| Criterion | Result |
+| --- | --- |
+| The DM approves the design | **Waiting** on the DM. |
+| Lighthouse accessibility at least 95 on the landing, character, and session pages | **Met, on the live site:** 100 on all three, in light and dark mode (performance and best practices 100 too). |
+| Pages work at 360 px with no horizontal scroll | **Met, on the live site:** all 178 pages, both themes. |
+| No image's original file name in the built site | **Met by construction and in tests:** the live site has no images yet (no published page embeds one). The fixture build's site test finds none of its six file names anywhere, and every deploy's `check-site` refuses an image that isn't hash-named. |
+
+The sitemap and `robots.txt` still return 404.
+
 ### Review
 
 Three rounds of independent review (Opus, medium effort), with probes on
