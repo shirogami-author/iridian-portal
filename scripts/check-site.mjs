@@ -10,7 +10,8 @@
 //   no event-handler attribute, no URL outside the site, and no raw `[[` or
 //   `[!secret` in its text;
 // - inside the Markdown content area, only the tags, attributes, and inline
-//   styles that Markdown, Starlight, and Expressive Code produce;
+//   styles that Markdown, Starlight, Expressive Code, and the portal's
+//   citation marks (src/integrations/citations.mjs) produce;
 // - every image in <main> has alt text, and loads only from the site's
 //   `_astro/` folder under a hash-named file (`<32 hex>.<astro hash>.webp`),
 //   so no original image file name reaches the site (SPEC §5.6);
@@ -137,6 +138,7 @@ const contentClasses = new Set([
 	'sl-anchor-link', 'sl-anchor-icon', 'starlight-aside', 'starlight-aside--note', 'starlight-aside--tip',
 	'starlight-aside--caution', 'starlight-aside--danger', 'starlight-aside__title', 'starlight-aside__icon',
 	'starlight-aside__content', 'contains-task-list', 'task-list-item', 'session-index', 'portal-entries', 'portal-entry-where',
+	'portal-cite', 'portal-references', 'portal-ref-back',
 	'expressive-code', 'frame', 'not-content', 'is-terminal', 'has-title', 'header', 'title', 'copy', 'feedback',
 	'code', 'ec-line', 'gutter', 'ln', 'indent', 'highlight', 'mark', 'ins', 'del', 'tm',
 ]);
@@ -224,12 +226,14 @@ function contentProblems(html) {
 				if (!ok || !token.attrs.some(([n]) => n === 'disabled')) found.add('content attribute');
 			}
 			if (!voidTags.has(token.name) && !token.raw.endsWith('/>')) stack.push({ name: token.name, classes });
+			// A citation mark's link carries the session's name as a tooltip.
+			const citeLink = token.name === 'a' && stack.some((e) => e.name === 'sup' && e.classes.includes('portal-cite'));
 			for (const [name, value] of token.attrs) {
 				if (name === 'dir' && !['auto', 'ltr', 'rtl'].includes(value)) found.add('content attribute');
 				if (name === 'id' && !contentId.test(value)) found.add('content attribute');
 				if (name === 'type' && token.name === 'input' && value !== 'checkbox') found.add('content attribute');
 				if (name.startsWith('aria-') && name !== 'aria-hidden' && name !== 'aria-label' && name !== 'aria-live') found.add('content attribute');
-				else if (!name.startsWith('aria-') && !contentAttrs.has(name) && !(name === 'title' && token.name === 'button')) found.add('content attribute');
+				else if (!name.startsWith('aria-') && !contentAttrs.has(name) && !(name === 'title' && (token.name === 'button' || citeLink))) found.add('content attribute');
 				else if (name === 'style' && !allowedStyle.test(value.trim())) found.add('content style');
 			}
 		}

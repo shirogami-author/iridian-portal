@@ -239,3 +239,19 @@ test('browse pages list every page in the group, people by category and places b
 	assert.match(text(main(await html('browse/places'))), /Saltglass Coast .*The Brass Lantern \(Harrowgate\)/);
 	assert.ok(!existsSync(path.join(dist, 'browse', 'handouts', 'index.html')));
 });
+
+test('session citations render as numbered marks, with a References list', { skip }, async () => {
+	const page = main(await html('people/captain-orla-venn'));
+	const marks = [...page.matchAll(/<sup id="(cite-ref-\d+-\d+)" class="portal-cite"[^>]*><a href="#(cite-note-\d+)" title="([^"]+)">\[(\d+)\]<\/a><\/sup>/g)];
+	assert.ok(marks.length >= 3, 'marks on the page');
+	// No citation is left in parentheses.
+	assert.doesNotMatch(text(page), /\(\s*Session \d+\s*\)/);
+	const list = page.slice(page.indexOf('<ol class="portal-references"'));
+	assert.ok(list.length > 0 && page.includes('id="references">References</h2>'), 'a References heading and list');
+	for (const [, refId, noteId, label, n] of marks) {
+		assert.equal(noteId, `cite-note-${n}`);
+		const item = list.match(new RegExp(`<li id="${noteId}">(.*?)</li>`))?.[1] ?? '';
+		assert.ok(item.includes(`href="#${refId}"`), `${noteId} links back to ${refId}`);
+		assert.match(item, new RegExp(`<a href="${BASE}/sessions/[^"]+/">${label}</a>`), `${noteId} links to ${label}`);
+	}
+});

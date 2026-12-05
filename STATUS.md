@@ -1664,9 +1664,42 @@ All of these went into SPEC.md at this close (§2, §3.2, §5.1, §5.2, §5.6,
 - The helper's interface gains `scripts/lib/images.mjs`, and `refresh`
   commits `assets/` (§5.14).
 
+### Update (2026-12-05): session citations as reference marks
+
+At the DM's request, pages read more smoothly: a session citation renders
+as a numbered superscript mark, wiki style, with a References list at the
+end of the page.
+
+- **Built in the site, not the content.** `src/integrations/citations.mjs`
+  is an mdast plugin for Sätteri (Astro 7's Markdown processor; remark
+  plugins would need `@astrojs/markdown-remark`, a new dependency). A small
+  integration adds it to the processor and fails the build if the processor
+  isn't Sätteri. Page sources, the compiler, the generator, the checks, and
+  "Mentioned in" are unchanged: they still see `([[Session 3]])`, which is
+  what the evidence rules (SPEC §3) and the DM's review need.
+- **What counts as a citation:** a parenthesis holding only links to session
+  pages, separated by commas, semicolons, or "and" (a mark each), or by a
+  dash (a range, one mark). Anything else is left as written, as are
+  headings and links. Marks number by first appearance; a session cited
+  again reuses its number, and its reference has a back link for each use.
+  Each mark carries the session's name as a tooltip.
+- **check-site** allows the three new classes (`portal-cite`,
+  `portal-references`, `portal-ref-back`) and a `title` only on a link
+  inside a `sup.portal-cite`.
+- **Checked:** unit tests (`test/unit/citations.test.mjs`, and check-site
+  cases), a site test on the fixture, `npm run build && npm run check:site`
+  on the real content (pass; every parenthesized session citation outside
+  a heading became a mark), and a look at a real page at desktop and phone
+  widths.
+
 ## Proposed spec changes
 
-None pending.
+- **§5.2 Rendering:** "No custom Markdown dialect" still holds (sources
+  are standard Markdown), but the site now rewrites session citations into
+  reference marks at build time (`src/integrations/citations.mjs`), and
+  `check-site`'s content allowlist covers what that produces. Add a bullet
+  saying so. *Reason:* the DM asked for pages that read more smoothly (see
+  M7, Update 2026-12-05).
 
 ### Folded in from M7 (2026-12-02)
 

@@ -29,6 +29,13 @@ test('rendered content passes when clean', async () => {
 	assert.equal(await run('<p><code dir="auto">x</code></p><ul class="contains-task-list"><li class="task-list-item"><input type="checkbox" disabled checked> done</li></ul>'), 'pass');
 	assert.equal(await run('<div class="sl-heading-wrapper level-h2"><h2 id="early-life">Early Life</h2><a class="sl-anchor-link" href="#early-life"><span aria-hidden="true" class="sl-anchor-icon"><svg width="16" height="16" viewBox="0 0 24 24"><path fill="currentcolor" d="M1 1"/></svg></span><span class="sr-only">Section titled “Early Life”</span></a></div>'), 'pass');
 	assert.equal(await run('<table><tr><td style="text-align:center">x</td></tr></table><span style="--0:#d6deeb;--1:#403f53">c</span>'), 'pass');
+	// A session citation mark and its reference (src/integrations/citations.mjs).
+	assert.equal(
+		await run(
+			'<p>Text<sup id="cite-ref-1-1" class="portal-cite" data-pagefind-ignore=""><a href="#cite-note-1" title="Session 3">[1]</a></sup>.</p><h2 data-pagefind-ignore="" id="references">References</h2><ol class="portal-references" data-pagefind-ignore=""><li id="cite-note-1"><span class="portal-ref-back"><a href="#cite-ref-1-1" aria-label="Back to the text">↑</a></span> <a href="/iridian-portal/sessions/act-1/session-3/">Session 3</a></li></ol>',
+		),
+		'pass',
+	);
 	assert.equal(await run('<link rel="stylesheet" href="/iridian-portal/_astro/ec.w36nc.css"><script type="module" src="/iridian-portal/_astro/ec.0vx5m.js"></script><figure>code</figure>'), 'pass');
 	// An optimized image, as Astro writes it for a compiled Markdown image.
 	assert.equal(
@@ -61,6 +68,9 @@ test('rendered content fails on comments, scripts, handlers, outside links, and 
 		['<p>Para <!X hidden> end.</p>', 'raw markup'],
 		['<p>Text <![CDATA[X]]> end.</p>', 'raw markup'],
 		['<p><a href="/iridian-portal/a/" title="tip">x</a></p>', 'content attribute'],
+		['<p><sup><a href="#n" title="tip">1</a></sup></p>', 'content attribute'],
+		['<p><sup class="portal-cite" title="tip"><a href="#n">1</a></sup></p>', 'content attribute'],
+		['<p><sup class="portal-cite"><a href="#n">1</a></sup><a href="/iridian-portal/a/" title="tip">x</a></p>', 'content attribute'],
 		['<img src="/iridian-portal/x.png">', 'image source'],
 		[`<img src="/iridian-portal/_astro/${HASH}.Ab_Cd.webp">`, 'image without alt'],
 		['<img alt="" src="/iridian-portal/_astro/harbor-map.Ab_Cd.webp">', 'image source'],

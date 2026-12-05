@@ -344,3 +344,36 @@
 	color: var(--sl-color-gray-3);
 	font-size: var(--sl-text-sm);
 }
+
+/* Session citations (src/integrations/citations.mjs) */
+.sl-markdown-content sup.portal-cite {
+	/* Keep the mark from opening up the line spacing. */
+	line-height: 0;
+	font-family: var(--sl-font);
+	font-size: 0.7em;
+	white-space: nowrap;
+}
+.sl-markdown-content sup.portal-cite a {
+	padding: 0 0.05em;
+	text-decoration: none;
+}
+.sl-markdown-content sup.portal-cite a:hover,
+.sl-markdown-content sup.portal-cite a:focus-visible {
+	text-decoration: underline;
+}
+.sl-markdown-content :is(sup.portal-cite, .portal-references > li):target {
+	border-radius: 0.2rem;
+	background: var(--portal-tone-gold-bg);
+}
+.sl-markdown-content .portal-references {
+	color: var(--sl-color-gray-3);
+	font-family: var(--sl-font);
+	font-size: var(--sl-text-sm);
+	line-height: 1.5;
+}
+.sl-markdown-content .portal-references > li {
+	margin: 0.15rem 0;
+}
+.sl-markdown-content .portal-ref-back a {
+	text-decoration: none;
+}
