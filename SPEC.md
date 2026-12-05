@@ -97,6 +97,10 @@ Changed while building M7 (2026-12-02):
 - **The landing page, badges, backlinks, and browse pages are site code** computed from the compiled pages, with no new frontmatter ([§5.2](#52-site)). A page's opening image is its portrait.
 - **A performance budget** is part of `check-site` ([§5.2](#52-site)).
 
+Changed after M7 (2026-12-05), by the DM:
+
+- **Session citations render as reference marks** ([§5.2](#52-site)): numbered superscripts with a References list, so pages read more smoothly. Only the rendering changes; page sources still cite sessions inline, where the evidence rules and the DM's review need them.
+
 ## 3. Publication policy
 
 This is the heart of the project.
@@ -370,6 +374,7 @@ The vault's `Minor NPCs.md` becomes one page, *Minor Acquaintances*. Each entry 
 - **Stack.** Astro and Starlight at the latest stable versions, pinned in `package-lock.json`, on Node LTS. `astro.config` sets `site` and `base: '/iridian-portal'`.
 - **Content loading.** Starlight's docs loader reads the sparse content checkout; the deploy step copies it into `src/content/docs/`, with no symlinks.
 - **Rendering.** No custom Markdown dialect, because the compiler (§5.6) has already produced standard Markdown. A build-time guard runs the §5.9 page rules on every staged page and fails the build if a page is MDX, has a frontmatter field outside the schema, sits in the wrong folder, or contains an unresolved `[[`, a `[!secret]` or other DM-only marker, raw HTML outside a small allowlist, hidden markup, or an external link. A post-build check (`check-site`) reads the rendered HTML and refuses comments and other hidden markup, scripts, event handlers, URLs outside the site, and, inside the Markdown content area, any tag, attribute, class, or inline style that Markdown, Starlight, and Expressive Code don't produce.
+  - **Session citations render as reference marks.** At build time, a Markdown plugin (`src/integrations/citations.mjs`, run by Astro's Markdown processor, Sätteri) turns each parenthesized session citation into a numbered superscript mark, wiki style, and adds a References list at the end of the page. A citation is a parenthesis holding only links to session pages; anything else, and every heading, is left as written. Marks number by first appearance, a session cited again reuses its number, and each mark carries the session's name as a tooltip. The sources keep `([[Session 3]])` next to each claim, so the compiler, the checks, the evidence rules (§3), and "Mentioned in" are unaffected. `check-site`'s allowlist covers the marks' classes, and a `title` only on a mark's link.
 - **Navigation.** The sidebar is generated from the folders; empty groups are hidden. Each campaign has a session index built from session frontmatter, at `/sessions/main/` and `/sessions/prison-break/`. Each session page has previous and next links within its campaign; other pages have none.
   - Each campaign's sidebar group lists, in order: its party page, its heroes ("The Party" for the main campaign, "The Heroes" for Prison Break), and its sessions. The route middleware (`src/route-middleware.mjs`) lifts the party page out of the heroes group and drops a heroes group left empty. URLs and folders are unchanged.
   - The first "On this page" entry, the link to the top of the page, carries the page's title rather than Starlight's "Overview", since most pages open with an `## Overview` heading of their own.

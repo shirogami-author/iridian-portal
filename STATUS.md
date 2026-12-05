@@ -1694,12 +1694,12 @@ end of the page.
 
 ## Proposed spec changes
 
-- **§5.2 Rendering:** "No custom Markdown dialect" still holds (sources
-  are standard Markdown), but the site now rewrites session citations into
-  reference marks at build time (`src/integrations/citations.mjs`), and
-  `check-site`'s content allowlist covers what that produces. Add a bullet
-  saying so. *Reason:* the DM asked for pages that read more smoothly (see
-  M7, Update 2026-12-05).
+None pending.
+
+### Folded in after M7 (2026-12-05)
+
+The session-citation marks (M7, Update 2026-12-05) went into §5.2, under
+Rendering, with a dated note in §2.
 
 ### Folded in from M7 (2026-12-02)
 
