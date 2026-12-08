@@ -1735,6 +1735,40 @@ look as if it's decaying. Sources stay plain Markdown.
   screenshots of the fixture page in both themes, with reduced motion on
   and off.
 
+### Update (2026-12-07): stronger strikes, melting letters, and colour
+
+The DM's feedback on the live page: struck text didn't read clearly enough
+as struck, and the twitching blanks never changed colour.
+
+- **Struck text stays struck**, with a heavier strike, and is greyed,
+  blurred, and faded, so readers skip it but can still read it with effort.
+  The strike is a background on the phrase (with `box-decoration-break:
+  clone` for wrapped lines), not a `line-through`: a text decoration moves
+  with each relatively positioned letter, so the line broke up as the
+  letters melted (review round 3).
+- **Letters melt one by one.** `src/integrations/melt.mjs` (a Sätteri hast
+  plugin, after the redaction marks) wraps each letter (grapheme) of struck
+  text in `span.portal-melt-char`, only on pages whose frontmatter has the
+  `corrupted` effect (it reads the frontmatter Astro passes the
+  processor). CSS has no randomness, so overlapping `nth-child` cycles
+  (durations on 2n, 3n, 5n, 7n; delays on 3n+1, 4n+2, 5n+3, 7n+4, 11n+5)
+  give each letter its own clock, and a custom property offsets each
+  phrase. A letter sags below the strike, drips, fades, and re-forms. The
+  letters stay inline, and the site test checks that Pagefind still
+  indexes the struck words whole. check-site allows `portal-melt-char`.
+- **Blanks flash colour.** Three glitch patterns on different clocks
+  flash a blank vivid magenta, cyan, lime, or amber for a few frames, then
+  back to the text colour. The colours are new theme tokens
+  (`--portal-glitch-*`, a vivid set for each theme).
+- **Known risk, untested:** VoiceOver on iOS may read struck text letter
+  by letter when swiping, since it can split at inline element boundaries.
+  Desktop screen readers, copy-paste, and Pagefind read the words whole.
+  If it shows up, the fix is to hide the letters from assistive technology
+  and add the phrase once, visually hidden (review round 3).
+- **Checked:** unit tests (`test/unit/melt.test.mjs`, check-site), the
+  site test, `npm run build:fixture && npm run check:site`, and
+  screenshots in both themes, with reduced motion on and off.
+
 ## Proposed spec changes
 
 None pending.

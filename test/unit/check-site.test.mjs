@@ -56,6 +56,7 @@ test('page effects: the wrapper sits outside the content area, and only the reda
 	});
 	assert.equal(await run(effect(content)), 'pass');
 	assert.equal(await run('<p>Plain <span class="portal-redacted">█</span>.</p>'), 'pass');
+	assert.equal(await run('<p><del><span class="portal-melt-char">a</span> <span class="portal-melt-char">b</span></del></p>'), 'pass');
 	// The effect's classes, or an inline style, inside the content area fail.
 	assert.match(await run('<div class="portal-effect portal-effect--corrupted"><p>x</p></div>'), /content class/);
 	assert.match(await run('<p><span class="portal-redacted portal-glitch">█</span></p>'), /content class/);

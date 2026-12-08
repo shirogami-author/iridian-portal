@@ -49,6 +49,13 @@
 	--portal-tone-purple-fg: #d8c3f2;
 	--portal-tone-neutral-bg: #26343b;
 	--portal-tone-neutral-fg: #d3dcdf;
+
+	/* Glitch colours, for the page effects (portal.css): vivid, and shown
+	   only for a few frames at a time, never for reading text. */
+	--portal-glitch-magenta: #ff2bd6;
+	--portal-glitch-cyan: #2ff3ff;
+	--portal-glitch-lime: #a8ff3e;
+	--portal-glitch-amber: #ffb21f;
 }
 
 :root[data-theme='light'] {
@@ -88,6 +95,11 @@
 	--portal-tone-purple-fg: #4b2a78;
 	--portal-tone-neutral-bg: #ebe4d2;
 	--portal-tone-neutral-fg: #3a352b;
+
+	--portal-glitch-magenta: #d1009f;
+	--portal-glitch-cyan: #0090b0;
+	--portal-glitch-lime: #4a9100;
+	--portal-glitch-amber: #c46500;
 }
 
 /* Starlight's chrome. */

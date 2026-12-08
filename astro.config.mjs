@@ -4,6 +4,7 @@ import starlight from '@astrojs/starlight';
 import contentGuard from './src/integrations/content-guard.mjs';
 import citations from './src/integrations/citations.mjs';
 import redactions from './src/integrations/redactions.mjs';
+import melt from './src/integrations/melt.mjs';
 import { ACTS, BASE, CAMPAIGNS } from './src/lib/model.mjs';
 
 /**
@@ -71,6 +72,9 @@ export default defineConfig({
 		// Runs of █ are wrapped in a span, for the page effects to style
 		// (SPEC §5.2).
 		redactions(),
+		// On a page with the corrupted effect, struck text is wrapped letter
+		// by letter, so each letter can melt on its own clock (SPEC §5.2).
+		melt(),
 		noSitemap,
 		starlight({
 			title: 'The Iridian Portal',

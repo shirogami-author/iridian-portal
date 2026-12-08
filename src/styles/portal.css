@@ -387,22 +387,31 @@
  * search and screen readers read exactly what the page says.
  */
 
-/* `corrupted`: the record is decaying. The struck phrases have melted
-   instead of being struck, the blanks (`█`, wrapped by
-   src/integrations/redactions.mjs) glitch, the warning aside is damaged,
-   and now and then a paragraph softens. Unsettling, not unreadable. */
+/* `corrupted`: the record is decaying. The struck phrases are smeared out
+   and pushed back, so the eye skips them, and they melt; the blanks (`█`,
+   wrapped by src/integrations/redactions.mjs) glitch, flashing vivid
+   colours; the warning aside is damaged; and now and then a paragraph
+   softens. Unsettling, not unreadable. */
 .portal-effect--corrupted {
-	--portal-corrupt-warm: color-mix(in srgb, var(--portal-tone-red-fg) 60%, transparent);
-	--portal-corrupt-cool: color-mix(in srgb, var(--sl-color-accent) 65%, transparent);
+	--portal-corrupt-warm: color-mix(in srgb, var(--portal-glitch-magenta) 70%, transparent);
+	--portal-corrupt-cool: color-mix(in srgb, var(--portal-glitch-cyan) 70%, transparent);
 	--portal-corrupt-line: color-mix(in srgb, var(--sl-color-white) 7%, transparent);
 }
 
-/* Struck text has faded rather than been struck. (Not Expressive Code's
-   own markers inside code blocks.) */
+/* Struck text is still struck, but smeared, greyed, and faded, so the
+   eye passes over it; it can still be read with effort, and is sharp on
+   hover or focus. (Not Expressive Code's own markers in code blocks.) The
+   strike is a background on the phrase, not a text decoration: a
+   decoration would move with each melting letter, and the line would
+   break up. `clone` gives each line of a wrapped phrase its own strike. */
 .portal-effect--corrupted .sl-markdown-content :is(del, s):not(.expressive-code *) {
+	color: var(--sl-color-gray-3);
 	text-decoration: none;
+	background: linear-gradient(color-mix(in srgb, currentColor 85%, transparent) 0 0) 0 0.6em / 100% 0.1em no-repeat;
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
 	filter: blur(0.6px);
-	opacity: 0.7;
+	opacity: 0.72;
 }
 
 /* The warning aside: a faint colour split on the title, a broken edge, and
@@ -437,41 +446,77 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
-	/* Struck text melts: it sags, blurs, fades, and drips, then gathers
-	   itself again. Each phrase keeps its own time. It stays inline (no
-	   transform), so a long phrase still wraps with the text around it. */
-	.portal-effect--corrupted .sl-markdown-content :is(del, s):not(.expressive-code *) {
-		position: relative;
-		animation: portal-melt 8.3s ease-in-out infinite;
-	}
-	.portal-effect--corrupted .sl-markdown-content :is(del, s):not(.expressive-code *):nth-of-type(2n) {
-		animation-duration: 9.7s;
-		animation-delay: -3.1s;
-	}
+	/* Struck text melts letter by letter (each letter is a
+	   span.portal-melt-char, from src/integrations/melt.mjs): a letter sags
+	   below the strike, drips, and fades, then re-forms. Overlapping
+	   nth-child cycles give each letter its own speed and delay, and each
+	   phrase its own offset, so no two letters keep time. The letters stay
+	   inline, so words still wrap normally. */
 	.portal-effect--corrupted .sl-markdown-content :is(p, li):nth-of-type(2n) :is(del, s):not(.expressive-code *) {
-		animation-duration: 7.1s;
-		animation-delay: -5.3s;
+		--portal-melt-offset: -3.7s;
 	}
 	.portal-effect--corrupted .sl-markdown-content :is(p, li):nth-of-type(3n) :is(del, s):not(.expressive-code *) {
-		animation-duration: 10.3s;
-		animation-delay: -1.7s;
+		--portal-melt-offset: -6.2s;
+	}
+	.portal-effect--corrupted .sl-markdown-content :is(del, s):not(.expressive-code *):nth-of-type(2n) {
+		--portal-melt-offset: -1.9s;
+	}
+	.portal-effect--corrupted .portal-melt-char {
+		position: relative;
+		animation: portal-melt-char 7.1s ease-in-out infinite;
+		animation-delay: var(--portal-melt-offset, 0s);
+	}
+	.portal-effect--corrupted .portal-melt-char:nth-child(2n) {
+		animation-duration: 8.3s;
+	}
+	.portal-effect--corrupted .portal-melt-char:nth-child(3n) {
+		animation-duration: 6.1s;
+	}
+	.portal-effect--corrupted .portal-melt-char:nth-child(5n) {
+		animation-duration: 9.7s;
+	}
+	.portal-effect--corrupted .portal-melt-char:nth-child(7n) {
+		animation-duration: 5.3s;
+	}
+	.portal-effect--corrupted .portal-melt-char:nth-child(3n + 1) {
+		animation-delay: calc(var(--portal-melt-offset, 0s) - 1.3s);
+	}
+	.portal-effect--corrupted .portal-melt-char:nth-child(4n + 2) {
+		animation-delay: calc(var(--portal-melt-offset, 0s) - 4.7s);
+	}
+	.portal-effect--corrupted .portal-melt-char:nth-child(5n + 3) {
+		animation-delay: calc(var(--portal-melt-offset, 0s) - 2.9s);
+	}
+	.portal-effect--corrupted .portal-melt-char:nth-child(7n + 4) {
+		animation-delay: calc(var(--portal-melt-offset, 0s) - 6.1s);
+	}
+	.portal-effect--corrupted .portal-melt-char:nth-child(11n + 5) {
+		animation-delay: calc(var(--portal-melt-offset, 0s) - 3.6s);
 	}
 
-	/* Blanks are mostly still, and twitch every few seconds. */
+	/* Blanks sit in the text colour, and every few seconds twitch and flash
+	   vivid colours for a few frames. Three patterns, on different clocks,
+	   so the flashes don't look regular. */
 	.portal-effect--corrupted .portal-redacted {
 		position: relative;
-		animation: portal-glitch 5.3s steps(1, end) infinite;
+		animation: portal-glitch-a 5.3s steps(1, end) infinite;
 	}
 	.portal-effect--corrupted .portal-redacted:nth-of-type(2n) {
+		animation-name: portal-glitch-b;
 		animation-duration: 6.7s;
 		animation-delay: -2.2s;
 	}
 	.portal-effect--corrupted .portal-redacted:nth-of-type(3n) {
+		animation-name: portal-glitch-c;
 		animation-duration: 4.3s;
 		animation-delay: -3.4s;
 	}
 	.portal-effect--corrupted :is(p, li):nth-of-type(2n) .portal-redacted {
 		animation-delay: -1.1s;
+	}
+	.portal-effect--corrupted :is(p, li):nth-of-type(3n) .portal-redacted {
+		animation-name: portal-glitch-c;
+		animation-duration: 5.9s;
 	}
 
 	/* The aside's title jumps now and then, and a faint band rolls down it. */
@@ -499,79 +544,180 @@
 	}
 }
 
-/* Hovered or focused, struck text is sharp again, as if briefly
-   remembered, and so is the paragraph around it. Last, so it wins over the
-   melt and the drift. */
+/* Hovered or focused, struck text is sharp and still again, as if
+   briefly remembered, and so is the paragraph around it. Last, so it wins
+   over the melt and the drift. */
 .portal-effect--corrupted .sl-markdown-content :is(del, s):not(.expressive-code *):is(:hover, :focus-within) {
-	animation: none;
 	filter: none;
 	opacity: 1;
+}
+.portal-effect--corrupted .sl-markdown-content :is(del, s):not(.expressive-code *):is(:hover, :focus-within) .portal-melt-char {
+	animation: none;
 }
 .portal-effect--corrupted .sl-markdown-content :is(p, li):has(:is(del, s):not(.expressive-code *):is(:hover, :focus-within)) {
 	animation: none;
 }
 
-@keyframes portal-melt {
+@keyframes portal-melt-char {
 	0%,
-	100% {
+	35% {
 		top: 0;
-		filter: blur(0.3px);
-		opacity: 0.85;
+		opacity: 1;
 		text-shadow: none;
 	}
-	30% {
-		top: 0.04em;
-		filter: blur(0.7px);
-		opacity: 0.68;
-		text-shadow: 0 0.1em 0.08em color-mix(in srgb, currentColor 30%, transparent);
-	}
-	55% {
-		top: 0.09em;
-		filter: blur(1px);
-		opacity: 0.55;
+	70% {
+		top: 0.18em;
+		opacity: 0.6;
 		text-shadow:
-			0 0.14em 0.1em color-mix(in srgb, currentColor 35%, transparent),
-			0 0.32em 0.22em color-mix(in srgb, currentColor 15%, transparent);
+			0 0.12em 0.06em color-mix(in srgb, currentColor 35%, transparent),
+			0 0.3em 0.16em color-mix(in srgb, currentColor 15%, transparent);
 	}
-	75% {
-		top: 0.03em;
-		filter: blur(0.5px);
-		opacity: 0.75;
-		text-shadow: 0 0.08em 0.06em color-mix(in srgb, currentColor 20%, transparent);
+	86% {
+		top: 0.34em;
+		opacity: 0.15;
+		text-shadow:
+			0 0.25em 0.12em color-mix(in srgb, currentColor 25%, transparent),
+			0 0.55em 0.25em color-mix(in srgb, currentColor 10%, transparent);
+	}
+	87% {
+		top: -0.08em;
+		opacity: 0.15;
+		text-shadow: none;
+	}
+	100% {
+		top: 0;
+		opacity: 1;
+		text-shadow: none;
 	}
 }
 
-@keyframes portal-glitch {
+/* `currentColor` on `color` is the inherited colour: the text colour. */
+@keyframes portal-glitch-a {
 	0% {
 		left: 0;
 		top: 0;
+		color: currentColor;
 		text-shadow: none;
 	}
-	90% {
+	89% {
 		left: -2px;
 		top: 1px;
+		color: var(--portal-glitch-magenta);
 		text-shadow:
-			-2px 0 var(--portal-corrupt-warm),
-			2px 0 var(--portal-corrupt-cool);
+			-2px 0 var(--portal-corrupt-cool),
+			2px 0 var(--portal-glitch-lime);
 	}
-	92% {
+	91% {
 		left: 2px;
 		top: -1px;
+		color: var(--portal-glitch-cyan);
 		text-shadow:
 			2px 0 var(--portal-corrupt-warm),
-			-2px 0 var(--portal-corrupt-cool);
+			-2px 0 var(--portal-glitch-amber);
 	}
-	94% {
+	93% {
 		left: -1px;
 		top: 0;
+		color: currentColor;
 		text-shadow:
 			-1px 0 var(--portal-corrupt-warm),
 			1px 0 var(--portal-corrupt-cool);
 	}
-	96%,
+	95% {
+		left: 1px;
+		top: 0;
+		color: var(--portal-glitch-lime);
+		text-shadow: none;
+	}
+	97%,
 	100% {
 		left: 0;
 		top: 0;
+		color: currentColor;
+		text-shadow: none;
+	}
+}
+
+@keyframes portal-glitch-b {
+	0% {
+		left: 0;
+		top: 0;
+		color: currentColor;
+		text-shadow: none;
+	}
+	41% {
+		left: 1px;
+		color: var(--portal-glitch-amber);
+	}
+	43% {
+		left: 0;
+		color: currentColor;
+	}
+	86% {
+		left: 2px;
+		top: 1px;
+		color: var(--portal-glitch-cyan);
+		text-shadow:
+			-2px 0 var(--portal-corrupt-warm),
+			2px 0 var(--portal-glitch-lime);
+	}
+	88% {
+		left: -2px;
+		top: 0;
+		color: var(--portal-glitch-magenta);
+		text-shadow:
+			2px 0 var(--portal-corrupt-cool),
+			-2px 0 var(--portal-glitch-amber);
+	}
+	90% {
+		left: 0;
+		top: -1px;
+		color: var(--portal-glitch-amber);
+		text-shadow: none;
+	}
+	92%,
+	100% {
+		left: 0;
+		top: 0;
+		color: currentColor;
+		text-shadow: none;
+	}
+}
+
+@keyframes portal-glitch-c {
+	0% {
+		left: 0;
+		top: 0;
+		color: currentColor;
+		text-shadow: none;
+	}
+	70% {
+		left: -1px;
+		top: -1px;
+		color: var(--portal-glitch-lime);
+		text-shadow:
+			-2px 0 var(--portal-corrupt-warm),
+			2px 0 var(--portal-corrupt-cool);
+	}
+	72% {
+		left: 2px;
+		top: 0;
+		color: currentColor;
+		text-shadow:
+			2px 0 var(--portal-glitch-amber),
+			-2px 0 var(--portal-corrupt-cool);
+	}
+	74% {
+		left: -2px;
+		top: 1px;
+		color: var(--portal-glitch-magenta);
+		text-shadow: none;
+	}
+	76%,
+	100% {
+		left: 0;
+		top: 0;
+		color: currentColor;
 		text-shadow: none;
 	}
 }

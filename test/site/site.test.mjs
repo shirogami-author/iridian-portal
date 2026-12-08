@@ -159,6 +159,8 @@ test('search is indexed', { skip }, async () => {
 	const all = fragments.map((f) => gunzipSync(readFileSync(path.join(dist, 'pagefind', 'fragment', f))).toString()).join('\n');
 	assert.match(all, /Sunstone Amulet/);
 	assert.match(all, /"url":"\/people\/captain-orla-venn\/"/);
+	// Struck text split into letters (page effects) is indexed as words.
+	assert.match(all, /The harbor master signed every page/);
 });
 
 test('each campaign lists its party page, then its own heroes, before its sessions', { skip }, async () => {
@@ -276,10 +278,13 @@ test('a page with an effect: the wrapper outside the content, blanks marked, tex
 	// Each run of █ is one span, except in code; the struck phrases are still <del>.
 	assert.equal([...page.matchAll(/<span class="portal-redacted">█+<\/span>/g)].length, 5);
 	assert.match(page, /<code dir="auto">██ ███<\/code>/);
-	assert.equal([...page.matchAll(/<del>[^<]+<\/del>/g)].length, 2);
+	// Struck text is split into letters, for the melt; the words are unchanged.
+	assert.equal([...page.matchAll(/<del>/g)].length, 2);
+	assert.match(page, /<del><span class="portal-melt-char">T<\/span><span class="portal-melt-char">h<\/span><span class="portal-melt-char">e<\/span> <span class="portal-melt-char">h<\/span>/);
+	assert.match(text(page.replace(/<\/span><span class="portal-melt-char">/g, '')), /The harbor master signed every page Someone/);
 	assert.match(text(page), /a ship called the ██████ , but/);
 	assert.match(page, /class="starlight-aside starlight-aside--caution"/);
-	// Pages without an effect have no wrapper.
-	assert.doesNotMatch(main(await html('items/sunstone-amulet')), /portal-effect/);
+	// Pages without an effect have no wrapper and no letter spans.
+	assert.doesNotMatch(main(await html('items/sunstone-amulet')), /portal-effect|portal-melt-char/);
 	assert.doesNotMatch(main(await html('')), /portal-effect/);
 });
