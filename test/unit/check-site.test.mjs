@@ -9,9 +9,10 @@ import { root } from '../helpers.mjs';
 const page = (main) =>
 	`<!doctype html><html><head><meta name="robots" content="noindex, nofollow"></head><body><main><div class="sl-markdown-content">${main}</div></main></body></html>`;
 
+/** Run check-site on one page: the content area's HTML, or `{ html }` for a whole page. */
 async function run(main) {
 	const dir = await mkdtemp(path.join(tmpdir(), 'check-site-'));
-	await writeFile(path.join(dir, 'index.html'), page(main));
+	await writeFile(path.join(dir, 'index.html'), typeof main === 'string' ? page(main) : main.html);
 	try {
 		execFileSync(process.execPath, [path.join(root, 'scripts', 'check-site.mjs'), dir], { stdio: 'pipe' });
 		return 'pass';
@@ -44,6 +45,21 @@ test('rendered content passes when clean', async () => {
 		),
 		'pass',
 	);
+});
+
+test('page effects: the wrapper sits outside the content area, and only the redaction class is inside', async () => {
+	// The wrapper (src/components/MarkdownContent.astro) and the redaction
+	// marks (src/integrations/redactions.mjs), as the site renders them.
+	const content = '<div class="sl-markdown-content"><p>A <span class="portal-redacted">███</span> name and <del>a struck phrase</del>.</p></div>';
+	const effect = (inner) => ({
+		html: `<!doctype html><html><head><meta name="robots" content="noindex, nofollow"></head><body><main><div class="portal-effect portal-effect--corrupted">${inner}</div></main></body></html>`,
+	});
+	assert.equal(await run(effect(content)), 'pass');
+	assert.equal(await run('<p>Plain <span class="portal-redacted">█</span>.</p>'), 'pass');
+	// The effect's classes, or an inline style, inside the content area fail.
+	assert.match(await run('<div class="portal-effect portal-effect--corrupted"><p>x</p></div>'), /content class/);
+	assert.match(await run('<p><span class="portal-redacted portal-glitch">█</span></p>'), /content class/);
+	assert.match(await run('<p><del style="filter:blur(1px)">x</del></p>'), /content style/);
 });
 
 test('rendered content fails on comments, scripts, handlers, outside links, and leftovers', async () => {

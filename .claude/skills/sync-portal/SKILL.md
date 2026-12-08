@@ -116,6 +116,11 @@ category: "ally"
 - `Minor NPCs` becomes one page titled `"Minor Acquaintances"` (category
   `acquaintance`), with one entry per person who has evidence. Leave the
   others out silently.
+- `effect`: only when a ruling on the note asks for it, by name
+  (`page style: effect "corrupted"`). The one value is `"corrupted"`, for a
+  record that's decaying. The page itself stays plain Markdown (struck
+  text, `█` blanks, a warning callout). Never on session pages or the
+  landing page.
 - Never write `lastUpdated`, `tags`, or any other field.
 
 **Names, everywhere on the page.** Before you write, look up every name you

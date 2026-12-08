@@ -1692,9 +1692,57 @@ end of the page.
   a heading became a mark), and a look at a real page at desktop and phone
   widths.
 
+### Update (2026-12-07): page effects
+
+At the DM's request, a page can opt in to a visual effect, so a record can
+look as if it's decaying. Sources stay plain Markdown.
+
+- **The field.** `effect` (`EFFECTS = ['corrupted']` in `src/lib/model.mjs`)
+  joins `PAGE_FIELDS` and the schema. `pageSchema` refuses it on session
+  pages and the landing page (`schema:rule`); an unknown value is
+  `schema:effect`. The compiler, the generator's `formatPage` calls, the
+  session publisher, and the build-time guard all derive from
+  `PAGE_FIELDS` or `SOURCE_FIELDS`, so they needed no change.
+- **The wrapper.** `MarkdownContent.astro` wraps the content in
+  `<div class="portal-effect portal-effect--corrupted">`, outside
+  `.sl-markdown-content`, so check-site's content allowlist is unchanged
+  for it. "Mentioned in" stays outside the wrapper.
+- **Blanks.** `src/integrations/redactions.mjs` wraps each run of `█`
+  outside code in `<span class="portal-redacted">`, on every page. The
+  mini-spec asked for a rehype plugin in `markdown.rehypePlugins`; Astro 7's
+  processor is Sätteri, so it's a Sätteri hast plugin, added by a small
+  integration (like the citation marks), and the build fails if the
+  processor isn't Sätteri. check-site allows `portal-redacted`.
+- **The CSS** (`src/styles/portal.css`, scoped under the wrapper): struck
+  text melts instead of being struck (sharp again on hover or focus, with
+  its paragraph), the
+  blanks glitch every few seconds with a two-tone colour split from the
+  theme tokens, the caution aside gets scan lines, a broken edge, and a
+  colour split on its title, and paragraphs soften now and then. All
+  movement is inside `prefers-reduced-motion: no-preference`; without it,
+  struck text is faintly blurred and faded, and nothing moves.
+- **Where it differs from the mini-spec.** The melt sags (an animated
+  relative `top`), blurs, fades, and drips (`text-shadow`), but doesn't
+  stretch: `scaleY` needs a transform, so `inline-block`, and an
+  inline-block phrase can't wrap with the text around it (review round 1).
+  Expressive Code's own `<del>` markers in code blocks are left alone.
+- **Fixtures.** A new fixture item, *The Harbor Ledger*, carries the
+  effect, with struck text, blanks, code, and a warning callout; the
+  Sunstone Amulet links to it, so it has "Mentioned in".
+- **Checked:** unit tests (check, compile, guard, check-site, and
+  `test/unit/redactions.test.mjs` through Sätteri), a site test on the
+  fixture page, `npm run build:fixture && npm run check:site`, and
+  screenshots of the fixture page in both themes, with reduced motion on
+  and off.
+
 ## Proposed spec changes
 
 None pending.
+
+### Folded in after M7 (2026-12-07)
+
+Page effects (M7, Update 2026-12-07) went into §3.5, §5.1, and §5.2 as
+they were built, with a dated note in §2.
 
 ### Folded in after M7 (2026-12-05)
 

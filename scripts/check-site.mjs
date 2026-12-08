@@ -11,7 +11,8 @@
 //   `[!secret` in its text;
 // - inside the Markdown content area, only the tags, attributes, and inline
 //   styles that Markdown, Starlight, Expressive Code, and the portal's
-//   citation marks (src/integrations/citations.mjs) produce;
+//   citation and redaction marks (src/integrations/citations.mjs,
+//   redactions.mjs) produce;
 // - every image in <main> has alt text, and loads only from the site's
 //   `_astro/` folder under a hash-named file (`<32 hex>.<astro hash>.webp`),
 //   so no original image file name reaches the site (SPEC §5.6);
@@ -138,7 +139,7 @@ const contentClasses = new Set([
 	'sl-anchor-link', 'sl-anchor-icon', 'starlight-aside', 'starlight-aside--note', 'starlight-aside--tip',
 	'starlight-aside--caution', 'starlight-aside--danger', 'starlight-aside__title', 'starlight-aside__icon',
 	'starlight-aside__content', 'contains-task-list', 'task-list-item', 'session-index', 'portal-entries', 'portal-entry-where',
-	'portal-cite', 'portal-references', 'portal-ref-back',
+	'portal-cite', 'portal-references', 'portal-ref-back', 'portal-redacted',
 	'expressive-code', 'frame', 'not-content', 'is-terminal', 'has-title', 'header', 'title', 'copy', 'feedback',
 	'code', 'ec-line', 'gutter', 'ln', 'indent', 'highlight', 'mark', 'ins', 'del', 'tm',
 ]);

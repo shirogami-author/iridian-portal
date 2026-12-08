@@ -131,6 +131,16 @@ test('source problems hold the page', () => {
 	assert.deepEqual(unparsable.failures[0].issues.map((i) => i.code), ['source:frontmatter:missing']);
 });
 
+test('an effect is copied from the source to the compiled page', () => {
+	const { page, codes } = compileOne('A ██████ name and ~~a struck phrase~~.', { extra: { effect: 'corrupted' } });
+	assert.deepEqual(codes, []);
+	assert.match(page.text, /^effect: "corrupted"\nlastUpdated: 2026-11-28\n---$/m);
+	assert.match(page.text, /A ██████ name and ~~a struck phrase~~\./);
+	// The compiler only copies the field; the schema check holds an unknown value.
+	assert.match(compileOne('x', { extra: { effect: 'melting' } }).page.text, /^effect: "melting"$/m);
+	assert.doesNotMatch(compileOne('x').page.text, /effect/);
+});
+
 test('pages that share a slug are both held', () => {
 	const { failures } = compileSources({
 		sources: [{ note: 'A', text: ally('x') }, { note: 'B', text: ally('y') }],

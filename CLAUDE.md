@@ -267,6 +267,12 @@ text.
   and uses the page title as alt text.
 - Write from the shared knowledge of the table, not one character's point
   of view.
+- **Page effects.** Set `effect` in a page's frontmatter only when a ruling
+  on its note asks for it, by name (`page style: effect "corrupted"`). The
+  only effect is `corrupted`, for a record that's decaying. The page itself
+  stays plain Markdown (struck text, `█` blanks, a warning callout), and
+  the effect is styling, not evidence. Never on a session page or the
+  landing page.
 - **When in doubt, leave it out.** Don't paraphrase around a secret ("her
   past is complicated" still says there's a secret). A shorter page is always
   fine, and a stub with an Overview and the cited events is a good page.

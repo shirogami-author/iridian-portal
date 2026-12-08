@@ -255,3 +255,31 @@ test('session citations render as numbered marks, with a References list', { ski
 		assert.match(item, new RegExp(`<a href="${BASE}/sessions/[^"]+/">${label}</a>`), `${noteId} links to ${label}`);
 	}
 });
+
+test('a page with an effect: the wrapper outside the content, blanks marked, text unchanged', { skip }, async () => {
+	const full = await html('items/the-harbor-ledger');
+	const page = main(full);
+	// The wrapper holds exactly the content: "Mentioned in" comes after it.
+	const start = page.indexOf('<div class="portal-effect portal-effect--corrupted"><div class="sl-markdown-content">');
+	assert.ok(start !== -1, 'the wrapper is just outside the content');
+	let depth = 0;
+	let end = start;
+	for (const tag of page.slice(start).matchAll(/<(\/?)div\b[^>]*>/g)) {
+		depth += tag[1] ? -1 : 1;
+		if (depth === 0) {
+			end = start + tag.index;
+			break;
+		}
+	}
+	assert.ok(end > start && end < page.indexOf('portal-mentioned-in'), '"Mentioned in" is outside the wrapper');
+	assert.match(text(page.slice(page.indexOf('portal-mentioned-in'))), /Sunstone Amulet/);
+	// Each run of █ is one span, except in code; the struck phrases are still <del>.
+	assert.equal([...page.matchAll(/<span class="portal-redacted">█+<\/span>/g)].length, 5);
+	assert.match(page, /<code dir="auto">██ ███<\/code>/);
+	assert.equal([...page.matchAll(/<del>[^<]+<\/del>/g)].length, 2);
+	assert.match(text(page), /a ship called the ██████ , but/);
+	assert.match(page, /class="starlight-aside starlight-aside--caution"/);
+	// Pages without an effect have no wrapper.
+	assert.doesNotMatch(main(await html('items/sunstone-amulet')), /portal-effect/);
+	assert.doesNotMatch(main(await html('')), /portal-effect/);
+});

@@ -25,6 +25,17 @@ test('a clean tree passes', async () => {
 	await rm(dir, { recursive: true });
 });
 
+test('page effects: allowed on a page, refused with an unknown value or on a session', async () => {
+	const dir = await tree({
+		'people/a-god.md': page('title: "A God"\ncategory: "deity"\neffect: "corrupted"', 'A ███ name and ~~a struck phrase~~.'),
+		'people/unknown-effect.md': page('title: "Unknown Effect"\ncategory: "ally"\neffect: "glitch"'),
+		'sessions/act-1/session-1-x.md': page('title: "Session 1: X"\ncategory: "session"\nsession: 1\ncampaign: "main"\nact: "Act 1"\neffect: "corrupted"'),
+	});
+	const { problems } = await guardContent(dir);
+	assert.equal(summarize(problems), 'schema:effect: 1, schema:rule: 1');
+	await rm(dir, { recursive: true });
+});
+
 test('a missing docs folder is not an error', async () => {
 	assert.deepEqual(await guardContent(path.join(tmpdir(), 'does-not-exist-guard')), { pages: 0, problems: [] });
 });

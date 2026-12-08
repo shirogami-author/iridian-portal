@@ -3,6 +3,7 @@ import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import contentGuard from './src/integrations/content-guard.mjs';
 import citations from './src/integrations/citations.mjs';
+import redactions from './src/integrations/redactions.mjs';
 import { ACTS, BASE, CAMPAIGNS } from './src/lib/model.mjs';
 
 /**
@@ -67,6 +68,9 @@ export default defineConfig({
 		// Session citations render as numbered reference marks, with a
 		// References list at the end of the page (SPEC §5.2).
 		citations(),
+		// Runs of █ are wrapped in a span, for the page effects to style
+		// (SPEC §5.2).
+		redactions(),
 		noSitemap,
 		starlight({
 			title: 'The Iridian Portal',

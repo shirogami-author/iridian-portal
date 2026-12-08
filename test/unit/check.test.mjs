@@ -76,6 +76,38 @@ test('schema: categories, fields, folders, and slugs', () => {
 	assert.ok(codesOf(results, 'people/multi').length > 0);
 });
 
+test('schema: an effect is one of the known values, and never on a session or the landing page', () => {
+	const results = check([
+		ally('people/corrupted', 'Corrupted', 'Text.', { effect: 'corrupted' }),
+		compiled('lore/a-legend', { title: 'A Legend', category: 'lore', effect: 'corrupted' }),
+		ally('people/unknown-effect', 'Unknown Effect', 'Text.', { effect: 'glitched' }),
+		ally('people/listed-effect', 'Listed Effect', 'Text.', { effect: ['corrupted'] }),
+		compiled('sessions/act-1/session-1-x', { title: 'Session 1: X', category: 'session', session: 1, campaign: 'main', act: 'Act 1', effect: 'corrupted' }),
+		compiled('index', { title: 'Landing', effect: 'corrupted' }, 'Text.', 'Home'),
+	]);
+	assert.deepEqual(codesOf(results, 'people/corrupted'), []);
+	assert.deepEqual(codesOf(results, 'lore/a-legend'), []);
+	assert.deepEqual(codesOf(results, 'people/unknown-effect'), ['schema:effect']);
+	assert.deepEqual(codesOf(results, 'people/listed-effect'), ['schema:effect']);
+	assert.deepEqual(codesOf(results, 'sessions/act-1/session-1-x'), ['schema:rule']);
+	assert.deepEqual(codesOf(results, 'Home'), ['schema:rule']);
+});
+
+test('sources: an effect is carried through, and an unknown one is held', async () => {
+	const world = await loadWorld();
+	const note = 'Sunstone Amulet';
+	const withEffect = (effect) =>
+		checkSources({
+			...world,
+			sources: world.sources.map((s) => (s.note === note ? { note, text: s.text.replace('category: "item"\n', `category: "item"\neffect: ${JSON.stringify(effect)}\n`) } : s)),
+			today,
+		});
+	const good = withEffect('corrupted');
+	assert.deepEqual(codesOf(good.results, note), []);
+	assert.match(good.pages.find((p) => p.note === note).text, /^effect: "corrupted"$/m);
+	assert.deepEqual(codesOf(withEffect('melting').results, note), ['schema:effect']);
+});
+
 test('schema: two pages may not share a title or alias', () => {
 	const results = check([
 		ally('people/the-twin', 'The Twin'),

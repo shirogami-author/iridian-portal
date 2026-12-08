@@ -82,8 +82,16 @@ export const PAGE_FIELDS = [
 	'campaign',
 	'act',
 	'summary',
+	'effect',
 	'lastUpdated',
 ];
+
+/**
+ * Page effects (SPEC §5.2): a page may opt in to one visual effect, which
+ * the site applies by CSS alone. `corrupted` makes a page look as if its
+ * record is decaying. Session pages and the landing page never carry one.
+ */
+export const EFFECTS = ['corrupted'];
 
 /** Fields a page source may carry: the page fields minus `lastUpdated`. */
 export const SOURCE_FIELDS = PAGE_FIELDS.filter((f) => f !== 'lastUpdated');
@@ -110,6 +118,7 @@ export function portalFields(z) {
 		campaign: z.enum(CAMPAIGNS.map((c) => c.id)).optional(),
 		act: z.enum(ACTS.map((a) => a.label)).optional(),
 		summary: z.string().min(1).optional(),
+		effect: z.enum(EFFECTS).optional(),
 	};
 }
 
@@ -139,7 +148,7 @@ export function pageSchema(z, { index = false } = {}) {
 		.superRefine((data, ctx) => {
 			const issue = (message) => ctx.addIssue({ code: 'custom', message });
 			if (index) {
-				for (const key of ['category', 'aliases', 'region', 'session', 'campaign', 'act', 'summary']) {
+				for (const key of ['category', 'aliases', 'region', 'session', 'campaign', 'act', 'summary', 'effect']) {
 					if (data[key] !== undefined) issue(`the landing page can't have ${key}`);
 				}
 				return;
@@ -147,6 +156,8 @@ export function pageSchema(z, { index = false } = {}) {
 			if (data.category === undefined) issue('category is required');
 			const isSession = data.category === 'session';
 			if (isSession) {
+				// Recaps are published verbatim, so they never carry an effect.
+				if (data.effect !== undefined) issue("session pages can't have an effect");
 				if (data.session === undefined) issue('session pages need a session number');
 				if (data.campaign === undefined) issue('session pages need a campaign');
 				if (data.campaign === 'main' && data.act === undefined) issue('main-campaign sessions need an act');
