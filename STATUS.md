@@ -1760,11 +1760,12 @@ as struck, and the twitching blanks never changed colour.
   flash a blank vivid magenta, cyan, lime, or amber for a few frames, then
   back to the text colour. The colours are new theme tokens
   (`--portal-glitch-*`, a vivid set for each theme).
-- **Known risk, untested:** VoiceOver on iOS may read struck text letter
-  by letter when swiping, since it can split at inline element boundaries.
-  Desktop screen readers, copy-paste, and Pagefind read the words whole.
-  If it shows up, the fix is to hide the letters from assistive technology
-  and add the phrase once, visually hidden (review round 3).
+- **VoiceOver on iOS** (the DM checked, 2026-12-07) reads struck text as
+  whole words, announced as "deletion" (the `del` element's role), which
+  is kept: it's the only cue that the text is struck. The letter spans
+  and blanks don't split what it reads; links and other style changes
+  do, as on any page. Desktop screen readers, copy-paste, and Pagefind
+  read the words whole.
 - **Checked:** unit tests (`test/unit/melt.test.mjs`, check-site), the
   site test, `npm run build:fixture && npm run check:site`, and
   screenshots in both themes, with reduced motion on and off.
