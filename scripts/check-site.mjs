@@ -17,7 +17,10 @@
 //   `_astro/` folder under a hash-named file (`<32 hex>.<astro hash>.webp`),
 //   so no original image file name reaches the site (SPEC §5.6);
 // - the performance budget (M7): each HTML page, each optimized image, and
-//   the site's CSS and JavaScript in total stay under the limits below.
+//   the site's CSS and JavaScript in total stay under the limits below;
+// - downloads (SPEC §5.6): every file under `downloads/` is a published
+//   file (`<hash>/<page>.<pdf|epub>`) within the file limit, and every link
+//   into `downloads/` reaches one.
 //
 // This backs up the build-time guard, which reads Markdown source and can
 // only guess what the parser will treat as code or raw HTML (SPEC §5.2).
@@ -248,7 +251,10 @@ function contentProblems(html) {
 // real site's largest page was 90 KB, with 100 KB of CSS and 120 KB of
 // JavaScript (most of it Pagefind's search UI, loaded on demand). The
 // sidebar grows with every page, so the HTML limit leaves room for it.
-const BUDGET = { html: 250_000, image: 300_000, css: 150_000, js: 200_000 };
+const BUDGET = { html: 250_000, image: 300_000, css: 150_000, js: 200_000, download: 10 * 1024 * 1024 };
+const DOWNLOAD_FILE = /^[0-9a-f]{32}\/[a-z0-9]+(?:-[a-z0-9]+)*\.(?:pdf|epub)$/;
+const downloadLinks = new Set();
+const downloadFiles = new Set();
 
 const problems = [];
 let pages = 0;
@@ -260,6 +266,13 @@ for (const file of files) {
 	if (base.startsWith('sitemap') && base.endsWith('.xml')) problems.push(['sitemap file', rel]);
 	if (base === 'robots.txt') problems.push(['robots.txt', rel]);
 	const size = (await stat(file)).size;
+	const posix = rel.split(path.sep).join('/');
+	if (posix.startsWith('downloads/')) {
+		if (!DOWNLOAD_FILE.test(posix.slice('downloads/'.length))) problems.push(['download file', rel]);
+		else if (size > BUDGET.download) problems.push(['budget: download', rel]);
+		downloadFiles.add(`${BASE}/${posix}`);
+		continue;
+	}
 	if (/\.(?:webp|avif|png|jpe?g|gif)$/i.test(base) && size > BUDGET.image) problems.push(['budget: image', rel]);
 	if (rel.startsWith(`_astro${path.sep}`) && base.endsWith('.css')) totals.css += size;
 	if (rel.startsWith(`_astro${path.sep}`) && base.endsWith('.js')) totals.js += size;
@@ -272,10 +285,12 @@ for (const file of files) {
 	else if (robots.length > 1) problems.push(['multiple robots tags', rel]);
 	else if (!robotsMetaNoindex.test(robots[0])) problems.push(['wrong robots tag', rel]);
 	if (sitemapLink.test(html)) problems.push(['sitemap link', rel]);
+	for (const m of html.matchAll(new RegExp(`href="(${BASE}/downloads/[^"#?]*)"`, 'g'))) downloadLinks.add(m[1]);
 	for (const kind of contentProblems(html)) problems.push([kind, rel]);
 }
 
 if (pages === 0) problems.push(['no HTML pages', '.']);
+for (const href of downloadLinks) if (!downloadFiles.has(href)) problems.push(['broken download link', href]);
 if (totals.css > BUDGET.css) problems.push(['budget: css', '_astro']);
 if (totals.js > BUDGET.js) problems.push(['budget: js', '_astro']);
 

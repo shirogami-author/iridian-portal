@@ -1770,9 +1770,63 @@ as struck, and the twitching blanks never changed colour.
   site test, `npm run build:fixture && npm run check:site`, and
   screenshots in both themes, with reduced motion on and off.
 
+### Update (2026-12-09): downloadable files
+
+At the DM's request, a page can offer a PDF or EPUB for download, so the
+party's in-world books can be read in full on the portal.
+
+- **The pipeline is the image pipeline's.** `scripts/lib/files.mjs` reads
+  files and builds download URLs; the index, the resolver, and the
+  note-links rule live with the images in `scripts/lib/images.mjs`, so the
+  sync, the compiler, the checks, and the vault's helper (which pass the
+  image index around already) needed no new plumbing. The index gains a
+  `files` list; `imageResolver` gains `resolveFile`, `publishedFile`,
+  `fileSourceOf`, `fileText`, and `fileCounts`; `embedsIn` now also returns
+  the files a note links or embeds; `buildImageIndex` takes `fileRulings`.
+  Existing exports keep their behaviour.
+- **Held by default.** A file is published only by a `file <name>:
+  publish` ruling (in the Policy, or a note's `portal` frontmatter). Images
+  publish by default because the sync re-encodes them; a file is copied as
+  it is, metadata and all.
+- **What the checks read.** An EPUB's text entries in full (attribute
+  values and entry names too), and a PDF's information dictionary and XMP,
+  compressed object streams included, go through the hidden-name and
+  real-name checks with the page that links the file (`files:hidden-name`,
+  `files:real-name`). A PDF's body text isn't read: it's stored as font
+  glyph codes, and decoding it needs a PDF library. The `file` ruling is the
+  DM's word for it. The zip and Flate readers cap what they inflate (64 MB
+  per file), and anything malformed is `unreadable`.
+- **Links.** A page source links the file (`[[Book.pdf|Download the
+  PDF]]`); the compiler writes `[label](<base>/downloads/<hash>/<page>.<ext>)`.
+  The file name comes from the page's slug; the hash folder gives a changed
+  file a new URL. A bare link's label is the page title and the type. A
+  hand-written link into the downloads holds the source (`files:markdown`).
+- **Content and site.** The sync writes `assets/files/<hash>/<page>.<ext>`
+  in the content repo (the deploy's sparse checkout of `assets/` already
+  covers it). Staging copies it to `public/downloads/` (git-ignored), and
+  copies only `assets/images/` to `src/content/assets/`. The build guard
+  checks `public/downloads/` (`structure:download`, `files:missing`), and
+  `check-site` checks the built `downloads/` (file names, a 10 MB budget,
+  and that every download link reaches a file). Download links are styled
+  as buttons by CSS alone (an attribute selector on the link), so the
+  content allowlist is unchanged.
+- **Fixtures.** The fixture world gets an invented EPUB with a `file`
+  ruling, linked from *The Harbor Ledger*, and a PDF with no ruling, which
+  must not reach the site.
+- **Checked:** `npm test` (new `test/unit/files.test.mjs`: readers,
+  index, compiler, checks, writing, guard, staging, rulings), `npm run
+  build:fixture && npm run check:site && npm run test:site` (a new site
+  test on the download).
+
 ## Proposed spec changes
 
 None pending.
+
+### Folded in after M7 (2026-12-09)
+
+Downloadable files (M7, Update 2026-12-09) went into §1's decisions table,
+§3.5, §5.1, §5.2, §5.6, §5.9, and §5.11 as they were built, with a dated
+note in §2.
 
 ### Folded in after M7 (2026-12-07)
 

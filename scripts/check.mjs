@@ -18,6 +18,7 @@
 // | hidden names | (full mode) a hidden-name entry appears as whole words on a non-recap page |
 // | real names   | (full mode) a real-name entry appears as whole, capitalized words on any page |
 // | images       | an image is held, missing, or ambiguous, or a page refers to an asset the image index doesn't publish |
+// | files        | a download link isn't to a file the index publishes, or isn't named after its page; (full mode) a linked file's readable text has a hidden or real name |
 //
 // Warnings don't hold a page. They go to the report (and, from M6, the
 // auditor's evidence): capitalized proper-noun phrases on generated pages
@@ -52,6 +53,7 @@ import { parseArgs } from 'node:util';
 import { BASE, INDEX_SLUG } from '../src/lib/model.mjs';
 import { checkCompiledPage, stripCode } from '../src/lib/page-rules.mjs';
 import { collectHeadings, compileSources, quietErrors, readJson, readSources, todayUtc } from './compile.mjs';
+import { downloadsIn } from './lib/files.mjs';
 import { assetsIn, imageResolver } from './lib/images.mjs';
 import { loadRegistry, normalizeName } from './lib/names.mjs';
 
@@ -312,6 +314,7 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
 			let targetNote = page.note;
 			let anchor = '';
 			if (href.startsWith('#')) anchor = href.slice(1);
+			else if (href.startsWith(`${BASE}/downloads/`)) continue; // checked with the files, below
 			else if (href.startsWith(`${BASE}/`)) {
 				const [pathPart, hash = ''] = href.slice(BASE.length + 1).split('#');
 				const slug = pathPart.replace(/\/$/, '') || INDEX_SLUG;
@@ -338,6 +341,17 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
 		const title = String(parsed.get(page.note).data?.title ?? '').replace(/[[\]\\]/g, '');
 		for (const match of stripCode(parsed.get(page.note).body).prose.matchAll(/!\[([^\]\n]*)\]\(/g)) {
 			if (match[1] !== title) results.get(page.note).push({ code: 'images:alt', detail: '' });
+		}
+	}
+
+	// Downloadable files: every download link is to a file the index
+	// publishes, named after its page, as the compiler writes it.
+	for (const page of pages) {
+		for (const d of downloadsIn(page.text)) {
+			if (!d.asset) results.get(page.note).push({ code: 'files:link', detail: '' });
+			else if (!images) results.get(page.note).push({ code: 'files:unverified', detail: d.asset });
+			else if (!images.publishedFile(d.asset)) results.get(page.note).push({ code: 'files:missing', detail: d.asset });
+			else if (d.name !== String(page.slug).split('/').at(-1)) results.get(page.note).push({ code: 'files:name', detail: '' });
 		}
 	}
 
@@ -374,17 +388,16 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
 		const hiddenMatch = nameMatcher(hidden.filter((h) => typeof h?.name === 'string'));
 		const registeredMatch = nameMatcher(registry.entries.filter((e) => typeof e.name === 'string' && e.note));
 		const realMatch = nameMatcher(realNames.filter((n) => typeof n === 'string').map((name) => ({ name })));
-		for (const page of pages) {
-			const lists = readerWordLists(pageText(page.text));
-			// Real names (SPEC §5.9): any page, recaps included, written as a
-			// name: every word capitalized, so a real name that is also an
-			// ordinary word ("a tense rush") passes. The start of a sentence
-			// still counts, which fails closed. The detail stays empty: issue
-			// details reach the report and the logs' counts.
-			const capitalized = readerWordLists(pageText(page.text), { capitalizedOnly: true });
-			if (capitalized.some((list) => realMatch(list).length > 0)) results.get(page.note).push({ code: 'names:real', detail: '' });
-			if (manifest[page.note]?.status === 'deterministic') continue;
-			const hits = lists.flatMap((list) => {
+		// Real names (SPEC §5.9): written as a name, every word capitalized,
+		// so a real name that is also an ordinary word ("a tense rush")
+		// passes. The start of a sentence still counts, which fails closed.
+		// The detail stays empty: issue details reach the report and the
+		// logs' counts.
+		const hasRealName = (text) => readerWordLists(text, { capitalizedOnly: true }).some((list) => realMatch(list).length > 0);
+		// Hidden names: a hit on a name the party knows for another note is a
+		// warning; any other holds the page.
+		const hiddenHits = (text, page, code) => {
+			const hits = readerWordLists(text).flatMap((list) => {
 				const registered = registeredMatch(list);
 				return hiddenMatch(list).filter((hit) => !registered.some((r) => r.entry.note === hit.entry.note && r.start <= hit.start && r.end >= hit.end));
 			});
@@ -395,8 +408,19 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
 				flagged.add(entry);
 				if (registry.has(entry.name) && entry.note !== page.note) {
 					if (!registry.notesFor(entry.name).has(page.note)) warn(page.note, 'warning:shared-name', entry.name);
-				} else results.get(page.note).push({ code: 'names:hidden', detail: entry.name, note: entry.note, ...(hidden.some((h) => h.dm && normalizeName(h.name) === normalizeName(entry.name)) ? { dm: true } : {}) });
+				} else results.get(page.note).push({ code, detail: entry.name, note: entry.note, ...(hidden.some((h) => h.dm && normalizeName(h.name) === normalizeName(entry.name)) ? { dm: true } : {}) });
 			}
+		};
+		for (const page of pages) {
+			// Any page, recaps included.
+			if (hasRealName(pageText(page.text))) results.get(page.note).push({ code: 'names:real', detail: '' });
+			// The files a page links are published with it, so what the checks
+			// can read of them meets the same rules (scripts/lib/files.mjs).
+			const fileTexts = images ? [...new Set(downloadsIn(page.text).map((d) => d.asset).filter(Boolean))].map((a) => images.fileText(a)).filter((t) => typeof t === 'string') : [];
+			for (const text of fileTexts) if (hasRealName(text)) results.get(page.note).push({ code: 'files:real-name', detail: '' });
+			if (manifest[page.note]?.status === 'deterministic') continue;
+			hiddenHits(pageText(page.text), page, 'names:hidden');
+			for (const text of fileTexts) hiddenHits(text, page, 'files:hidden-name');
 			for (const phrase of properNouns(parsed.get(page.note).body ?? '', registry)) warn(page.note, 'warning:proper-noun', phrase);
 		}
 	}

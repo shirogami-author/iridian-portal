@@ -760,3 +760,34 @@
 		filter: blur(0.2px);
 	}
 }
+
+/*
+ * Downloads (SPEC §5.6): a link to a published file, from the compiler's
+ * `[[Book.pdf|…]]` links, reads as a brass-edged button. By CSS alone, so the
+ * compiled Markdown stays a plain link. The arrow is decoration, hidden from
+ * screen readers by being generated content with empty alt text.
+ */
+.sl-markdown-content a[href^='/iridian-portal/downloads/'] {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.45em;
+	margin: 0.15rem 0;
+	padding: 0.35em 0.85em;
+	border: 1px solid var(--portal-brass);
+	border-radius: 0.4rem;
+	background: var(--portal-card);
+	color: var(--portal-brass-text);
+	font-family: var(--sl-font);
+	font-size: var(--sl-text-sm);
+	font-weight: 600;
+	text-decoration: none;
+	line-height: 1.3;
+}
+.sl-markdown-content a[href^='/iridian-portal/downloads/']::before {
+	content: '\2193' / '';
+	font-weight: 700;
+}
+.sl-markdown-content a[href^='/iridian-portal/downloads/']:hover {
+	background: var(--portal-card-hover);
+	color: var(--sl-color-white);
+}

@@ -18,13 +18,18 @@
 //   metadata. So no original file name, folder, or EXIF field reaches the
 //   public. Astro optimizes it again at build time.
 //
+// The same index holds downloadable files (PDF and EPUB; scripts/lib/
+// files.mjs), which a page links rather than embeds. They're held unless a
+// `file <name>: publish` ruling names them, and are copied as they are.
+//
 // Nothing here names campaign content. Codes and counts are safe to log;
 // vault paths are not.
 
 import { createHash } from 'node:crypto';
-import { mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readdir, readFile, rm, rmdir, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import sharp from 'sharp';
+import { DOWNLOAD_FILE, MAX_FILE_BYTES, downloadsIn, isDownloadFile, readableText } from './files.mjs';
 
 /** Image files the portal publishes, by extension (lowercase). */
 export const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif'];
@@ -96,12 +101,30 @@ export function normalizeTarget(text) {
 	return t.toLowerCase();
 }
 
-/** True if a normalized ruling or embed target names the image at `rel`. */
-function names(target, rel) {
+/** True if a normalized ruling or embed target names the file at `rel` (an image, or a download with `isKind = isDownloadFile`). */
+function names(target, rel, isKind = isImageFile) {
 	const r = rel.toLowerCase();
 	if (r === target || r.endsWith(`/${target}`)) return true;
 	// A target without an extension names the file by its base name.
-	return !isImageFile(target) && r.replace(/\.[^./]+$/, '').split('/').at(-1) === target.split('/').at(-1);
+	return !isKind(target) && r.replace(/\.[^./]+$/, '').split('/').at(-1) === target.split('/').at(-1);
+}
+
+/**
+ * Parsed rulings, and a function giving the ruling status for a file:
+ * `held` if any ruling holds it, `publish` if one publishes it (and names
+ * no other file), else null.
+ */
+function rulingsFor(rulings, relList, isKind) {
+	const parsed = rulings.map(({ file, text }) => ({ target: normalizeTarget(file), status: rulingStatus(text), used: false })).filter((r) => r.target);
+	// A publish ruling that names several files publishes none of them; it's reported.
+	for (const r of parsed) r.ambiguous = r.status === 'publish' && relList.filter((rel) => names(r.target, rel, isKind)).length > 1;
+	const statusOf = (rel) => {
+		const matching = parsed.filter((r) => names(r.target, rel, isKind));
+		for (const r of matching) r.used = true;
+		if (matching.some((r) => r.status === 'held')) return 'held';
+		return matching.some((r) => !r.ambiguous) ? 'publish' : null;
+	};
+	return { statusOf, unmatched: () => parsed.filter((r) => !r.used || r.ambiguous).length };
 }
 
 /**
@@ -111,25 +134,18 @@ function names(target, rel) {
  * @param {string} o.root  the raw vault
  * @param {{ rel: string }[]} o.files  every file in it (`readVault().files`)
  * @param {{ file: string, text: string }[]} [o.rulings]  the Policy's `image` rulings
- * @returns {Promise<{ version: 1, images: object[] }>} each image:
- *   `{ rel, status, reason, asset }`. `status` is `publish`, `held`,
+ * @param {{ file: string, text: string }[]} [o.fileRulings]  the Policy's `file` rulings
+ * @returns {Promise<{ version: 1, images: object[], files: object[] }>} each
+ *   image: `{ rel, status, reason, asset }`. `status` is `publish`, `held`,
  *   `hidden`, `too-large`, or `unreadable`; `asset` is set for every image
- *   that can be read.
+ *   that can be read. Each downloadable file is the same, plus `text`, what
+ *   the name checks can read of it (scripts/lib/files.mjs).
  */
-export async function buildImageIndex({ root, files, rulings = [] }) {
-	const parsed = rulings.map(({ file, text }) => ({ target: normalizeTarget(file), status: rulingStatus(text), used: false })).filter((r) => r.target);
+export async function buildImageIndex({ root, files, rulings = [], fileRulings = [] }) {
 	const imageFiles = files.map((f) => f.rel).filter(isImageFile);
-	// A publish ruling that names several files (`image Portrait.png:
-	// publish`, with two portraits of that name) publishes none of them;
-	// it's reported.
-	for (const r of parsed) r.ambiguous = r.status === 'publish' && imageFiles.filter((rel) => names(r.target, rel)).length > 1;
 	// Every ruling that names a file counts, and a hold beats a publish.
-	const rulingFor = (rel) => {
-		const matching = parsed.filter((r) => names(r.target, rel));
-		for (const r of matching) r.used = true;
-		if (matching.some((r) => r.status === 'held')) return 'held';
-		return matching.some((r) => !r.ambiguous) ? 'publish' : null;
-	};
+	const imageRulings = rulingsFor(rulings, imageFiles, isImageFile);
+	const rulingFor = imageRulings.statusOf;
 	const hashOf = (bytes) => createHash('sha256').update(`${ENCODER_VERSION}\u0000`).update(bytes).digest('hex').slice(0, 32);
 
 	const images = [];
@@ -161,9 +177,35 @@ export async function buildImageIndex({ root, files, rulings = [] }) {
 		else images.push({ rel, status: 'publish', reason: 'embedded', asset });
 	}
 	images.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
-	// Rulings that name no image (a typo, or a removed file) are reported,
-	// since an ignored hold would publish.
-	return { version: 1, images, unmatchedRulings: parsed.filter((r) => !r.used || r.ambiguous).length };
+
+	// Downloadable files: held unless a ruling publishes them.
+	const downloadFiles = files.map((f) => f.rel).filter(isDownloadFile);
+	const fileRulingsParsed = rulingsFor(fileRulings, downloadFiles, isDownloadFile);
+	const downloads = [];
+	for (const rel of downloadFiles) {
+		const ruled = fileRulingsParsed.statusOf(rel);
+		const full = path.join(root, ...rel.split('/'));
+		const { size } = await stat(full);
+		const hidden = isHiddenPath(rel);
+		if (size > MAX_FILE_BYTES) {
+			downloads.push({ rel, status: hidden ? 'hidden' : 'too-large', reason: hidden ? 'dm-or-dot-folder' : 'too-large', asset: null, text: null });
+			continue;
+		}
+		const bytes = await readFile(full);
+		const asset = `files/${hashOf(bytes)}.${extOf(rel)}`;
+		if (hidden) {
+			downloads.push({ rel, status: 'hidden', reason: 'dm-or-dot-folder', asset, text: null });
+			continue;
+		}
+		const text = readableText(bytes, extOf(rel));
+		if (text === null) downloads.push({ rel, status: 'unreadable', reason: 'unreadable', asset, text: null });
+		else if (ruled) downloads.push({ rel, status: ruled, reason: 'ruling', asset, text });
+		else downloads.push({ rel, status: 'held', reason: 'needs-ruling', asset, text });
+	}
+	downloads.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+	// Rulings that name no image or file (a typo, or a removed file) are
+	// reported, since an ignored hold would publish.
+	return { version: 1, images, files: downloads, unmatchedRulings: imageRulings.unmatched() + fileRulingsParsed.unmatched() };
 }
 
 /** The target of an embed's inside (`folder/file.png|300`): the path, without size or heading. */
@@ -188,55 +230,74 @@ export function embedTarget(inner) {
  * - `sourceOf(asset)`: the vault path of a publishable image with that asset.
  */
 export function imageResolver(index) {
-	const images = Array.isArray(index?.images) ? index.images : [];
-	const published = new Map();
-	const heldAssets = new Set(images.filter((i) => i.status !== 'publish' && i.asset).map((i) => i.asset));
-	for (const image of images) {
-		if (image.status === 'publish' && image.asset && !heldAssets.has(image.asset) && !published.has(image.asset)) published.set(image.asset, image.rel);
-	}
+	const kind = (list, isKind, notKind) => {
+		const published = new Map();
+		const heldAssets = new Set(list.filter((i) => i.status !== 'publish' && i.asset).map((i) => i.asset));
+		for (const item of list) {
+			if (item.status === 'publish' && item.asset && !heldAssets.has(item.asset) && !published.has(item.asset)) published.set(item.asset, item);
+		}
+		return {
+			resolve(target) {
+				const t = normalizeTarget(target);
+				if (!t || !isKind(t)) return { status: notKind, asset: null, reason: null };
+				const matches = list.filter((i) => {
+					const rel = i.rel.toLowerCase();
+					return rel === t || rel.endsWith(`/${t}`);
+				});
+				if (matches.length === 0) return { status: 'missing', asset: null, reason: 'missing' };
+				if (matches.length > 1) return { status: 'ambiguous', asset: null, reason: 'ambiguous' };
+				const [item] = matches;
+				if (item.status === 'publish' && heldAssets.has(item.asset)) return { status: 'held', asset: null, reason: 'copy-of-held', rel: item.rel };
+				return { status: item.status, asset: item.status === 'publish' ? item.asset : null, reason: item.reason, rel: item.rel };
+			},
+			published,
+			counts() {
+				const counts = {};
+				for (const item of list) counts[item.status] = (counts[item.status] ?? 0) + 1;
+				return counts;
+			},
+		};
+	};
+	const images = kind(Array.isArray(index?.images) ? index.images : [], isImageFile, 'not-image');
+	const files = kind(Array.isArray(index?.files) ? index.files : [], isDownloadFile, 'not-file');
 	return {
-		resolve(target) {
-			const t = normalizeTarget(target);
-			if (!t || !isImageFile(t)) return { status: 'not-image', asset: null, reason: null };
-			const matches = images.filter((i) => {
-				const rel = i.rel.toLowerCase();
-				return rel === t || rel.endsWith(`/${t}`);
-			});
-			if (matches.length === 0) return { status: 'missing', asset: null, reason: 'missing' };
-			if (matches.length > 1) return { status: 'ambiguous', asset: null, reason: 'ambiguous' };
-			const [image] = matches;
-			if (image.status === 'publish' && heldAssets.has(image.asset)) return { status: 'held', asset: null, reason: 'copy-of-held', rel: image.rel };
-			return { status: image.status, asset: image.status === 'publish' ? image.asset : null, reason: image.reason, rel: image.rel };
-		},
-		published: (asset) => published.has(asset),
-		sourceOf: (asset) => published.get(asset) ?? null,
-		counts() {
-			const counts = {};
-			for (const image of images) counts[image.status] = (counts[image.status] ?? 0) + 1;
-			return counts;
-		},
+		resolve: images.resolve,
+		published: (asset) => images.published.has(asset),
+		sourceOf: (asset) => images.published.get(asset)?.rel ?? null,
+		counts: images.counts,
+		/** Like `resolve`, for a downloadable file (`not-file` for anything else). */
+		resolveFile: files.resolve,
+		publishedFile: (asset) => files.published.has(asset),
+		fileSourceOf: (asset) => files.published.get(asset)?.rel ?? null,
+		/** What the name checks can read of a published file, or null. */
+		fileText: (asset) => files.published.get(asset)?.text ?? null,
+		fileCounts: files.counts,
 	};
 }
 
-/** The image files a note's text embeds, normalized (see `normalizeTarget`). */
+/**
+ * The image files a note's text embeds, and the downloadable files it links
+ * or embeds, normalized (see `normalizeTarget`).
+ */
 export function embedsIn(text) {
 	const found = new Set();
-	for (const match of String(text).matchAll(/!\[\[([^[\]\n]*)\]\]/g)) {
-		const t = normalizeTarget(match[1]);
-		if (isImageFile(t)) found.add(t);
+	for (const match of String(text).matchAll(/(!?)\[\[([^[\]\n]*)\]\]/g)) {
+		const t = normalizeTarget(match[2]);
+		if ((match[1] && isImageFile(t)) || isDownloadFile(t)) found.add(t);
 	}
 	return found;
 }
 
 /**
- * True if an embed in a page source resolves to the same image file as one
- * of its note's own embeds. A note embed that is missing or ambiguous counts
- * for nothing.
+ * True if an embed (or a file link) in a page source resolves to the same
+ * file as one of its note's own. A note embed that is missing or ambiguous
+ * counts for nothing.
  */
 export function embeddedByNote(target, noteEmbeds, images) {
-	const page = images.resolve(target).rel;
+	const resolve = isDownloadFile(normalizeTarget(target)) ? images.resolveFile : images.resolve;
+	const page = resolve(target).rel;
 	if (!page) return false;
-	for (const e of noteEmbeds) if (images.resolve(e).rel === page) return true;
+	for (const e of noteEmbeds) if (resolve(e).rel === page) return true;
 	return false;
 }
 
@@ -294,4 +355,44 @@ export async function encode(bytes, ext) {
 	if (ext === 'jpg') return image.jpeg({ quality: 82, mozjpeg: true }).toBuffer();
 	if (ext === 'webp') return image.webp({ quality: 82 }).toBuffer();
 	return image.png({ compressionLevel: 9, palette: false }).toBuffer();
+}
+
+/**
+ * Write the downloadable files that the compiled pages link under
+ * `<content>/assets/files/<hash>/<name>.<ext>`, copied as they are, and
+ * remove files no page links any more (and hash folders left empty).
+ *
+ * @param {string} contentDir
+ * @param {{ text: string }[]} pages  the final compiled pages
+ * @param {object} o
+ * @param {ReturnType<typeof imageResolver>} o.images  the index
+ * @param {string} o.root  the raw vault
+ */
+export async function writeFileAssets(contentDir, pages, { images, root }) {
+	const dir = path.join(contentDir, 'assets', 'files');
+	const used = new Map();
+	for (const page of pages) for (const d of downloadsIn(page.text)) if (d.asset) used.set(d.rel, d.asset);
+	const existing = new Set();
+	for (const hash of await readdir(dir).catch(() => [])) {
+		for (const name of await readdir(path.join(dir, hash)).catch(() => [])) {
+			if (DOWNLOAD_FILE.test(`${hash}/${name}`)) existing.add(`${hash}/${name}`);
+		}
+	}
+	let written = 0;
+	for (const [rel, asset] of [...used].sort()) {
+		if (existing.has(rel)) continue;
+		const source = images.fileSourceOf(asset);
+		if (!source) throw Object.assign(new Error('a file a page links has no source file'), { code: 'EASSETSOURCE' });
+		await mkdir(path.join(dir, rel.split('/')[0]), { recursive: true });
+		await copyFile(path.join(root, ...source.split('/')), path.join(dir, ...rel.split('/')));
+		written += 1;
+	}
+	let removed = 0;
+	for (const rel of existing) {
+		if (used.has(rel)) continue;
+		await rm(path.join(dir, ...rel.split('/')));
+		await rmdir(path.join(dir, rel.split('/')[0])).catch(() => {});
+		removed += 1;
+	}
+	return { used: used.size, written, removed };
 }

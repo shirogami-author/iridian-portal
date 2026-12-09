@@ -30,6 +30,9 @@
 //   - [[Note]]: publish verbatim …        a handout (a `DM Notes/` note)
 //                                         published as written
 //   - image <file>: <ruling>              an image ruling (used from M7)
+//   - file <file>: <ruling>               a downloadable file (PDF, EPUB)
+//                                         ruling; files are held unless
+//                                         one says `publish`
 //   - [[Note]]: <ruling>                  any other ruling about a note, for
 //   - [[Note]]#Section: <ruling>          the generator: "backstory known as
 //   - [[Note#Section]]: <ruling>          of [[Session 29]]", "publish", …
@@ -50,8 +53,9 @@ const VERBATIM_TEXT = /^publish[ \t]+verbatim\b/i;
 const GLOBAL = /^(common|known-folder|known-names|real-names|sweep-allow)[ \t]*:[ \t]*(\S.*)$/i;
 const PARTY = /^party(?:[ \t]+([a-z][a-z-]*))?[ \t]*:[ \t]*(\S.*)$/i;
 const IMAGE = /^image[ \t]+([^:\n]+?)[ \t]*:[ \t]*(\S.*)$/i;
+const FILE = /^file[ \t]+([^:\n]+?)[ \t]*:[ \t]*(\S.*)$/i;
 // Lines shaped like a ruling that the grammar doesn't accept.
-const RULING_SHAPE = /^(?:\[\[|[A-Za-z][\w-]*[ \t]*:|image[ \t])|:[ \t]*known\b/i;
+const RULING_SHAPE = /^(?:\[\[|[A-Za-z][\w-]*[ \t]*:|(?:image|file)[ \t])|:[ \t]*known\b/i;
 const LIST_LINK = /^\[\[([^[\]|#\n]+?)(?:\|([^[\]\n]+?))?\]\]$/;
 
 const splitList = (text) => text.split(/[,;]/).map((n) => n.trim()).filter(Boolean);
@@ -69,7 +73,7 @@ export const noteOf = (target) => String(target).trim().split('/').at(-1).replac
  * - `exclude`: notes never to publish;
  * - `handouts`: `[{ target, text }]`, notes to publish verbatim;
  * - `rulings`: `[{ target, heading, text, line }]`, every other note ruling;
- * - `images`: `[{ file, text }]`;
+ * - `images`: `[{ file, text }]`; `files`: the same, for downloadable files;
  * - `realNames`, `sweepAllow`;
  * - `party`: `[{ target, campaign }]`, each note on a campaign's party (the
  *   first rule that lists a note wins);
@@ -79,8 +83,8 @@ export const noteOf = (target) => String(target).trim().split('/').at(-1).replac
  *   that weren't accepted.
  */
 export function parsePolicy(text) {
-	const out = { known: [], knownFolders: [], common: [], exclude: [], handouts: [], rulings: [], images: [], realNames: [], sweepAllow: [], party: [], lines: [], types: [] };
-	const counts = { known: 0, 'known-folder': 0, 'known-names': 0, common: 0, exclude: 0, handout: 0, ruling: 0, image: 0, 'real-names': 0, 'sweep-allow': 0, party: 0, other: 0 };
+	const out = { known: [], knownFolders: [], common: [], exclude: [], handouts: [], rulings: [], images: [], files: [], realNames: [], sweepAllow: [], party: [], lines: [], types: [] };
+	const counts = { known: 0, 'known-folder': 0, 'known-names': 0, common: 0, exclude: 0, handout: 0, ruling: 0, image: 0, file: 0, 'real-names': 0, 'sweep-allow': 0, party: 0, other: 0 };
 	let body = String(text).replace(/^﻿/, '').replace(/\r\n?/g, '\n');
 	if (body.startsWith('---\n')) {
 		const end = body.indexOf('\n---', 3);
@@ -164,6 +168,9 @@ export function parsePolicy(text) {
 		} else if ((match = IMAGE.exec(item))) {
 			out.images.push({ file: match[1].trim(), text: match[2].trim() });
 			accept(line, 'image');
+		} else if ((match = FILE.exec(item))) {
+			out.files.push({ file: match[1].trim(), text: match[2].trim() });
+			accept(line, 'file');
 		} else if (RULING_SHAPE.test(item)) {
 			counts.other += 1;
 		}
@@ -197,10 +204,10 @@ export function policyForGenerator(parsed, { hiddenTargets = new Set() } = {}) {
 		if (PRIVATE_TYPES.has(parsed.types[i])) return;
 		const targets = [...line.matchAll(/\[\[([^[\]|#\n]+)/g)].map((m) => noteOf(m[1]).toLowerCase());
 		if (targets.some((t) => hiddenTargets.has(t))) return;
-		// A Markdown link can carry a path; an image ruling's file keeps only its name.
+		// A Markdown link can carry a path; an image or file ruling's file keeps only its name.
 		if (/\]\(/.test(line)) return;
-		if (parsed.types[i] === 'image') {
-			kept.push(line.replace(/^([-*+][ \t]+image[ \t]+)([^:\n]*\/)/i, '$1'));
+		if (parsed.types[i] === 'image' || parsed.types[i] === 'file') {
+			kept.push(line.replace(/^([-*+][ \t]+(?:image|file)[ \t]+)([^:\n]*\/)/i, '$1'));
 			return;
 		}
 		kept.push(line.replace(/\[\[([^[\]|#\n]*\/)([^[\]|#\n]+)/g, (_, _dir, note) => `[[${noteOf(note)}`));

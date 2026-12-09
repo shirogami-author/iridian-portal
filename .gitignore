@@ -7,6 +7,7 @@ dist/
 # content repo at build time (see scripts/stage-content.mjs).
 src/content/docs/
 src/content/assets/
+public/downloads/
 _content/
 
 # Local and editor files

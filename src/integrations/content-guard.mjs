@@ -9,7 +9,9 @@
 //   leftover callout, raw HTML outside a small allowlist, or an external link.
 //
 // It also refuses anything in src/content/assets/ but hash-named images
-// (`images/<hash>.<ext>`), and an image a page refers to that isn't there.
+// (`images/<hash>.<ext>`), and an image a page refers to that isn't there;
+// and anything in public/downloads/ but published files
+// (`<hash>/<page>.<pdf|epub>`), and a download a page links that isn't there.
 //
 // The rules are shared with the deterministic checks (src/lib/page-rules.mjs).
 // The guard reports counts only, because the deploy log is public. Set
@@ -22,6 +24,34 @@ import { checkCompiledPage } from '../lib/page-rules.mjs';
 
 const ASSET_FILE = /^[0-9a-f]{32}\.(?:png|jpg|webp)$/;
 const IMAGE_REF = /!\[[^[\]\\\n]*\]\((?:\.\.\/)+assets\/(images\/[0-9a-f]{32}\.(?:png|jpg|webp))\)/g;
+// The same forms as scripts/lib/files.mjs, which the site build doesn't import.
+const DOWNLOAD_FILE = /^[0-9a-f]{32}\/[a-z0-9]+(?:-[a-z0-9]+)*\.(?:pdf|epub)$/;
+const DOWNLOAD_REF = /\]\(\s*<?\/[^/)\s>]+\/downloads\/([^)\s>]*)/g;
+
+/** Check the staged downloads folder. Returns `{ files: Set<rel>, problems }`. */
+export async function guardDownloads(downloadsDir) {
+	const problems = [];
+	const files = new Set();
+	if (!downloadsDir) return { files, problems };
+	const walk = async (dir, rel) => {
+		let entries;
+		try {
+			entries = await readdir(dir, { withFileTypes: true });
+		} catch (err) {
+			if (err.code === 'ENOENT' && dir === downloadsDir) return;
+			throw err;
+		}
+		for (const entry of entries) {
+			const childRel = rel ? `${rel}/${entry.name}` : entry.name;
+			if (entry.isSymbolicLink()) problems.push({ code: 'structure:symlink', file: `downloads/${childRel}` });
+			else if (entry.isDirectory() && rel === '' && /^[0-9a-f]{32}$/.test(entry.name)) await walk(path.join(dir, entry.name), childRel);
+			else if (entry.isFile() && DOWNLOAD_FILE.test(childRel)) files.add(childRel);
+			else problems.push({ code: 'structure:download', file: `downloads/${childRel}` });
+		}
+	};
+	await walk(downloadsDir, '');
+	return { files, problems };
+}
 
 /** Check the staged assets folder. Returns `{ images: Set<asset>, problems }`. */
 export async function guardAssets(assetsDir) {
@@ -49,11 +79,14 @@ export async function guardAssets(assetsDir) {
 }
 
 /**
- * Check a docs directory, and the assets folder beside it. Returns
+ * Check a docs directory, the assets folder beside it, and the staged
+ * downloads (`null`: none, so any download link fails). Returns
  * `{ pages, problems: [{ code, file }] }`.
  */
-export async function guardContent(docsDir, assetsDir = path.join(path.dirname(docsDir), 'assets')) {
+export async function guardContent(docsDir, assetsDir = path.join(path.dirname(docsDir), 'assets'), downloadsDir = null) {
 	const { images, problems } = await guardAssets(assetsDir);
+	const downloads = await guardDownloads(downloadsDir);
+	problems.push(...downloads.problems);
 	let pages = 0;
 	const walk = async (dir) => {
 		let entries;
@@ -76,6 +109,7 @@ export async function guardContent(docsDir, assetsDir = path.join(path.dirname(d
 				const { issues } = checkCompiledPage(rel, text);
 				for (const { code } of issues) problems.push({ code, file: rel });
 				for (const match of text.matchAll(IMAGE_REF)) if (!images.has(match[1])) problems.push({ code: 'images:missing', file: rel });
+				for (const match of text.matchAll(DOWNLOAD_REF)) if (!downloads.files.has(match[1])) problems.push({ code: 'files:missing', file: rel });
 			}
 		}
 	};
@@ -100,9 +134,10 @@ export default function contentGuard() {
 			'astro:config:setup': async ({ config, command, logger }) => {
 				if (command !== 'build' && command !== 'dev') return;
 				const docs = fileURLToPath(new URL('./content/docs/', config.srcDir));
+				const downloads = fileURLToPath(new URL('./downloads/', config.publicDir));
 				let result;
 				try {
-					result = await guardContent(docs);
+					result = await guardContent(docs, undefined, downloads);
 				} catch (err) {
 					throw new Error(`content guard: file system error (${err?.code ?? 'unknown'})`);
 				}

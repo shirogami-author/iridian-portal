@@ -25,3 +25,8 @@ an entry for a ship called the ██████, but the ink ran before she co
   ███ crews, and ~~one passenger~~" ([[Session 4]]).
 
 Its own code is untouched: `██ ███` stays as written.
+
+## The Copied Pages
+
+Wren's clean copy of the pages she could still read survives:
+[[Harbor Ledger.epub|Download the copied pages]] · [[Harbor Ledger.epub]]

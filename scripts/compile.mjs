@@ -32,6 +32,12 @@
 //   An image that is held, missing, or ambiguous holds the page
 //   (`images:*`). Note embeds, other files, and every embed when no index is
 //   given are stripped.
+// - A link to a downloadable file (`[[Book.pdf|Download the PDF]]`, or an
+//   embed of one) becomes a site link to the file under `downloads/`, named
+//   after the page (scripts/lib/files.mjs), when the index publishes it and
+//   the page's own note links it. A bare link's text is the page title and
+//   the file type. Otherwise it's the plain label, and a held, missing, or
+//   ambiguous file holds the page (`files:*`).
 // - `lastUpdated` changes only when the compiled page changes.
 //
 // Prints counts only, unless run with --verbose (for private debugging).
@@ -43,7 +49,8 @@ import { parseArgs } from 'node:util';
 import { FrontmatterError, formatPage, parsePage } from '../src/lib/frontmatter.mjs';
 import { INDEX_SLUG, PAGE_FIELDS, SOURCE_FIELDS, slugToHref } from '../src/lib/model.mjs';
 import { stripCode } from '../src/lib/page-rules.mjs';
-import { buildImageIndex, embedTarget, embeddedByNote, imageResolver, isImageFile, toContentRoot, writeAssets } from './lib/images.mjs';
+import { DOWNLOAD_LINK_IN_SOURCE, downloadHref, isDownloadFile } from './lib/files.mjs';
+import { buildImageIndex, embedTarget, embeddedByNote, imageResolver, isImageFile, toContentRoot, writeAssets, writeFileAssets } from './lib/images.mjs';
 import { loadRegistry } from './lib/names.mjs';
 import { parsePolicy } from './lib/policy.mjs';
 import { WIKILINK, createSlugger, githubSlug, headingText, parseWikilink } from './lib/wikilinks.mjs';
@@ -60,7 +67,7 @@ export const COMPILED_STATUSES = new Set(['published', 'deterministic']);
  * the new version says nothing about the old one, and the old one is checked
  * again on its own.
  */
-export const REVERTIBLE = /^(?:schema:|structure:(?:code|directive|callout|not-markdown|index-page)$|links:(?:broken|anchor|external|title|reference-definition)$|images:|source:|callout:unknown-type$)/;
+export const REVERTIBLE = /^(?:schema:|structure:(?:code|directive|callout|not-markdown|index-page)$|links:(?:broken|anchor|external|title|reference-definition)$|images:|files:(?!hidden-name$|real-name$)|source:|callout:unknown-type$)/;
 
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)*$/;
 const CALLOUT = /^>[ \t]?\[!([^\]\n]*)\]([-+]?)[ \t]*(.*)$/;
@@ -234,7 +241,7 @@ export function compileSources({ sources, manifest, registry, previous = new Map
 	};
 	const drafts = [];
 	const failures = [];
-	const stats = { embedsStripped: 0, imagesEmbedded: 0, reverted: 0 };
+	const stats = { embedsStripped: 0, imagesEmbedded: 0, filesLinked: 0, reverted: 0 };
 	const slugOwners = new Map();
 
 	// Pass 1: everything that doesn't depend on other pages.
@@ -324,11 +331,37 @@ export function compileSources({ sources, manifest, registry, previous = new Map
 			stats.embedsStripped += 1;
 			return '';
 		};
-		// Images come only from embeds: a source that writes a Markdown image
-		// itself would skip the image rules.
+		// A downloadable file becomes a link to its published copy (SPEC §5.6).
+		const fileLink = (inner) => {
+			const target = embedTarget(inner);
+			const pipe = inner.indexOf('|');
+			const label = pipe === -1 ? '' : inner.slice(pipe + 1).trim();
+			const text = label || `${alt} (${target.split('.').at(-1).toUpperCase()})`;
+			if (!images || typeof slug !== 'string') return text;
+			if (noteEmbeds && !exempt && !embeddedByNote(target, noteEmbeds.get(note) ?? new Set(), images)) {
+				fail('files:not-in-note', target);
+				return text;
+			}
+			const file = images.resolveFile(target);
+			if (file.status === 'publish') {
+				stats.filesLinked += 1;
+				return `[${escapeLabel(text)}](${downloadHref(file.asset, slug)})`;
+			}
+			if (data.category !== 'handout') fail(`files:${file.status}`, file.reason === file.status ? target : `${file.reason}: ${target}`);
+			return text;
+		};
+		// Images come only from embeds, and downloads only from file links: a
+		// source that writes a Markdown image, or a link into the downloads,
+		// itself would skip their rules.
 		// Code (fenced or inline) is left alone.
 		if (/!\[[^\]\n]*\]\(/.test(stripCode(body).prose)) fail('images:markdown');
-		let lines = mapProseLines(body.split('\n'), (line) => line.replace(/!\[\[([^[\]\n]*)\]\]/g, (_, inner) => embed(inner)));
+		if (DOWNLOAD_LINK_IN_SOURCE.test(stripCode(body).prose)) fail('files:markdown');
+		let lines = mapProseLines(body.split('\n'), (line) =>
+			line.replace(/(!?)\[\[([^[\]\n]*)\]\]/g, (whole, bang, inner) => {
+				if (isDownloadFile(embedTarget(inner))) return fileLink(inner);
+				return bang ? embed(inner) : whole;
+			}),
+		);
 		lines = convertCallouts(lines, ctx).lines;
 		mapProseLines(lines, (line) => {
 			for (const match of line.matchAll(WIKILINK)) if (!match[1]) checkBare(parseWikilink(match[2]));
@@ -567,8 +600,8 @@ async function main() {
 		const files = (await readdir(values.images, { recursive: true, withFileTypes: true }))
 			.filter((e) => e.isFile())
 			.map((e) => ({ rel: path.relative(values.images, path.join(e.parentPath, e.name)).split(path.sep).join('/') }));
-		const rulings = values.policy ? parsePolicy(await readFile(values.policy, 'utf8')).images : [];
-		images = imageResolver(await buildImageIndex({ root: values.images, files, rulings }));
+		const policy = values.policy ? parsePolicy(await readFile(values.policy, 'utf8')) : { images: [], files: [] };
+		images = imageResolver(await buildImageIndex({ root: values.images, files, rulings: policy.images, fileRulings: policy.files }));
 	}
 
 	const previous = await readCompiled(values.out);
@@ -583,6 +616,7 @@ async function main() {
 
 	const { written, removed } = await writeContent(values.out, pages, previous);
 	const assets = images ? await writeAssets(values.out, pages, { images, root: values.images }) : null;
+	const fileAssets = images ? await writeFileAssets(values.out, pages, { images, root: values.images }) : null;
 
 	if (values.report) {
 		await writeFile(values.report, `${JSON.stringify({ pages: pages.map(({ note, slug, changed }) => ({ note, slug, changed })), failures, stats }, null, 2)}\n`);
@@ -590,7 +624,8 @@ async function main() {
 	console.log(
 		`compile: ${pages.length} page(s), ${written} written, ${pages.length - written} unchanged, ${removed} removed, ` +
 			`${failures.length} held (${stats.reverted} kept at their last version), ${stats.embedsStripped} embed(s) stripped` +
-			(assets ? `, ${assets.used} image(s) (${assets.written} written, ${assets.removed} removed)` : ''),
+			(assets ? `, ${assets.used} image(s) (${assets.written} written, ${assets.removed} removed)` : '') +
+			(fileAssets ? `, ${fileAssets.used} file(s) (${fileAssets.written} written, ${fileAssets.removed} removed)` : ''),
 	);
 	if (failures.length > 0) {
 		const counts = {};

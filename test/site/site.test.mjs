@@ -90,7 +90,10 @@ test('every internal link and anchor resolves', { skip }, async () => {
 			let target = file;
 			let anchor = '';
 			if (href.startsWith('#')) anchor = href.slice(1);
-			else if (href.startsWith(`${BASE}/`)) {
+			else if (href.startsWith(`${BASE}/downloads/`)) {
+				// A download is a file, not a page.
+				assert.ok(existsSync(path.join(dist, href.slice(BASE.length))), `${path.relative(dist, file)} links to a missing download: ${href}`);
+			} else if (href.startsWith(`${BASE}/`)) {
 				const [p, hash = ''] = href.slice(BASE.length).split('#');
 				target = path.join(dist, p, 'index.html');
 				anchor = hash;
@@ -197,6 +200,19 @@ test('images: hash-named, optimized, with the page title as alt text; held and h
 	// battle map and the DM-folder image are never staged.
 	const staged = await readdir(path.join(root, 'src', 'content', 'assets', 'images'));
 	assert.equal(staged.length, 4);
+});
+
+test('downloads: a ruled file is served under the page name, and a file with no ruling is not', { skip }, async () => {
+	const links = [...main(await html('items/the-harbor-ledger')).matchAll(/<a href="([^"]*\/downloads\/[^"]*)"[^>]*>([^<]*)<\/a>/g)];
+	assert.deepEqual(links.map((m) => m[2]), ['Download the copied pages', 'The Harbor Ledger (EPUB)']);
+	const [href] = new Set(links.map((m) => m[1]));
+	assert.match(href, new RegExp(`^${BASE}/downloads/[0-9a-f]{32}/the-harbor-ledger\\.epub$`));
+	const served = await readFile(path.join(dist, href.slice(BASE.length + 1)));
+	assert.deepEqual(served, await readFile(path.join(root, 'test', 'fixtures', 'world', 'images', 'Art', 'Harbor Ledger.epub')), 'copied as it is');
+	// Only the ruled file reaches the site; the PDF with no ruling doesn't.
+	const downloads = await walk(path.join(dist, 'downloads'));
+	assert.equal(downloads.length, 1);
+	assert.ok(!downloads.some((f) => /Tide|Harbor Ledger/.test(f)), 'no vault file name reaches the site');
 });
 
 test('page titles carry category, region, and campaign badges, and aliases', { skip }, async () => {

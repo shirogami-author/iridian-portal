@@ -56,7 +56,7 @@ import { AUDITOR_MINUTES, Meter, TIME_CAP_MINUTES, estimate, parseBudget, planBu
 import { ClaudeError, SIMULATE, UsageLimitError, authSpike, stubAuditor, stubGenerator } from './lib/claude.mjs';
 import { MAX_ATTEMPTS, claudeGenerator, handoutSource, partySource, slugFor, withHandouts } from './lib/generator.mjs';
 import { commitAll, deleteRemoteBranch, deletedBySync, forcePushBranch, git, hasRef, head, isAncestor, isRepo, pagesAt, push, slugsAt, treeOf } from './lib/git.mjs';
-import { buildImageIndex, embedsIn, imageResolver, writeAssets } from './lib/images.mjs';
+import { buildImageIndex, embedsIn, imageResolver, writeAssets, writeFileAssets } from './lib/images.mjs';
 import { backstorySeed, hygieneList, hygieneMarkdown, hygieneScan } from './lib/hygiene.mjs';
 import { loadRegistry } from './lib/names.mjs';
 import { isPartyLine, parsePolicy, rulingsFor } from './lib/policy.mjs';
@@ -661,11 +661,14 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 	if (run.vaultSha && isRepo(raw) && head(raw) !== run.vaultSha) throw new SyncError('vault-sha-mismatch');
 	const done = finalizeRegistry({ registry: run.registryBuilt, vault, handouts: run.handouts ?? [] });
 	const registry = loadRegistry(done.registry);
-	// Images (SPEC §5.6): indexed from the raw vault, with the Policy's
-	// `image` rulings (note frontmatter included, merged by readVault).
-	const imageIndex = await buildImageIndex({ root: raw, files: vault.files, rulings: parsePolicy(vault.notes.find((n) => n.cls === 'policy')?.text ?? '').images });
+	// Images and downloadable files (SPEC §5.6): indexed from the raw vault,
+	// with the Policy's `image` and `file` rulings (note frontmatter
+	// included, merged by readVault).
+	const mediaPolicy = parsePolicy(vault.notes.find((n) => n.cls === 'policy')?.text ?? '');
+	const imageIndex = await buildImageIndex({ root: raw, files: vault.files, rulings: mediaPolicy.images, fileRulings: mediaPolicy.files });
 	const images = imageResolver(imageIndex);
-	// A page may show only the images its own note embeds in its main body.
+	// A page may show only the images its own note embeds in its main body,
+	// and link only the files it links there.
 	const noteEmbeds = new Map((await readSanitizedNotes(run.sanitizedDir)).map((n) => [n.title, embedsIn(n.body)]));
 	const previous = await readCompiled(content);
 	// PR mode: pages already waiting in the open PR keep their dates there.
@@ -783,7 +786,8 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 	}
 	await writeContent(tree, final.pages, previous);
 	const assets = await writeAssets(tree, final.pages, { images, root: raw });
-	run.images = { ...assets, index: images.counts(), unmatchedRulings: imageIndex.unmatchedRulings };
+	const fileAssets = await writeFileAssets(tree, final.pages, { images, root: raw });
+	run.images = { ...assets, index: images.counts(), unmatchedRulings: imageIndex.unmatchedRulings, files: { ...fileAssets, index: images.fileCounts() } };
 
 	let preflightOk = true;
 	if (preflight) {
@@ -1017,7 +1021,8 @@ export function countsLine(run) {
 	const c = run.content ?? { added: [], updated: [], removed: [] };
 	return [
 		`pages: ${run.compiledPages ?? 0} compiled, ${c.added.length} added, ${c.updated.length} updated, ${c.removed.length} removed`,
-		run.images ? `images: ${run.images.used} on pages, ${run.images.written} written, ${run.images.removed} removed${run.images.unmatchedRulings ? `; ${run.images.unmatchedRulings} image ruling(s) name no image` : ''}` : null,
+		run.images ? `images: ${run.images.used} on pages, ${run.images.written} written, ${run.images.removed} removed${run.images.unmatchedRulings ? `; ${run.images.unmatchedRulings} image or file ruling(s) name no file` : ''}` : null,
+		run.images?.files ? `files: ${run.images.files.used} linked, ${run.images.files.written} written, ${run.images.files.removed} removed` : null,
 		`held: ${run.held.length} open (${run.checkFailures?.length ?? 0} from checks)`,
 		`queue: ${Object.keys(run.queue).length} (${run.actionable.filter((n) => Object.hasOwn(run.queue, n)).length} for the generator)`,
 		`generated ${run.generated.length}, audited ${run.audited.length} (${run.auditedCarried} carried over), pending ${Object.keys(run.pending).length}`,

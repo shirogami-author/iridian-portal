@@ -265,6 +265,13 @@ text.
   unless an `image <file>: publish` ruling names them, and an image in
   `DM Notes/` is never published. The compiler hashes the file name away
   and uses the page title as alt text.
+- **Downloadable files** (PDFs and EPUBs, such as an in-world book) are
+  linked, not embedded: `[[Book.pdf|Download the PDF]]`. A page may link
+  only a file its own note links in its main body, and only a file a
+  `file <name>: publish` ruling names; without one the file is held. The
+  download is named after the page, never the vault file. Like an image,
+  a file is a claim: link it only when the party has it, or the DM says it
+  may be shared.
 - Write from the shared knowledge of the table, not one character's point
   of view.
 - **Page effects.** Set `effect` in a page's frontmatter only when a ruling

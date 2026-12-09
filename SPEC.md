@@ -46,6 +46,7 @@ Settled in the planning interview with the DM (2026-11-28):
 | Site engine | **Astro + Starlight.** |
 | Audience | **One portal for both groups.** The main party and the Prison Break group share the site. Prison Break sessions get their own section. Anything learned at either table counts as known. |
 | Images | Published **only when embedded on a published page**, optimized for the web. Battle maps are held for a DM ruling by default. |
+| Downloadable files | PDFs and EPUBs (an in-world book, say), linked from a published page and **held until a `file` ruling publishes them**. Copied as they are, so what the checks can read of them meets the name checks. *Added 2026-12-09.* |
 | Claude plan | **Pro.** Runs work to a usage budget. The first full build drains through a work queue over several weeks. |
 
 Confirmed at the DM's review of this spec:
@@ -104,6 +105,10 @@ Changed after M7 (2026-12-05), by the DM:
 Changed after M7 (2026-12-07), by the DM:
 
 - **Page effects** ([§5.1](#51-content-format), [§5.2](#52-site), [§3.5](#35-voice-and-form)): an optional `effect` field (one value, `corrupted`) gives a page a visual effect by CSS (with build-time marks on its blanks and struck letters), so a record can look as if it's decaying. Sources stay plain Markdown (struck text, `█` blanks, a warning callout); a page carries an effect only when a ruling on its note names it. Never on session pages or the landing page.
+
+Changed after M7 (2026-12-09), by the DM:
+
+- **Downloadable files** ([§5.1](#51-content-format), [§5.2](#52-site), [§5.6](#56-link-and-page-compiler), [§5.9](#59-deterministic-checks), [§5.11](#511-the-sync-report-and-portal-policy), [§3.5](#35-voice-and-form)): a page can offer a PDF or EPUB for download, so the party's in-world books can be read in full. A file reaches the site only when its page's note links it, the page source links it, and a `file <name>: publish` ruling names it. Files can't be re-encoded like images, so the checks read what they can of each one (an EPUB in full; a PDF's metadata) against the hidden and real names; a PDF's body text is the DM's to vouch for.
 
 ## 3. Publication policy
 
@@ -172,6 +177,7 @@ What a page is called and what it links to can give away as much as its text.
 - Session recaps are published **verbatim**.
 - Cite sessions as links to session pages, never to DM documents.
 - Write from the shared knowledge of the table, not from the point of view of any one character.
+- A page links a **downloadable file** (`[[Book.pdf|Download the PDF]]`) only when its own note links it in its main body and a `file` ruling publishes it ([§5.6](#56-link-and-page-compiler)). Like an image, the file is a claim: publish it only when the party has it, or the DM says it may be shared.
 - A page carries a visual `effect` ([§5.1](#51-content-format)) only when a ruling on its note asks for it, by name (`page style: effect "corrupted"`). The effect is styling, not evidence: the text under it follows the same rules as any other page.
 - When in doubt, leave it out. Don't paraphrase around a secret. A shorter page is always acceptable, and a stub with an Overview and cited events is a fine page.
 
@@ -348,7 +354,9 @@ iridian-portal-content/
 │   ├── organizations/  items/  history/  lore/
 │   ├── handouts/                 # Policy-allowlisted handouts, verbatim
 │   └── sessions/{act-1,act-1-5,act-2,prison-break}/
-└── assets/images/                # hash-named, resized images, without metadata (§5.6)
+└── assets/
+    ├── images/                   # hash-named, resized images, without metadata (§5.6)
+    └── files/<hash>/<page>.<ext> # downloadable PDFs and EPUBs, as they are (§5.6)
 ```
 
 Compiled pages are standard Markdown (`.md`, never `.mdx`) plus Starlight asides (`:::note`). All links are already resolved to site URLs. Frontmatter is enforced by a zod schema that extends Starlight's `docsSchema`:
@@ -405,7 +413,8 @@ The vault's `Minor NPCs.md` becomes one page, *Minor Acquaintances*. Each entry 
   - **portraits**: a page whose body opens with an image shows it as a portrait, by CSS alone; the landing page uses it for the hero's card;
   - **browse pages** at `/browse/<group>/`: People (by category), Places (by top-level region), Organizations, Items, History, Lore, Handouts; a group with no pages has none;
   - all of it computed from the compiled pages at build time (`src/site/catalog.mjs`), so it shows nothing the pages don't.
-- **Performance budget**, in `check-site`: each HTML page under 250 KB, each optimized image under 300 KB, and the site's CSS under 150 KB and JavaScript under 200 KB in total, uncompressed. Pages must work at 360 px wide with no horizontal scroll.
+- **Performance budget**, in `check-site`: each HTML page under 250 KB, each optimized image under 300 KB, each download under 10 MB, and the site's CSS under 150 KB and JavaScript under 200 KB in total, uncompressed. Pages must work at 360 px wide with no horizontal scroll.
+- **Downloads** (§5.6) are served from `downloads/<hash>/<page>.<ext>`. A download link reads as a brass-edged button, by CSS alone. The build guard refuses anything else in the staged `public/downloads/`, and a download a page links that isn't there; `check-site` does the same on the built site.
 
 ### 5.3 Sanitizer
 
@@ -541,6 +550,11 @@ A registered variant doesn't make other forms of the same name known. A full nam
   - the sync writes each image the final pages use to the content repo as `assets/images/<hash>.<ext>`, resized to at most 1600 px and re-encoded, which drops all metadata, and removes assets no page uses. The hash covers the source bytes and an encoder version, so an asset is never rewritten in place;
   - Astro optimizes each image again at build time, into hash-named WebP files with a `srcset`;
   - with no index (the CI generator's check), embeds are stripped, as before M7. Images in recaps still make a session non-verbatim (§5.4).
+- **Downloadable files** (`[[Book.pdf|Download the PDF]]`, a PDF or EPUB, linked or embedded; `scripts/lib/files.mjs`, with the index in `images.mjs`):
+  - the same index lists them, with what the checks can read of each: an EPUB's text entries in full (with attribute values and entry names), and a PDF's information dictionary and XMP metadata, compressed object streams included. A PDF's body text isn't read: it's stored as font glyph codes;
+  - a file is **held unless a `file <name>: publish` ruling names it**; one in a `DM Notes` or dot folder is never published, and neither is a byte-identical copy of a held one. A file over 10 MB, or one that isn't what its extension says, isn't published (`files:too-large`, `files:unreadable`);
+  - a page may link only a file its own note links or embeds in the sanitized view (`files:not-in-note`). A link becomes `[label](<base>/downloads/<hash>/<page>.<ext>)`, named after the page's slug, never the vault file; a bare link's label is the page title and the type (`Book (PDF)`). A held, missing, or ambiguous file holds the page; a handout leaves the link as its label. A source that writes a link into the downloads itself is held (`files:markdown`). With no index, a file link is its label;
+  - the sync copies each linked file, as it is, to the content repo's `assets/files/<hash>/<page>.<ext>`, and removes files no page links. Staging copies them to the site's `public/downloads/`, which the build serves as they are.
 
 Because compiling is repeated in full every run from `sources/published/`, publishing, renaming, or removing a page updates every link to it **without any Claude work**. Renamed and deleted vault notes are handled the same way: the page is moved or removed, and links are recompiled.
 
@@ -666,6 +680,7 @@ The CI sync's generator. The skill lives at `.claude/skills/sync-portal/SKILL.md
 | **Hidden names** | A hidden-name-list entry appears as a whole word anywhere in a non-recap page: title, description, aliases, summary, region (as words), or body, with link destinations left out. Names are matched as a reader sees the text: entities decoded, emphasis and allowed tags dropped, hyphens splitting words, and both with markers dropped and as spaces. A hidden name inside a registered name of the same note (a first name inside a known full name) isn't a hit. A hidden name the party knows for *another* note is a warning (`warning:shared-name`) on other pages, and holds its own note's page. |
 | **Real names** | An entry from the real-name list appears anywhere, recaps included. The list is built from the vault's `player:` values plus a private Policy list (the DM, co-authors, and guest players). A real name matches only where each of its words is capitalized in the text, so a name that is also an ordinary word doesn't hold a page; a sentence-initial word still counts. |
 | Images | An embedded image is held, hidden, missing, ambiguous, unreadable, or not the note's own; a page refers to an asset the image index doesn't publish; an image's alt text isn't the page title. An image reads as nothing to the name checks where it stands, and its alt text is checked separately. |
+| Files | A linked file is held, hidden, missing, ambiguous, unreadable, too large, or not the note's own; a download link isn't to a file the index publishes (`files:missing`), isn't in the compiler's form (`files:link`), or isn't named after its page (`files:name`). In full mode, what the checks can read of each linked file meets the hidden-name and real-name checks, as the page's own text does (`files:hidden-name`, `files:real-name`; both drop the page, as possible leaks). |
 
 Named entities outside a plain set (`&Eacute;`, `&ZeroWidthSpace;`) are refused (`structure:entity`), in the checks and the build guard, since they could spell or split a name. A held item from the checks carries a question and a proposed ruling: a `known name` ruling for a hidden name, or "leave it out" for a `DM Notes/` title, which no ruling can make known.
 
@@ -788,6 +803,7 @@ portal:
 - **`exclude`:** takes the page down without Claude (manifest `excluded`, `policy_excluded: true`) and keeps the note off the queue. Removing the ruling decides the note again. An `exclude` on the landing page, or on a note that doesn't exist, is reported and ignored. An `exclude` keeps a hand-deleted page down; any other ruling that names a session page taken down by hand restores it.
 - **`publish verbatim`:** allowlists a `DM Notes/` handout (§5.3). It publishes only the handout text, never its banner, provenance, or status notes, through the same checks as any page.
 - **`image <file>: <ruling>`:** the file by name, path, or wikilink (`[[x.png]]`), case-insensitively; a name with no extension matches any image with that base name. Only exactly `publish`, optionally with a parenthetical that cites a note (`publish (shown in [[Session 04]])`), publishes; any other text holds the image, and a hold beats a publish. (The parenthetical isn't read further: write a hedge as a hold.) A publish that matches several images publishes none. A note's frontmatter may carry them (`portal: ["image Portrait.png: publish"]`). Rulings that name no image are counted in the report.
+- **`file <file>: <ruling>`:** a downloadable file (PDF, EPUB), matched like an `image` ruling, with the same rule for `publish`. Unlike an image, a file with no ruling is held. A note's frontmatter may carry them (`portal: ["file Book.pdf: publish"]`).
 - **Anything else** about a note or a section (`[[Note]]#Section:` or `[[Note#Section]]:`) is a one-line ruling passed to whoever writes the page.
 
 A changed ruling re-queues the notes it names; `party` rules re-queue nothing, since the tooling applies them without Claude. The generator's copy of the Policy drops `real-names`, `known-folder`, and lines that link to hidden `DM Notes/` notes. The DM edits the Policy like any vault note, in Obsidian or in a Claude session in the vault.

@@ -90,7 +90,8 @@ export function renderReport(r) {
 	if (r.images) {
 		const held = (r.images.index?.held ?? 0) + (r.images.index?.['too-large'] ?? 0) + (r.images.index?.unreadable ?? 0);
 		out.push(`- Images on pages: ${r.images.used} (${r.images.written} written, ${r.images.removed} removed). In the vault: ${r.images.index?.publish ?? 0} publishable if embedded, ${held} held (battle maps, \`image\` rulings, or unreadable).`);
-		if (r.images.unmatchedRulings) out.push(`- **${r.images.unmatchedRulings} \`image\` ruling(s) name no image in the vault, or name several by a shared file name** (a typo, a removed file, or a publish that needs more of the image's path). A hold that names nothing holds nothing.`);
+		if (r.images.files) out.push(`- Downloadable files linked: ${r.images.files.used} (${r.images.files.written} written, ${r.images.files.removed} removed). In the vault: ${r.images.files.index?.publish ?? 0} published by a \`file\` ruling, ${r.images.files.index?.held ?? 0} held (no ruling yet).`);
+		if (r.images.unmatchedRulings) out.push(`- **${r.images.unmatchedRulings} \`image\` or \`file\` ruling(s) name no file in the vault, or name several by a shared file name** (a typo, a removed file, or a publish that needs more of the file's path). A hold that names nothing holds nothing.`);
 	}
 
 	const notes = r.notes ?? {};
