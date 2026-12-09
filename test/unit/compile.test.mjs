@@ -95,7 +95,8 @@ test('callouts become asides, nested, with titles and fold markers', () => {
 	].join('\n');
 	const { page, codes } = compileOne(body);
 	assert.deepEqual(codes, []);
-	assert.match(page.body, /Intro\.\n\n:::tip\[Folded friend tip\]\nTip body\.\n:::/);
+	// A folded callout renders collapsed (SPEC §5.2).
+	assert.match(page.body, /Intro\.\n\n:::tip\[Folded friend tip\]\{collapsed\}\nTip body\.\n:::/);
 	assert.match(page.body, /::::caution\[Warning\]\nOuter\.\n\n:::note\[Inner\]\nInner body\.\n:::\n::::/);
 	assert.match(page.body, /> A plain quote stays a quote\./);
 });

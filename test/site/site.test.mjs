@@ -215,6 +215,13 @@ test('downloads: a ruled file is served under the page name, and a file with no 
 	assert.ok(!downloads.some((f) => /Tide|Harbor Ledger/.test(f)), 'no vault file name reaches the site');
 });
 
+test('a folded callout renders as a closed details with the aside classes', { skip }, async () => {
+	const page = main(await html('items/the-harbor-ledger'));
+	assert.match(page, /<details class="starlight-aside starlight-aside--caution portal-aside--collapsed"><summary class="starlight-aside__title">Before you read<\/summary><div class="starlight-aside__content"><p>Water damage/);
+	assert.doesNotMatch(page, /<details[^>]*\bopen\b/);
+	assert.doesNotMatch(page, /\{collapsed\}/);
+});
+
 test('page titles carry category, region, and campaign badges, and aliases', { skip }, async () => {
 	const meta = async (slug) => {
 		const page = await html(slug);

@@ -12,7 +12,8 @@
 // - inside the Markdown content area, only the tags, attributes, and inline
 //   styles that Markdown, Starlight, Expressive Code, and the portal's
 //   citation, redaction, and melting-letter marks
-//   (src/integrations/citations.mjs, redactions.mjs, melt.mjs) produce;
+//   (src/integrations/citations.mjs, redactions.mjs, melt.mjs) and collapsed
+//   asides (collapsible.mjs) produce;
 // - every image in <main> has alt text, and loads only from the site's
 //   `_astro/` folder under a hash-named file (`<32 hex>.<astro hash>.webp`),
 //   so no original image file name reaches the site (SPEC §5.6);
@@ -128,7 +129,7 @@ const urlAttrs = new Set(['href', 'src', 'srcset', 'xlink:href', 'ping', 'action
 const contentTags = new Set([
 	'div', 'p', 'a', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'span', 'em', 'strong', 'del', 's', 'code', 'pre', 'blockquote',
 	'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'hr', 'br', 'sup', 'sub', 'kbd', 'mark',
-	'aside', 'svg', 'path', 'figure', 'figcaption', 'button', 'link', 'script', 'input', 'img',
+	'aside', 'svg', 'path', 'figure', 'figcaption', 'button', 'link', 'script', 'input', 'img', 'details', 'summary',
 ]);
 const contentAttrs = new Set([
 	'class', 'id', 'href', 'value', 'd', 'fill', 'fill-rule', 'clip-rule', 'viewbox', 'width', 'height', 'style',
@@ -141,7 +142,7 @@ const contentClasses = new Set([
 	'sl-markdown-content', 'sl-heading-wrapper', 'level-h1', 'level-h2', 'level-h3', 'level-h4', 'level-h5', 'level-h6',
 	'sl-anchor-link', 'sl-anchor-icon', 'starlight-aside', 'starlight-aside--note', 'starlight-aside--tip',
 	'starlight-aside--caution', 'starlight-aside--danger', 'starlight-aside__title', 'starlight-aside__icon',
-	'starlight-aside__content', 'contains-task-list', 'task-list-item', 'session-index', 'portal-entries', 'portal-entry-where',
+ 'starlight-aside__content', 'portal-aside--collapsed', 'contains-task-list', 'task-list-item', 'session-index', 'portal-entries', 'portal-entry-where',
 	'portal-cite', 'portal-references', 'portal-ref-back', 'portal-redacted', 'portal-melt-char',
 	'expressive-code', 'frame', 'not-content', 'is-terminal', 'has-title', 'header', 'title', 'copy', 'feedback',
 	'code', 'ec-line', 'gutter', 'ln', 'indent', 'highlight', 'mark', 'ins', 'del', 'tm',

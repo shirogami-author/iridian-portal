@@ -108,6 +108,8 @@ Changed after M7 (2026-12-07), by the DM:
 
 Changed after M7 (2026-12-09), by the DM:
 
+- **Folded callouts render collapsed** ([§5.2](#52-site), [§5.6](#56-link-and-page-compiler)), as they do in Obsidian, so a page can keep content notes or other asides closed until a reader opens them. No published page had a folded callout before this.
+
 - **Downloadable files** ([§5.1](#51-content-format), [§5.2](#52-site), [§5.6](#56-link-and-page-compiler), [§5.9](#59-deterministic-checks), [§5.11](#511-the-sync-report-and-portal-policy), [§3.5](#35-voice-and-form)): a page can offer a PDF or EPUB for download, so the party's in-world books can be read in full. A file reaches the site only when its page's note links it, the page source links it, and a `file <name>: publish` ruling names it. Files can't be re-encoded like images, so the checks read what they can of each one (an EPUB in full; a PDF's metadata) against the hidden and real names; a PDF's body text is the DM's to vouch for.
 
 ## 3. Publication policy
@@ -414,6 +416,7 @@ The vault's `Minor NPCs.md` becomes one page, *Minor Acquaintances*. Each entry 
   - **browse pages** at `/browse/<group>/`: People (by category), Places (by top-level region), Organizations, Items, History, Lore, Handouts; a group with no pages has none;
   - all of it computed from the compiled pages at build time (`src/site/catalog.mjs`), so it shows nothing the pages don't.
 - **Performance budget**, in `check-site`: each HTML page under 250 KB, each optimized image under 300 KB, each download under 10 MB, and the site's CSS under 150 KB and JavaScript under 200 KB in total, uncompressed. Pages must work at 360 px wide with no horizontal scroll.
+- **Collapsed asides.** A Markdown plugin (`src/integrations/collapsible.mjs`, on Sätteri, ahead of Starlight's asides) renders a `{collapsed}` aside (§5.6) as a native `<details>` with the aside's classes, closed until the reader opens it, with no JavaScript. Its summary is the title, with a chevron instead of Starlight's icon (which Starlight doesn't export). `check-site` allows `details`, `summary`, and `portal-aside--collapsed`.
 - **Downloads** (§5.6) are served from `downloads/<hash>/<page>.<ext>`. A download link reads as a brass-edged button, by CSS alone. The build guard refuses anything else in the staged `public/downloads/`, and a download a page links that isn't there; `check-site` does the same on the built site.
 
 ### 5.3 Sanitizer
@@ -541,7 +544,7 @@ A registered variant doesn't make other forms of the same name known. A full nam
 - **`[[Target|label]]` links** resolve privately through the manifest's map from vault note to slug. A link to a published page becomes a site link with the label as its text. Any other link becomes the plain label. A heading target (`[[Target#Heading]]`) becomes an anchor only if that heading exists on the compiled target page. Otherwise the anchor is dropped, so vault heading names never reach URLs.
 - **Bare `[[Target]]` links** resolve the same way when `Target` is a registry name. Otherwise they're a **check failure** that holds the page. Verbatim recap pages are exempt: they were read aloud, and a recap's bare links already put their targets in the registry.
 - **Same-page links.** A bare `[[#Heading]]` prints the heading's text, so it is a failure unless that heading is on the compiled page.
-- **Callouts** (`> [!note]`, `[!tip]`, `[!warning]`, and Starlight's `[!caution]` and `[!danger]`) become Starlight asides; `[!warning]` becomes a caution aside titled "Warning". A callout runs while lines start with `>`, plus CommonMark lazy-continuation lines. Any `[!secret]`, and any other callout type, is a failure.
+- **Callouts** (`> [!note]`, `[!tip]`, `[!warning]`, and Starlight's `[!caution]` and `[!danger]`) become Starlight asides; `[!warning]` becomes a caution aside titled "Warning". A folded callout (`[!warning]- Title`) becomes a collapsed aside, `:::caution[Title]{collapsed}` (§5.2). A callout runs while lines start with `>`, plus CommonMark lazy-continuation lines. Any `[!secret]`, and any other callout type, is a failure.
 - **Image embeds** (`![[file.png]]`, by name or path, with or without a `|size`; `scripts/lib/images.mjs`):
   - an **image index** of the raw vault's images (`png`, `jpg`, `webp`, `gif`), built at step 5 with the Policy's `image` rulings. It holds vault paths, so it stays private (local mode writes it to the work folder for the interactive helper);
   - an image in a `DM Notes` folder or a dot folder is never published, and neither is a byte-identical copy of one, or of a held image. **Battle maps are held by default**: any path word that is or ends in "map", or is "battle", "combat", "encounter", "grid", or "tactical";

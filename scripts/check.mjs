@@ -118,9 +118,15 @@ export function textWords(text) {
 	return readerWordLists(text)[0];
 }
 
-/** A name's words as `textWords` would see them, without a leading "The". */
-const nameKey = (name) => {
-	const key = textWords(name);
+/**
+ * A name's words as `textWords` would see them, without a leading "The".
+ * With `capitalizedOnly`, the name's own lowercase words ("of") become the
+ * lowercase marker, so it matches text read the same way; a name with no
+ * capitalized word keeps its plain key, which fails closed.
+ */
+const nameKey = (name, { capitalizedOnly = false } = {}) => {
+	let key = capitalizedOnly ? readerWordLists(name, { capitalizedOnly: true })[0] : textWords(name);
+	if (capitalizedOnly && key.every((w) => w === LOWERCASE_WORD)) key = textWords(name);
 	return key[0] === 'the' && key.length > 1 ? key.slice(1) : key;
 };
 
@@ -128,12 +134,13 @@ const nameKey = (name) => {
  * Index name entries by their first word, so a page is scanned once.
  * `entries` are `{ name, ...rest }`; returns a matcher that yields every
  * occurrence `{ entry, start, end }` of an entry's words, in order and
- * whole, in a word list.
+ * whole, in a word list. With `capitalizedOnly`, match it against word
+ * lists read with `capitalizedOnly` too.
  */
-export function nameMatcher(entries) {
+export function nameMatcher(entries, { capitalizedOnly = false } = {}) {
 	const byFirst = new Map();
 	for (const entry of entries) {
-		const key = nameKey(entry.name);
+		const key = nameKey(entry.name, { capitalizedOnly });
 		if (key.length === 0) continue;
 		if (!byFirst.has(key[0])) byFirst.set(key[0], []);
 		byFirst.get(key[0]).push({ entry, key });
@@ -387,6 +394,13 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
 		// name inside a known full name) is that registered name, not a hit.
 		const hiddenMatch = nameMatcher(hidden.filter((h) => typeof h?.name === 'string'));
 		const registeredMatch = nameMatcher(registry.entries.filter((e) => typeof e.name === 'string' && e.note));
+		// A linked file's text is read as a book is: a hidden name counts only
+		// where it's written as a name, every capitalized word of it
+		// capitalized, as the real-name check reads every page. A long text is
+		// full of ordinary words that fold to a hidden name ("berries"); the
+		// start of a sentence still counts, which fails closed.
+		const hiddenNameMatch = nameMatcher(hidden.filter((h) => typeof h?.name === 'string'), { capitalizedOnly: true });
+		const registeredNameMatch = nameMatcher(registry.entries.filter((e) => typeof e.name === 'string' && e.note), { capitalizedOnly: true });
 		const realMatch = nameMatcher(realNames.filter((n) => typeof n === 'string').map((name) => ({ name })));
 		// Real names (SPEC §5.9): written as a name, every word capitalized,
 		// so a real name that is also an ordinary word ("a tense rush")
@@ -396,10 +410,11 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
 		const hasRealName = (text) => readerWordLists(text, { capitalizedOnly: true }).some((list) => realMatch(list).length > 0);
 		// Hidden names: a hit on a name the party knows for another note is a
 		// warning; any other holds the page.
-		const hiddenHits = (text, page, code) => {
-			const hits = readerWordLists(text).flatMap((list) => {
-				const registered = registeredMatch(list);
-				return hiddenMatch(list).filter((hit) => !registered.some((r) => r.entry.note === hit.entry.note && r.start <= hit.start && r.end >= hit.end));
+		const hiddenHits = (text, page, code, { capitalizedOnly = false } = {}) => {
+			const [hidden_, registered_] = capitalizedOnly ? [hiddenNameMatch, registeredNameMatch] : [hiddenMatch, registeredMatch];
+			const hits = readerWordLists(text, { capitalizedOnly }).flatMap((list) => {
+				const registered = registered_(list);
+				return hidden_(list).filter((hit) => !registered.some((r) => r.entry.note === hit.entry.note && r.start <= hit.start && r.end >= hit.end));
 			});
 			const flagged = new Set();
 			for (const hit of hits) {
@@ -420,7 +435,7 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
 			for (const text of fileTexts) if (hasRealName(text)) results.get(page.note).push({ code: 'files:real-name', detail: '' });
 			if (manifest[page.note]?.status === 'deterministic') continue;
 			hiddenHits(pageText(page.text), page, 'names:hidden');
-			for (const text of fileTexts) hiddenHits(text, page, 'files:hidden-name');
+			for (const text of fileTexts) hiddenHits(text, page, 'files:hidden-name', { capitalizedOnly: true });
 			for (const phrase of properNouns(parsed.get(page.note).body ?? '', registry)) warn(page.note, 'warning:proper-noun', phrase);
 		}
 	}

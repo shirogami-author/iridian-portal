@@ -1818,13 +1818,35 @@ party's in-world books can be read in full on the portal.
   build:fixture && npm run check:site && npm run test:site` (a new site
   test on the download).
 
+### Update (2026-12-09): collapsed asides
+
+At the DM's request, a page can keep an aside closed until a reader opens
+it (for content notes on a download, say).
+
+- **The compiler** adds `{collapsed}` to a folded callout's directive
+  (`[!warning]- Title` → `:::caution[Title]{collapsed}`). The page rules
+  already accept directive attributes. Before this, a fold marker was
+  dropped; no published page had one.
+- **The plugin** (`src/integrations/collapsible.mjs`) is a Sätteri mdast
+  plugin with a `containerDirective` visitor, registered before Starlight's
+  (the integration is listed first), that builds `details` > `summary` +
+  content with Starlight's aside classes. Starlight drops attributes it
+  doesn't know, so a hast pass can't find the marker, and wrapping the
+  directive from a `before` hook didn't survive Sätteri's tree. Starlight's
+  aside icons aren't exported, so the summary has a CSS chevron.
+- **check-site** allows `details`, `summary`, and `portal-aside--collapsed`
+  in the content area.
+- **Checked:** `test/unit/collapsible.test.mjs`, the compile test's fold
+  case, a fixture folded callout on *The Harbor Ledger* with a site test,
+  and `npm run build:fixture && npm run check:site`.
+
 ## Proposed spec changes
 
 None pending.
 
 ### Folded in after M7 (2026-12-09)
 
-Downloadable files (M7, Update 2026-12-09) went into §1's decisions table,
+Downloadable files and collapsed asides (M7, Updates 2026-12-09) went into §1's decisions table,
 §3.5, §5.1, §5.2, §5.6, §5.9, and §5.11 as they were built, with a dated
 note in §2.
 

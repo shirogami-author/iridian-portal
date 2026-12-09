@@ -5,6 +5,7 @@ import contentGuard from './src/integrations/content-guard.mjs';
 import citations from './src/integrations/citations.mjs';
 import redactions from './src/integrations/redactions.mjs';
 import melt from './src/integrations/melt.mjs';
+import collapsible from './src/integrations/collapsible.mjs';
 import { ACTS, BASE, CAMPAIGNS } from './src/lib/model.mjs';
 
 /**
@@ -75,6 +76,9 @@ export default defineConfig({
 		// On a page with the corrupted effect, struck text is wrapped letter
 		// by letter, so each letter can melt on its own clock (SPEC §5.2).
 		melt(),
+		// A folded callout's aside renders collapsed, as a native disclosure
+		// (SPEC §5.2).
+		collapsible(),
 		noSitemap,
 		starlight({
 			title: 'The Iridian Portal',

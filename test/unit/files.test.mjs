@@ -156,6 +156,11 @@ test('checks: download links reach a published file named after the page; file t
 	const full = (hidden, realNames) => codes(page('items/salt-and-lanterns', good), { mode: 'full', hidden, realNames });
 	assert.deepEqual(full([], []), []);
 	assert.deepEqual(full([{ name: 'Gullhaven', note: 'Gullhaven' }], []), ['files:hidden-name']);
+	// In a file, a hidden name counts only where it's written as a name: the
+	// book's "the lamplighter's daughter" isn't the hidden "Lamplighter".
+	assert.deepEqual(full([{ name: 'Lamplighter', note: 'Someone' }, { name: 'Daughters', note: 'Someone Else' }], []), []);
+	assert.deepEqual(full([{ name: 'Map of Gullhaven', note: 'Gullhaven' }], []), [], 'lowercase in the text');
+	assert.deepEqual(full([{ name: 'map of Gullhaven', note: 'Gullhaven' }], []), ['files:hidden-name'], 'its own lowercase words match lowercase text');
 	assert.deepEqual(full([], ['Wendeline Quillfeather']), ['files:real-name']);
 	// The fixture world, with its published file, passes.
 	const world = await loadWorld();

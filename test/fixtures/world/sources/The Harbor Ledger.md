@@ -30,3 +30,6 @@ Its own code is untouched: `██ ███` stays as written.
 
 Wren's clean copy of the pages she could still read survives:
 [[Harbor Ledger.epub|Download the copied pages]] · [[Harbor Ledger.epub]]
+
+> [!warning]- Before you read
+> Water damage, and some very bad handwriting.

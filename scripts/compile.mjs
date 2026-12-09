@@ -25,7 +25,8 @@
 // - `[[Target#Heading]]` gets an anchor only if the heading exists on the
 //   compiled target page.
 // - `> [!note]`, `[!tip]`, and `[!warning]` callouts become Starlight
-//   asides; `[!secret]` and unknown callout types are failures.
+//   asides; `[!secret]` and unknown callout types are failures. A folded
+//   callout (`[!warning]-`) becomes a collapsed aside (`{collapsed}`).
 // - An image embed (`![[file.png]]`) becomes a Markdown image of a
 //   hash-named asset, with the page title as its alt text, when an image
 //   index is given and the image is publishable (scripts/lib/images.mjs).
@@ -182,7 +183,8 @@ function convertCallouts(lines, ctx) {
 		const title = ctx.plain(match[3].trim()) || DEFAULT_TITLE[type] || '';
 
 		if (out.length > 0 && out.at(-1).trim() !== '') out.push('');
-		out.push(`${':'.repeat(colons)}${kind ?? 'note'}${title ? `[${escapeLabel(title)}]` : ''}`);
+		// A folded callout (`[!warning]- …`) renders collapsed (SPEC §5.2).
+		out.push(`${':'.repeat(colons)}${kind ?? 'note'}${title ? `[${escapeLabel(title)}]` : ''}${match[2] === '-' ? '{collapsed}' : ''}`);
 		out.push(...converted.lines);
 		out.push(':'.repeat(colons));
 		if (j < lines.length && lines[j].trim() !== '') out.push('');

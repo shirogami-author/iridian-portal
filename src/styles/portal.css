@@ -791,3 +791,30 @@
 	background: var(--portal-card-hover);
 	color: var(--sl-color-white);
 }
+
+/*
+ * Collapsed asides (SPEC §5.2): a folded callout renders as a native
+ * `details`, closed until the reader opens it. The summary is the aside's
+ * title, with a turning chevron after it.
+ */
+details.portal-aside--collapsed > summary.starlight-aside__title {
+	cursor: pointer;
+	list-style: none;
+	margin: 0;
+}
+details.portal-aside--collapsed > summary.starlight-aside__title::-webkit-details-marker {
+	display: none;
+}
+details.portal-aside--collapsed > summary.starlight-aside__title::after {
+	content: '\25B8' / '';
+	margin-inline-start: 0.4em;
+	transition: transform 0.15s ease;
+}
+details.portal-aside--collapsed[open] > summary.starlight-aside__title::after {
+	transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+	details.portal-aside--collapsed > summary.starlight-aside__title::after {
+		transition: none;
+	}
+}
