@@ -20,6 +20,20 @@ milestones.
 | M7: The Iridia look | **Done** | 2026-12-02 |
 | M8: Interactive bootstrap and operations | Not started (**next**) | |
 
+### Future features
+
+Features a reader of the portal asked for, recorded on 2026-12-10 after an
+interview with the DM. They aren't milestones: each can be built at any
+time, on its own, from its spec in [`docs/specs/`](docs/specs/README.md).
+When one lands, it gets a dated **Update** section like other work here,
+and its spec is folded into SPEC.md.
+
+| Feature | Spec | Depends on | Status |
+| --- | --- | --- | --- |
+| Link previews: a card with the target's title, category, description, and portrait on links in page text | [`link-previews.md`](docs/specs/link-previews.md) | Nothing | Not started |
+| Page tags: tags beside the category, from the DM's list in the Policy, assigned with evidence | [`page-tags.md`](docs/specs/page-tags.md) | Nothing | Not started |
+| Tag board: a page per tag, and a `/tags/` board filtering every page by tags and category | [`tag-board.md`](docs/specs/tag-board.md) | Page tags | Not started |
+
 ## M1: Live skeleton, hardened
 
 ### Delivered

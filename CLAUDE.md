@@ -19,6 +19,7 @@ on the DM's Mac and runs in GitHub Actions.
 | --- | --- | --- |
 | `SPEC.md` | **The design, and the source of truth.** What to build and why: the publication policy, architecture, components, milestones, and operations. Its §2 records the decisions and where they came from. | Whoever builds the portal |
 | `STATUS.md` | **The record of the work.** Each milestone gets a row in the table and its own section: what was built, the settings applied outside git, how the exit criteria were checked, and where the build differs from the spec. It also holds the **Proposed spec changes** waiting to go into SPEC.md, and the **Carried forward** notes for later milestones. | Whoever builds the portal, and the DM |
+| `docs/specs/` | **Feature specs**: small, self-contained specs for features outside the milestones, each buildable on its own at any time. Its `README.md` lists them with their status. A spec is a proposal until it's built and folded into SPEC.md. | Whoever builds that feature |
 | `README.md` | What the four repos are, how deploys work, secrets, local development, takedown, and the hardening. Its **Status** section gives the current milestone. | Anyone landing on the repo |
 | `CLAUDE.md` | This file. It also carries the full publication policy (SPEC §3), because every Claude session that writes pages reads it: the CI sync's generator, and the vault's `/portal-page`. | Claude |
 
@@ -27,6 +28,9 @@ on the DM's Mac and runs in GitHub Actions.
 - **Read before working:** read `SPEC.md`'s sections for the task, and
   `STATUS.md`'s **Carried forward** notes for the current milestone. Carried
   forward notes can change how the spec should be read.
+- **Building a feature spec?** Read the spec in `docs/specs/`, the SPEC
+  sections it cites, and the **Carried forward** notes. Its **When it
+  lands** section says what to record and fold in afterwards.
 - **Building differs from the spec?** Don't edit SPEC.md on the spot. Add the
   change to **Proposed spec changes** in `STATUS.md`, with the section number
   and the reason. They're folded into SPEC.md in a batch, usually when a

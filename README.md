@@ -424,3 +424,7 @@ until unattended publishing returns. **M8** (the interactive bootstrap and
 operations) is next: the DM works through the backlog with `/portal-page`,
 and `/ingest-session` gains its publishing step. See [`STATUS.md`](STATUS.md) for progress
 and findings, and [`SPEC.md`](SPEC.md) §6 for the plan.
+
+Three reader-requested features (link previews, page tags, and a tag
+board) are specified in [`docs/specs/`](docs/specs/README.md), to be
+built at any time, outside the milestones.
