@@ -1991,6 +1991,10 @@ description, and portrait thumbnail.
   link, then a "mouse" click on it): 67 of 67 browser checks in Chromium
   and in WebKit, and the reported sequence, in four variants, on a local
   build of the real content.
+- **Checked on a phone (2026-12-11):** the DM, on an iPhone in Firefox
+  for iOS, moved through several pages on the live site, tapping around,
+  after the third fix: cards, "Open page", second taps, and tapping away
+  all worked as expected. That closes the spec's "on a phone" check.
 - **A known limit:** the first time a reader focuses a link by keyboard,
   the index is fetched after the focus event, so a screen reader may not
   announce that first card. Later focuses are announced.
