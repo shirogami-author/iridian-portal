@@ -21,7 +21,14 @@
 //   the site's CSS and JavaScript in total stay under the limits below;
 // - downloads (SPEC §5.6): every file under `downloads/` is a published
 //   file (`<hash>/<page>.<pdf|epub>`) within the file limit, and every link
-//   into `downloads/` reaches one.
+//   into `downloads/` reaches one;
+// - the link preview index (`link-previews.json`, docs/specs/link-previews.md)
+//   parses, within its own limit; every key is a built page other than the
+//   landing page; every entry has only the allowed fields; each title matches
+//   that page's title, and each badge its first badge; each description is
+//   the page's own, or exactly a paragraph in a list item that links to the
+//   page (a session's summary, on its index); and each thumbnail is a hash-named
+//   image in `_astro/` that exists.
 //
 // This backs up the build-time guard, which reads Markdown source and can
 // only guess what the parser will treat as code or raw HTML (SPEC §5.2).
@@ -252,10 +259,25 @@ function contentProblems(html) {
 // real site's largest page was 90 KB, with 100 KB of CSS and 120 KB of
 // JavaScript (most of it Pagefind's search UI, loaded on demand). The
 // sidebar grows with every page, so the HTML limit leaves room for it.
-const BUDGET = { html: 250_000, image: 300_000, css: 150_000, js: 200_000, download: 10 * 1024 * 1024 };
+// The link preview index holds one short entry per page.
+const BUDGET = { html: 250_000, image: 300_000, css: 150_000, js: 200_000, preview: 150_000, download: 10 * 1024 * 1024 };
 const DOWNLOAD_FILE = /^[0-9a-f]{32}\/[a-z0-9]+(?:-[a-z0-9]+)*\.(?:pdf|epub)$/;
 const downloadLinks = new Set();
 const downloadFiles = new Set();
+
+// Link previews: the index, and what each built page shows, to check it against.
+const PREVIEW_FILE = 'link-previews.json';
+const PREVIEW_FIELDS = new Set(['t', 'c', 'tone', 'd', 'p']);
+const PREVIEW_TONES = new Set(['accent', 'green', 'red', 'gold', 'blue', 'purple', 'neutral']);
+const pageTitles = new Map(); // page slug → its <h1> text
+const pageDescriptions = new Map(); // page slug → its meta description
+const pageBadges = new Map(); // page slug → its first title badge: { text, tone }
+const linkedItems = new Map(); // page slug → the paragraphs of each list item, on any page, that links to it
+const builtFiles = new Set(); // every file, as `${BASE}/<path>`
+let previewIndex = null; // the index file's text, if there is one
+
+/** The visible text of an HTML fragment, decoded, with whitespace collapsed. */
+const visibleText = (fragment) => decodeEntities(fragment.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
 
 const problems = [];
 let pages = 0;
@@ -268,6 +290,12 @@ for (const file of files) {
 	if (base === 'robots.txt') problems.push(['robots.txt', rel]);
 	const size = (await stat(file)).size;
 	const posix = rel.split(path.sep).join('/');
+	builtFiles.add(`${BASE}/${posix}`);
+	if (posix === PREVIEW_FILE) {
+		if (size > BUDGET.preview) problems.push(['budget: link previews', rel]);
+		previewIndex = await readFile(file, 'utf8');
+		continue;
+	}
 	if (posix.startsWith('downloads/')) {
 		if (!DOWNLOAD_FILE.test(posix.slice('downloads/'.length))) problems.push(['download file', rel]);
 		else if (size > BUDGET.download) problems.push(['budget: download', rel]);
@@ -288,9 +316,69 @@ for (const file of files) {
 	if (sitemapLink.test(html)) problems.push(['sitemap link', rel]);
 	for (const m of html.matchAll(new RegExp(`href="(${BASE}/downloads/[^"#?]*)"`, 'g'))) downloadLinks.add(m[1]);
 	for (const kind of contentProblems(html)) problems.push([kind, rel]);
+	const slug = posix === 'index.html' ? '' : posix.endsWith('/index.html') ? posix.slice(0, -'/index.html'.length) : null;
+	if (slug !== null) {
+		const title = html.match(/<h1\b[^>]*\bid="_top"[^>]*>([\s\S]*?)<\/h1>/)?.[1];
+		if (title !== undefined) pageTitles.set(slug, visibleText(title));
+		const description = html.match(/<meta\s+name="description"\s+content="([^"]*)"/)?.[1];
+		if (description !== undefined) pageDescriptions.set(slug, decodeEntities(description));
+	}
+	if (slug !== null) {
+		const badge = html.match(/<ul class="portal-badges"[^>]*>\s*<li class="portal-badge portal-badge--([a-z]+)"[^>]*>([\s\S]*?)<\/li>/);
+		if (badge) pageBadges.set(slug, { tone: badge[1], text: visibleText(badge[2]) });
+	}
+	const start = html.indexOf('<main');
+	const end = html.lastIndexOf('</main>');
+	if (start !== -1 && end > start) {
+		// Up to the first </li>: an item holding a nested list is read only up
+		// to it, which can fail a description but never pass a wrong one.
+		for (const [, item] of html.slice(start, end).matchAll(/<li\b[^>]*>([\s\S]*?)<\/li>/g)) {
+			for (const [, href] of item.matchAll(new RegExp(`href="${BASE}/([^"#?]*?)/?"`, 'g'))) {
+				if (!linkedItems.has(href)) linkedItems.set(href, []);
+				for (const [, para] of item.matchAll(/<p\b[^>]*>([\s\S]*?)<\/p>/g)) linkedItems.get(href).push(visibleText(para));
+			}
+		}
+	}
+}
+
+/** Problems with the link preview index: `[kind, key]`. */
+function previewProblems(text) {
+	if (text === null) return [['link previews: missing', PREVIEW_FILE]];
+	let index;
+	try {
+		index = JSON.parse(text);
+	} catch {
+		return [['link previews: unreadable', PREVIEW_FILE]];
+	}
+	if (!index || typeof index !== 'object' || Array.isArray(index)) return [['link previews: unreadable', PREVIEW_FILE]];
+	const found = [];
+	const singleLine = (value) => typeof value === 'string' && value.trim() !== '' && !/[\r\n\u0085\u2028\u2029]/.test(value);
+	for (const [slug, entry] of Object.entries(index)) {
+		if (slug === '' || !pageTitles.has(slug)) {
+			found.push(['link previews: unknown page', slug]);
+			continue;
+		}
+		if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+			found.push(['link previews: field', slug]);
+			continue;
+		}
+		const fields = Object.keys(entry);
+		if (!fields.every((f) => PREVIEW_FIELDS.has(f)) || !fields.every((f) => singleLine(entry[f]))) found.push(['link previews: field', slug]);
+		else if ('tone' in entry !== 'c' in entry || ('tone' in entry && !PREVIEW_TONES.has(entry.tone))) found.push(['link previews: field', slug]);
+		if (entry.t !== pageTitles.get(slug)) found.push(['link previews: title', slug]);
+		const badge = pageBadges.get(slug);
+		if ('c' in entry && !(badge && entry.c === badge.text && entry.tone === badge.tone)) found.push(['link previews: badge', slug]);
+		const d = typeof entry.d === 'string' ? entry.d.replace(/\s+/g, ' ').trim() : null;
+		if ('d' in entry && entry.d !== pageDescriptions.get(slug) && !(linkedItems.get(slug) ?? []).includes(d)) {
+			found.push(['link previews: description', slug]);
+		}
+		if ('p' in entry && !(typeof entry.p === 'string' && imageUrl.test(entry.p) && builtFiles.has(entry.p))) found.push(['link previews: thumbnail', slug]);
+	}
+	return found;
 }
 
 if (pages === 0) problems.push(['no HTML pages', '.']);
+problems.push(...previewProblems(previewIndex));
 for (const href of downloadLinks) if (!downloadFiles.has(href)) problems.push(['broken download link', href]);
 if (totals.css > BUDGET.css) problems.push(['budget: css', '_astro']);
 if (totals.js > BUDGET.js) problems.push(['budget: js', '_astro']);
@@ -307,4 +395,4 @@ if (problems.length > 0) {
 	process.exit(1);
 }
 
-console.log(`check-site: pass (${pages} page(s), all noindex, no sitemap, content clean, within the performance budget)`);
+console.log(`check-site: pass (${pages} page(s), all noindex, no sitemap, content clean, link previews checked, within the performance budget)`);

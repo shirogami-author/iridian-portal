@@ -13,7 +13,7 @@ its status line here and in the spec says so.
 
 | Spec | What it adds | Depends on | Status |
 | --- | --- | --- | --- |
-| [Link previews](link-previews.md) | A preview card (title, category, description, portrait) when a reader hovers, focuses, or taps a link to another page | Nothing | Not started |
+| [Link previews](link-previews.md) | A preview card (title, category, description, portrait) when a reader hovers, focuses, or taps a link to another page | Nothing | Built 2026-12-11 |
 | [Page tags](page-tags.md) | Tags beside a page's category, from a list the DM keeps in the Portal Policy, assigned only with evidence | Nothing | Not started |
 | [Tag board](tag-board.md) | A page per tag, and a `/tags/` board that filters every page by tags and category | Page tags | Not started |
 

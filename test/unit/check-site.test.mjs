@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -10,9 +10,15 @@ const page = (main) =>
 	`<!doctype html><html><head><meta name="robots" content="noindex, nofollow"></head><body><main><div class="sl-markdown-content">${main}</div></main></body></html>`;
 
 /** Run check-site on one page: the content area's HTML, or `{ html }` for a whole page. */
-async function run(main) {
+const run = (main) => runSite({ 'index.html': typeof main === 'string' ? page(main) : main.html, 'link-previews.json': '{}' });
+
+/** Run check-site on a built site: `{ 'path/in/dist': content }`. */
+async function runSite(files) {
 	const dir = await mkdtemp(path.join(tmpdir(), 'check-site-'));
-	await writeFile(path.join(dir, 'index.html'), typeof main === 'string' ? page(main) : main.html);
+	for (const [rel, content] of Object.entries(files)) {
+		await mkdir(path.dirname(path.join(dir, rel)), { recursive: true });
+		await writeFile(path.join(dir, rel), content);
+	}
 	try {
 		execFileSync(process.execPath, [path.join(root, 'scripts', 'check-site.mjs'), dir], { stdio: 'pipe' });
 		return 'pass';
@@ -105,4 +111,71 @@ test('rendered content fails on comments, scripts, handlers, outside links, and 
 		assert.match(out, new RegExp(`FAIL \\(.*${kind}: 1`), `${kind}: ${out}`);
 		assert.doesNotMatch(out, /index\.html/, 'no file names without --verbose');
 	}
+});
+
+// Link previews (docs/specs/link-previews.md): a small built site with a
+// landing page, a person with a portrait thumbnail, a session, and the
+// session index that shows its summary.
+const titled = (title, description, main = '<p>x</p>', badges = []) =>
+	`<!doctype html><html><head><meta name="robots" content="noindex, nofollow"><meta name="description" content="${description}"></head><body><main><h1 id="_top" data-astro-cid-x>${title}</h1>${
+		badges.length ? `<div class="portal-title-meta"><ul class="portal-badges" aria-label="About this page">${badges.map(([tone, text]) => `<li class="portal-badge portal-badge--${tone}">${text}</li>`).join('')}</ul></div>` : ''
+	}<div class="sl-markdown-content">${main}</div></main></body></html>`;
+const THUMB = `/iridian-portal/_astro/${HASH}.Ab_Cd.webp`;
+const goodIndex = {
+	'people/orla-venn': { t: 'Orla Venn', c: 'Ally', tone: 'green', d: 'A sea captain who lent the company a boat.', p: THUMB },
+	'sessions/act-1/session-3': { t: "Session 3: Gull's Wager", c: 'The Dueling Fates', tone: 'accent', d: 'A riot and a ketch.' },
+};
+const site = (index) => ({
+	'index.html': titled('Home', 'The site.'),
+	'people/orla-venn/index.html': titled('Orla Venn', 'A sea captain who lent the company a boat.', '<p>Not a riot and a ketch.</p>', [['green', 'Ally']]),
+	'sessions/act-1/session-3/index.html': titled('Session 3: Gull&#39;s Wager', 'The site.', '<p>x</p>', [['accent', 'The Dueling Fates'], ['neutral', 'Act 1']]),
+	'sessions/main/index.html': titled('The Dueling Fates', 'The site.', '<ol class="session-index"><li value="3"><a href="/iridian-portal/sessions/act-1/session-3/">Session 3</a><p>A riot and a ketch.</p></li><li value="4"><a href="/iridian-portal/sessions/act-1/session-4/">Session 4</a><p>Secretly owns the harbor.</p></li></ol>'),
+	[`_astro/${HASH}.Ab_Cd.webp`]: 'webp',
+	...(index === undefined ? {} : { 'link-previews.json': typeof index === 'string' ? index : JSON.stringify(index) }),
+});
+
+test('link previews: a good index passes', async () => {
+	assert.equal(await runSite(site(goodIndex)), 'pass');
+	assert.equal(await runSite(site({})), 'pass');
+	// Fields with no value are left out; only the title is required.
+	assert.equal(await runSite(site({ 'people/orla-venn': { t: 'Orla Venn' } })), 'pass');
+});
+
+test('link previews: a bad index fails, by kind, with no slugs in the output', async () => {
+	const orla = goodIndex['people/orla-venn'];
+	for (const [index, kind] of [
+		[undefined, 'link previews: missing'],
+		['{"people/orla-venn":', 'link previews: unreadable'],
+		['[]', 'link previews: unreadable'],
+		[{ ...goodIndex, 'people/orla-venn': { ...orla, secret: 'x' } }, 'link previews: field'],
+		[{ 'people/orla-venn': { ...orla, d: 'Two\nlines' } }, 'link previews: field'],
+		[{ 'people/orla-venn': { ...orla, tone: 'magenta' } }, 'link previews: field'],
+		[{ 'people/orla-venn': { ...orla, d: 7 } }, 'link previews: field'],
+		[{ 'people/orla-venn': 'Orla Venn' }, 'link previews: field'],
+		[{ ...goodIndex, 'people/maelis-corrow': { t: 'Maelis Corrow' } }, 'link previews: unknown page'],
+		[{ '': { t: 'Home' } }, 'link previews: unknown page'],
+		[{ index: { t: 'Home' } }, 'link previews: unknown page'],
+		[{ 'people/orla-venn': { ...orla, t: 'Orla Corrow' } }, 'link previews: title'],
+		// A description must be the page's own, or in a list item linking to that page.
+		[{ 'people/orla-venn': { ...orla, d: 'Secretly owns the harbor.' } }, 'link previews: description'],
+		[{ 'people/orla-venn': { ...orla, d: 'A riot and a ketch.' } }, 'link previews: description'],
+		[{ 'sessions/act-1/session-3': { ...goodIndex['sessions/act-1/session-3'], d: 'Secretly owns the harbor.' } }, 'link previews: description'],
+		[{ 'sessions/act-1/session-3': { ...goodIndex['sessions/act-1/session-3'], d: 'a' } }, 'link previews: description'],
+		// The badge must be the page's first badge, text and tone.
+		[{ 'people/orla-venn': { ...orla, c: 'Foe', tone: 'red' } }, 'link previews: badge'],
+		[{ 'people/orla-venn': { ...orla, tone: 'red' } }, 'link previews: badge'],
+		[{ 'sessions/act-1/session-3': { ...goodIndex['sessions/act-1/session-3'], c: 'Act 1', tone: 'neutral' } }, 'link previews: badge'],
+		[{ 'people/orla-venn': { ...orla, p: `/iridian-portal/_astro/${'f'.repeat(32)}.Ab_Cd.webp` } }, 'link previews: thumbnail'],
+		[{ 'people/orla-venn': { ...orla, p: '/iridian-portal/_astro/orla-portrait.Ab_Cd.webp' } }, 'link previews: thumbnail'],
+		[{ 'people/orla-venn': { ...orla, p: 'https://example.com/orla.webp' } }, 'link previews: thumbnail'],
+	]) {
+		const out = await runSite(site(index));
+		assert.match(out, new RegExp(`FAIL \\(.*${kind}: 1`), `${kind}: ${out}`);
+		assert.doesNotMatch(out, /orla|maelis|session-3/i, 'no slugs without --verbose');
+	}
+});
+
+test('link previews: an index over its budget fails', async () => {
+	const big = JSON.stringify(goodIndex).replace('{', `{${' '.repeat(150_001)}`);
+	assert.match(await runSite(site(big)), /FAIL \(.*budget: link previews: 1/);
 });

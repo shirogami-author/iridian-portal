@@ -311,3 +311,42 @@ test('a page with an effect: the wrapper outside the content, blanks marked, tex
 	assert.doesNotMatch(main(await html('items/sunstone-amulet')), /portal-effect|portal-melt-char/);
 	assert.doesNotMatch(main(await html('')), /portal-effect/);
 });
+
+// Link previews (docs/specs/link-previews.md).
+
+test('link previews: an index entry for every compiled page but the landing page, with only what the page shows', { skip }, async () => {
+	const index = JSON.parse(await readFile(path.join(dist, 'link-previews.json'), 'utf8'));
+	const docs = path.join(root, 'src', 'content', 'docs');
+	const slugs = (await walk(docs))
+		.filter((f) => f.endsWith('.md'))
+		.map((f) => path.relative(docs, f).split(path.sep).join('/').slice(0, -3))
+		.filter((slug) => slug !== 'index');
+	assert.deepEqual(Object.keys(index).sort(), slugs.sort());
+	for (const entry of Object.values(index)) assert.ok(Object.keys(entry).every((k) => ['t', 'c', 'tone', 'd', 'p'].includes(k)));
+	// Orla has a portrait, so a thumbnail; Kestrel has none.
+	const orla = index['people/captain-orla-venn'];
+	const { p, ...fields } = orla;
+	assert.deepEqual(fields, { t: 'Captain Orla Venn', c: 'Ally', tone: 'green', d: "Captain of the Gull's Wager, and the Company's first friend in Harrowgate." });
+	assert.match(p, new RegExp(`^${BASE}/_astro/[0-9a-f]{32}\\.[\\w-]+\\.webp$`));
+	assert.ok(existsSync(path.join(dist, p.slice(BASE.length))));
+	assert.equal(index['party/prison-break/kestrel-vane'].p, undefined);
+	// A session previews with its campaign and summary.
+	assert.deepEqual(index['sessions/act-2/session-4-ashes-on-the-water'], { t: 'Session 4: Ashes on the Water', c: 'The Dueling Fates', tone: 'accent', d: 'A letter burned unread.' });
+	// No hidden fixture name, in any case.
+	const { hiddenNames } = await loadWorld();
+	const raw = JSON.stringify(index).toLowerCase();
+	for (const name of hiddenNames) assert.ok(!raw.includes(name.toLowerCase()), 'the index holds a hidden name');
+});
+
+test('link previews: content pages load the script as a bundled module; the landing, browse, and index pages do not', { skip }, async () => {
+	const previewScript = (page) => [...main(page).matchAll(/<script\b[^>]*>/g)].map((m) => m[0]).filter((tag) => tag.includes('MarkdownContent'));
+	for (const slug of ['people/captain-orla-venn', 'items/the-harbor-ledger', 'sessions/act-1/session-1-salt-and-smoke']) {
+		const tags = previewScript(await html(slug));
+		assert.equal(tags.length, 1, slug);
+		assert.match(tags[0], new RegExp(`^<script type="module" src="${BASE}/_astro/[\\w.-]+\\.js">$`));
+		const file = path.join(dist, tags[0].match(/src="([^"]+)"/)[1].slice(BASE.length));
+		assert.match(await readFile(file, 'utf8'), /link-previews\.json/);
+	}
+	for (const slug of ['', 'browse/people', 'sessions/main']) assert.deepEqual(previewScript(await html(slug)), [], slug || 'landing');
+	assert.doesNotMatch(await readFile(path.join(dist, '404.html'), 'utf8'), /MarkdownContent\.astro_astro_type_script/);
+});

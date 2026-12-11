@@ -112,6 +112,10 @@ Changed after M7 (2026-12-09), by the DM:
 
 - **Downloadable files** ([§5.1](#51-content-format), [§5.2](#52-site), [§5.6](#56-link-and-page-compiler), [§5.9](#59-deterministic-checks), [§5.11](#511-the-sync-report-and-portal-policy), [§3.5](#35-voice-and-form)): a page can offer a PDF or EPUB for download, so the party's in-world books can be read in full. A file reaches the site only when its page's note links it, the page source links it, and a `file <name>: publish` ruling names it. Files can't be re-encoded like images, so the checks read what they can of each one (an EPUB in full; a PDF's metadata) against the hidden and real names; a PDF's body text is the DM's to vouch for.
 
+Changed after M7 (2026-12-10), by the DM, at a reader's request:
+
+- **Link previews** ([§5.2](#52-site)): a card with the target's title, category badge, one-line description, and portrait thumbnail on links in a page's text, on hover, keyboard focus, or a first tap. Built from a static index of fields every target page already shows, so it publishes nothing new. Recorded in [`docs/specs/link-previews.md`](docs/specs/link-previews.md).
+
 ## 3. Publication policy
 
 This is the heart of the project.
@@ -415,8 +419,9 @@ The vault's `Minor NPCs.md` becomes one page, *Minor Acquaintances*. Each entry 
   - **portraits**: a page whose body opens with an image shows it as a portrait, by CSS alone; the landing page uses it for the hero's card;
   - **browse pages** at `/browse/<group>/`: People (by category), Places (by top-level region), Organizations, Items, History, Lore, Handouts; a group with no pages has none;
   - all of it computed from the compiled pages at build time (`src/site/catalog.mjs`), so it shows nothing the pages don't.
-- **Performance budget**, in `check-site`: each HTML page under 250 KB, each optimized image under 300 KB, each download under 10 MB, and the site's CSS under 150 KB and JavaScript under 200 KB in total, uncompressed. Pages must work at 360 px wide with no horizontal scroll.
+- **Performance budget**, in `check-site`: each HTML page under 250 KB, each optimized image under 300 KB, each download under 10 MB, the link preview index under 150 KB, and the site's CSS under 150 KB and JavaScript under 200 KB in total, uncompressed. Pages must work at 360 px wide with no horizontal scroll.
 - **Collapsed asides.** A Markdown plugin (`src/integrations/collapsible.mjs`, on Sätteri, ahead of Starlight's asides) renders a `{collapsed}` aside (§5.6) as a native `<details>` with the aside's classes, closed until the reader opens it, with no JavaScript. Its summary is the title, with a chevron instead of Starlight's icon (which Starlight doesn't export). `check-site` allows `details`, `summary`, and `portal-aside--collapsed`.
+- **Link previews.** Pointing at, focusing, or tapping a link in a page's text (`.sl-markdown-content`, on compiled pages other than the landing page) shows a card with the target page's title, first badge, one-line description (a session's summary), and portrait thumbnail. A static endpoint (`src/pages/link-previews.json.js`) builds `/link-previews.json` from the compiled pages at build time, with only those fields, so a card shows only what its target page already shows (§3.2, §3.5). A bundled module (`src/scripts/link-previews.js`) fetches it on the first interaction and builds one popover card, appended to `<body>`, with `textContent` only. Citation marks, the References list, heading anchors, same-page anchors, downloads, and links to the current page get no card; "Mentioned in", browse lists, the landing page, and the sidebar have none. On a mouse, the card opens after a short hover; on a keyboard, on visible focus, closing on blur or Escape; on touch, the first tap previews (with an "Open page" link) and a second tap navigates. `check-site` checks the index: every key a built page, only the allowed fields, each title matching its page, each description the page's own or text a built page shows, each thumbnail a hash-named `_astro/` image that exists.
 - **Downloads** (§5.6) are served from `downloads/<hash>/<page>.<ext>`. A download link reads as a brass-edged button, by CSS alone. The build guard refuses anything else in the staged `public/downloads/`, and a download a page links that isn't there; `check-site` does the same on the built site.
 
 ### 5.3 Sanitizer

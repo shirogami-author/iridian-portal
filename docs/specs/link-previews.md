@@ -1,6 +1,6 @@
 # Link previews
 
-**Status:** Not started. Recorded 2026-12-10.
+**Status:** Built 2026-12-11 (STATUS.md, M7, Update 2026-12-11). Recorded 2026-12-10.
 **Depends on:** nothing. Site code only.
 **SPEC sections:** §5.2 (site, check-site, performance budget), §5.6
 (compiled links), §3.2 and §3.5 (why the preview text is already safe).

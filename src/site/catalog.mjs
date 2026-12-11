@@ -191,5 +191,22 @@ export function portraitOf(entry) {
 
 export const hrefOf = (entry) => slugToHref(entry.id);
 
+/**
+ * A page's link preview (docs/specs/link-previews.md): its title, its first
+ * badge (for a session, its campaign), and its one-line description (for a
+ * session, its summary). Every field is one the page itself already shows.
+ * A field with no value is left out; the endpoint adds the portrait (`p`).
+ */
+export function previewOf(entry) {
+	const { data } = entry;
+	const [badge] = badgesFor(data);
+	const line = data.category === 'session' ? (data.summary ?? data.description) : data.description;
+	return {
+		t: data.title,
+		...(badge ? { c: badge.text, tone: badge.tone } : {}),
+		...(line ? { d: line } : {}),
+	};
+}
+
 /** A date as the site shows it: "Nov 1, 2026", in UTC (the compiler writes UTC dates). */
 export const formatDate = (date) => new Intl.DateTimeFormat('en-US', { dateStyle: 'medium', timeZone: 'UTC' }).format(date);

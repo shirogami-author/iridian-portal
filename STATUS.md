@@ -30,7 +30,7 @@ and its spec is folded into SPEC.md.
 
 | Feature | Spec | Depends on | Status |
 | --- | --- | --- | --- |
-| Link previews: a card with the target's title, category, description, and portrait on links in page text | [`link-previews.md`](docs/specs/link-previews.md) | Nothing | Not started |
+| Link previews: a card with the target's title, category, description, and portrait on links in page text | [`link-previews.md`](docs/specs/link-previews.md) | Nothing | **Done** 2026-12-11 (M7, Update 2026-12-11) |
 | Page tags: tags beside the category, from the DM's list in the Policy, assigned with evidence | [`page-tags.md`](docs/specs/page-tags.md) | Nothing | Not started |
 | Tag board: a page per tag, and a `/tags/` board filtering every page by tags and category | [`tag-board.md`](docs/specs/tag-board.md) | Page tags | Not started |
 
@@ -1854,9 +1854,146 @@ it (for content notes on a download, say).
   case, a fixture folded callout on *The Harbor Ledger* with a site test,
   and `npm run build:fixture && npm run check:site`.
 
+### Update (2026-12-11): link previews
+
+A reader asked for previews on links to other pages
+([`docs/specs/link-previews.md`](docs/specs/link-previews.md), decisions
+with the DM on 2026-12-10). Pointing at, focusing, or tapping a link in a
+page's text shows a card with the target's title, first badge, one-line
+description, and portrait thumbnail.
+
+- **The index.** `src/pages/link-previews.json.js` builds
+  `/link-previews.json` from `catalog()`: one entry per compiled page but
+  the landing page, keyed by slug, with `t`, `c` and `tone` (the first
+  badge, from `badgesFor`), `d`, and `p`, each left out when empty. The
+  fields come from a new `previewOf` in `src/site/catalog.mjs`. A session's
+  `d` is its summary (its description if it has none). The thumbnail is
+  `getImage()` of the portrait at 96×120, WebP, cropped from the top like
+  the landing page's, so it's a hash-named file in `_astro/`.
+- **The script.** `src/scripts/link-previews.js`, loaded from a `<script>`
+  in the `MarkdownContent` override and bundled by Astro into `_astro/`
+  (5.8 KB minified, above Vite's 4 KB inline limit; the site test and
+  check-site would catch an inline copy). Event delegation on
+  `.sl-markdown-content`; the card is one popover (`popover="manual"`)
+  appended to `<body>`, built with `createElement` and `textContent` only,
+  styled in `portal.css` with the badge classes and theme tokens.
+- **check-site** checks `link-previews.json`: it must exist and parse;
+  every key is a built page other than the landing page; every entry has
+  only the five fields, each a one-line string, with a known tone; each `t`
+  matches that page's `<h1>`; each `c` and `tone` match that page's first
+  title badge; each `d` is that page's meta description, or exactly a
+  paragraph in a list item that links to the page (a session's summary, on
+  its index; Starlight gives session pages the site's description); and
+  each `p` is a hash-named `_astro/` image that exists.
+  The index has its own budget, 150 KB uncompressed. Counts only, as
+  always.
+- **Checked:**
+  - `npm test`: new check-site cases (a good index; a missing,
+    unreadable, or non-object index; an extra field, a two-line or
+    non-string field, an unknown tone; an unknown slug, the landing page;
+    a wrong title; a description no page shows; a missing, misnamed, or
+    outside thumbnail; an index over budget), and no slug in the output.
+  - `npm run build:fixture && npm run check:site && npm run test:site`:
+    two new site tests (an entry for every fixture page but the landing
+    page, with only allowed fields and no hidden fixture name; a
+    thumbnail on the page with a portrait and none on one without; the
+    script is a bundled `_astro` module on content pages and absent from
+    the landing, browse, session index, and 404 pages).
+  - **By hand, in Chromium through Playwright** (in a scratch folder, not
+    the repo), on the fixture site: 50 checks, all passing. Hover (the
+    300 ms delay, crossing into the card, closing after leaving both,
+    `aria-describedby` set and removed); keyboard Tab and Escape; a link
+    to a heading on another page; a citation mark, a References link, a
+    same-page anchor, "Mentioned in", the sidebar, a download, the landing
+    page, and a browse page (no card); a modifier click (not touched); both
+    themes; every link on a page at 360 px (inside a 16 px margin, the
+    wrapped link anchored to the hovered line, flipped above near the
+    bottom, no horizontal scroll); touch at 360 px (first tap previews and
+    focuses "Open page", Escape closes and stays closed, a tap elsewhere or
+    a scroll closes, a second tap navigates, "Open page" navigates, a
+    citation tap still jumps); a slow index (the first tap waits and
+    previews); a failing index (taps navigate); reduced motion (no
+    animation). The index is fetched only on the first interaction, once.
+  - **On the real content** (`npm run stage`, `npm run build && npm run
+    check:site`): check-site passes; the index has 194 entries (190 with a
+    description, 6 with a thumbnail) in 37 KB; the site's JavaScript is
+    114 KB in total. Driving 30 real pages the same way (counts only): 109
+    hovers and 25 taps opened a card whose title matched its index entry,
+    with no navigation on the first tap and no page errors.
+- **Where it differs from the spec:**
+  - The script loads only on **compiled pages** (not the landing page,
+    browse pages, session indexes, or 404), since their lists are out of
+    scope and they aren't page text.
+  - **A first tap while the index is loading** waits for it, up to a
+    second, then previews, or navigates as the link would have. Fetching
+    starts on the tap itself, so without the wait the first tap on a page
+    would usually just navigate.
+  - **A card opened by keyboard focus follows its link on scroll**, since
+    moving focus often scrolls the page; hover and touch cards close on
+    scroll, as the spec says.
+  - **check-site also checks descriptions and tones** (above), and fails
+    when the index is missing, so a broken endpoint can't pass silently.
+- **Found by hand:** on touch, Escape gave focus back to the link, and that
+  programmatic focus counts as `:focus-visible`, so the card reopened at
+  once. The focus handler now ignores the focus `close()` gives back.
+- **A known limit:** the first time a reader focuses a link by keyboard,
+  the index is fetched after the focus event, so a screen reader may not
+  announce that first card. Later focuses are announced.
+
+#### Review
+
+An independent subagent (Opus, medium effort) reviewed the change.
+
+- **Round 1:** no high-severity findings, two medium, seven low. All
+  fixed:
+  - *(medium)* check-site didn't check `c` against the page: it now must
+    match the page's first title badge, text and tone.
+  - *(medium)* the description fallback was a substring search over every
+    page's text, so almost anything passed for sessions: it's now an exact
+    match with a paragraph in a list item linking to the page.
+  - *(low)* hovering another link took the card from a keyboard-focused
+    link: hover is ignored while a focus card is open.
+  - *(low)* a focus card stayed pinned to the viewport's edge when its
+    link scrolled away: it now closes once the link is out of view.
+  - *(low)* two quick taps on a slow index could navigate to the first
+    link: only the latest tap counts.
+  - *(low)* the card's ids could clash with a heading slug: renamed to
+    `portal-lp-card…`.
+  - *(low)* the first keyboard focus may go unannounced: recorded above.
+  - *(low)* the bundle relies on staying above Vite's inline limit: a
+    comment in `MarkdownContent.astro` says so, and what to do.
+  - *(low)* the card's CSS width counted a classic scrollbar: the script
+    sets the limit from the viewport's client width.
+
+  After the fixes: `npm test`, the fixture build, check-site, and the site
+  tests pass; the browser checks grew to 56, all passing; and the real
+  build passes check-site with the same counts as above.
+- **Round 2:** all nine fixes confirmed, no regressions, no high or medium
+  findings; three low:
+  - a focused link under Starlight's fixed header counted as in view, and
+    the card could sit over the header: the bottom of the fixed bars (the
+    header, and "On this page" on phones) is now the top of the view, for
+    closing and for placing the card;
+  - a tap still waiting for the index acted after the reader tapped
+    elsewhere or scrolled: either now cancels it;
+  - check-site reads a list item only up to its first `</li>`, so an item
+    with a nested list is read in part: that can only fail a description,
+    never pass a wrong one, so it's noted in a comment.
+
+  After the fixes: 59 browser checks, all passing, and the suites as above.
+- **Round 3:** the round-2 fixes confirmed; one low finding, fixed: the
+  pending-tap fix also cancelled on resize, so a toolbar showing or a
+  rotation during the wait swallowed the tap. Only a scroll of more than
+  10 px cancels it now. 61 browser checks, all passing. No findings left.
+
 ## Proposed spec changes
 
 None pending.
+
+### Folded in after M7 (2026-12-11)
+
+Link previews (M7, Update 2026-12-11) went into §5.2 as they were built,
+with a dated note in §2.
 
 ### Folded in after M7 (2026-12-09)
 

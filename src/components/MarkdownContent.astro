@@ -8,12 +8,22 @@
 //   that carries it: `<div class="portal-effect portal-effect--corrupted">`.
 //   "Mentioned in" stays outside it: it's site chrome, not the page's text.
 //
+// - on every compiled page except the landing page, the link previews
+//   script (docs/specs/link-previews.md), bundled into `_astro/`. Browse
+//   pages, session indexes, and the 404 page aren't compiled pages, so
+//   they don't load it. Astro bundles the script into its own file only
+//   while it's above Vite's inline limit (4 KB minified); a smaller one
+//   would be inlined, which check-site refuses in <main> and the site test
+//   catches. If it ever shrinks that far, lower Vite's limit
+//   (`vite.build.assetsInlineLimit` in astro.config.mjs).
+//
 // The extra sections and the wrapper sit outside `.sl-markdown-content`, so
 // check-site's content allowlist still covers exactly the compiled Markdown.
 // No scoped styles here: they would put attributes on that element. Styles
 // are in src/styles/portal.css.
 import Default from '@astrojs/starlight/components/MarkdownContent.astro';
 import { EFFECTS, INDEX_SLUG } from '../lib/model.mjs';
+import { catalog } from '../site/catalog.mjs';
 import Backlinks from './Backlinks.astro';
 import Landing from './Landing.astro';
 
@@ -22,6 +32,7 @@ const { entry } = Astro.locals.starlightRoute;
 const isLanding = entry.id === '' || entry.id === INDEX_SLUG;
 // The schema allows only known effects; check again, since the value becomes a class.
 const effect = EFFECTS.includes(entry.data.effect) ? entry.data.effect : null;
+const previews = !isLanding && (await catalog()).byId.has(entry.id);
 ---
 
 {isLanding && <Landing part="top" />}
@@ -39,3 +50,10 @@ const effect = EFFECTS.includes(entry.data.effect) ? entry.data.effect : null;
 	)
 }
 {isLanding ? <Landing part="bottom" /> : <Backlinks id={entry.id} />}
+{
+	previews && (
+		<script>
+			import '../scripts/link-previews.js';
+		</script>
+	)
+}

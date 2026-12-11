@@ -818,3 +818,88 @@ details.portal-aside--collapsed[open] > summary.starlight-aside__title::after {
 		transition: none;
 	}
 }
+
+/*
+ * Link previews (src/scripts/link-previews.js): one card, reused, appended
+ * to <body> and shown as a manual popover (or, where the Popover API is
+ * missing, a fixed element toggled with `hidden`). The script sets `top`
+ * and `left`; everything else is here.
+ */
+.portal-preview {
+	position: fixed;
+	inset: auto;
+	top: 0;
+	left: 0;
+	z-index: 100;
+	box-sizing: border-box;
+	width: max-content;
+	max-width: min(20rem, calc(100vw - 2rem));
+	margin: 0;
+	padding: 0.75rem 0.85rem;
+	overflow: visible;
+	border: 1px solid var(--portal-rule);
+	border-top: 2px solid var(--portal-brass);
+	border-radius: 0.5rem;
+	background: var(--portal-card);
+	color: var(--sl-color-gray-2);
+	box-shadow: var(--portal-shadow);
+	font-family: var(--sl-font);
+	font-size: var(--sl-text-sm);
+	line-height: 1.45;
+	text-align: start;
+}
+.portal-preview:is(:popover-open, :not([popover]):not([hidden])) {
+	display: flex;
+	gap: 0.75rem;
+	align-items: flex-start;
+}
+.portal-preview [hidden] {
+	display: none;
+}
+.portal-preview-portrait {
+	flex: none;
+	width: 3rem;
+	height: 3.75rem;
+	object-fit: cover;
+	object-position: top;
+	border-radius: 0.3rem;
+	outline: 1px solid var(--portal-brass);
+	background: radial-gradient(circle at 50% 35%, var(--portal-card-hover), var(--portal-card));
+}
+.portal-preview-body {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0.3rem;
+	min-width: 0;
+}
+.portal-preview-title {
+	margin: 0;
+	color: var(--sl-color-white);
+	font-family: var(--portal-serif);
+	font-size: var(--sl-text-base);
+	font-weight: 600;
+	line-height: 1.25;
+	overflow-wrap: anywhere;
+}
+.portal-preview-description {
+	margin: 0;
+	overflow-wrap: break-word;
+}
+.portal-preview-open {
+	margin-top: 0.2rem;
+	color: var(--sl-color-text-accent);
+	font-weight: 600;
+	text-underline-offset: 0.18em;
+}
+@media (prefers-reduced-motion: no-preference) {
+	.portal-preview:is(:popover-open, :not([popover]):not([hidden])) {
+		animation: portal-preview-in 0.14s ease-out;
+	}
+	@keyframes portal-preview-in {
+		from {
+			opacity: 0;
+			transform: translateY(2px);
+		}
+	}
+}
