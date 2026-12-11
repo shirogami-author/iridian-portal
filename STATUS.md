@@ -1954,6 +1954,19 @@ description, and portrait thumbnail.
   Chromium with a touch `pointerdown` followed by a "mouse" click (the
   card didn't open before the fix, and did after it; a second tap
   navigates); the 61 browser checks still pass.
+- **Fixed after release, second (2026-12-11):** with taps previewing, the
+  DM found that "Open page" didn't navigate. In WebKit a tapped link
+  doesn't take focus, so the tap dropped focus from "Open page" (where
+  the script had put it) to nothing; the card's `focusout` handler closed
+  the card, and the click landed on the page body. A second tap on the
+  original link failed the same way. The card now closes on `focusout`
+  only when focus moves to something else (Tab, say); a tap elsewhere and
+  Escape close it as before. Reproduced and checked in Playwright's WebKit
+  build (Playwright's installer hung while extracting under Node 26, so
+  its downloaded zip was verified and extracted by hand). The browser
+  checks now run in both engines: 61 of 61 in Chromium, and 61 of 61 in
+  WebKit, whose keyboard checks use Option+Tab, since its Tab skips links
+  by default, as Safari's does.
 - **A known limit:** the first time a reader focuses a link by keyboard,
   the index is fetched after the focus event, so a screen reader may not
   announce that first card. Later focuses are announced.

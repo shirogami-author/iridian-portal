@@ -138,8 +138,13 @@ function buildCard() {
 	card.addEventListener('pointerleave', (event) => {
 		if (event.pointerType !== 'touch' && mode === 'hover') scheduleClose();
 	});
+	// Close when focus moves on to something else (Tab, say). WebKit drops
+	// focus to nothing when a link is tapped, as every iOS browser does when
+	// "Open page" is tapped: closing then would pull the link from under the
+	// tap. Taps elsewhere and Escape close the card anyway.
 	card.addEventListener('focusout', (event) => {
-		if (!card.contains(event.relatedTarget) && event.relatedTarget !== current) close();
+		const to = event.relatedTarget;
+		if (to && !card.contains(to) && to !== current) close();
 	});
 	document.body.append(card);
 	parts = { portrait, title, badge, description, open };
