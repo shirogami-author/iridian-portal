@@ -40,7 +40,9 @@ let closeTimer = 0;
 let refocused = null; // a link close() gave focus back to: its focus doesn't reopen the card
 let pendingTap = null; // the tap waiting for the index, if any
 let failed = false; // the fetch failed: links stay as they are
-let lastTouch = null; // the last touch on a link: { link, time }
+let lastPointer = { type: null, time: 0 }; // the last pointerdown anywhere
+let lastKey = 0; // when a key was last pressed
+let closedByTap = null; // a touch card the last tap closed: { link, time }
 const TOUCH_CLICK = 1500; // ms within which a click follows its touch
 
 /** Fetch the index once. Resolves to the Map, or null if it failed. */
@@ -244,8 +246,12 @@ function open(link, how, point) {
 	return true;
 }
 
-/** Close the card. Focus inside it goes back to its link. */
-function close() {
+/**
+ * Close the card. Focus inside it goes back to its link when the reader
+ * closed it from the keyboard (Escape); otherwise it's dropped, so a
+ * focused link left behind can't reopen a card on its own.
+ */
+function close({ restoreFocus = false } = {}) {
 	clearTimeout(openTimer);
 	clearTimeout(closeTimer);
 	if (!current) return;
@@ -255,11 +261,11 @@ function close() {
 	current = null;
 	mode = null;
 	hide();
-	if (focusInCard) {
+	if (focusInCard && restoreFocus) {
 		refocused = link;
 		link.focus({ preventScroll: true });
 		refocused = null;
-	}
+	} else if (focusInCard) document.activeElement.blur();
 }
 
 function scheduleClose() {
@@ -300,7 +306,8 @@ if (content) {
 	// Keyboard: open on focus that the browser shows (not a mouse click's).
 	content.addEventListener('focusin', (event) => {
 		const link = linkFrom(event.target);
-		if (!link || link === refocused || !link.matches(':focus-visible')) return;
+		// Only keyboard focus: not focus a tap or a script left behind.
+		if (!link || link === refocused || lastKey < lastPointer.time || !link.matches(':focus-visible')) return;
 		loadIndex().then(() => {
 			if (document.activeElement === link) open(link, 'focus');
 		});
@@ -317,22 +324,24 @@ if (content) {
 	content.addEventListener(
 		'pointerdown',
 		(event) => {
-			const link = event.pointerType === 'touch' ? linkFrom(event.target) : null;
-			lastTouch = link ? { link, time: performance.now() } : null;
-			if (link) loadIndex();
+			if (event.pointerType === 'touch' && linkFrom(event.target)) loadIndex();
 		},
 		{ passive: true },
 	);
 	content.addEventListener('click', (event) => {
 		const link = linkFrom(event.target);
-		// A click is a tap when it follows a touch on the same link, or says
-		// so. The touch comes first: iOS Safari reports a tap's click as
-		// `pointerType: "mouse"`, and some browsers give clicks no type.
-		const tapped = (lastTouch?.link === link && performance.now() - lastTouch.time < TOUCH_CLICK) || event.pointerType === 'touch';
-		lastTouch = null;
+		// A click is a tap when it says so, or when the last pointer down,
+		// anywhere, was a touch. iOS (every iOS browser is WebKit) reports a
+		// tap's click as `pointerType: "mouse"`, and it moves a tap that lands
+		// just beside a link onto the link, so the touch itself may have hit
+		// the text around it. A click from the keyboard has `detail` 0.
+		const tapped = event.pointerType === 'touch' || (event.detail !== 0 && lastPointer.type === 'touch' && performance.now() - lastPointer.time < TOUCH_CLICK);
 		if (!link || !tapped || failed || event.defaultPrevented || event.button !== 0) return;
 		if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+		// A second tap navigates: on the open card's link, or on the link of a
+		// card this same tap closed (its touch landed just beside the link).
 		if (link === current && mode === 'touch') return;
+		if (closedByTap?.link === link && performance.now() - closedByTap.time < TOUCH_CLICK) return;
 		const point = { x: event.clientX, y: event.clientY };
 		const preview = () => {
 			if (!open(link, 'touch', point)) return false;
@@ -361,6 +370,23 @@ if (content) {
 	});
 }
 
+// Which kind of input came last, for telling taps and keyboard focus apart.
+document.addEventListener(
+	'pointerdown',
+	(event) => {
+		lastPointer = { type: event.pointerType, time: performance.now() };
+		closedByTap = null;
+	},
+	{ capture: true, passive: true },
+);
+document.addEventListener(
+	'keydown',
+	() => {
+		lastKey = performance.now();
+	},
+	{ capture: true },
+);
+
 // A tap or click elsewhere closes the card.
 document.addEventListener(
 	'pointerdown',
@@ -368,13 +394,14 @@ document.addEventListener(
 		// A tap elsewhere also cancels a tap still waiting for the index.
 		if (pendingTap && !pendingTap.link.contains(event.target)) pendingTap = null;
 		if (!isOpen() || card.contains(event.target) || current.contains(event.target)) return;
+		if (mode === 'touch' && event.pointerType === 'touch') closedByTap = { link: current, time: performance.now() };
 		close();
 	},
 	{ passive: true },
 );
 
 document.addEventListener('keydown', (event) => {
-	if (event.key === 'Escape' && isOpen()) close();
+	if (event.key === 'Escape' && isOpen()) close({ restoreFocus: true });
 });
 
 // Scrolling moves the link out from under the card. A card opened by focus

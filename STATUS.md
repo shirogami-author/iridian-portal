@@ -1967,6 +1967,30 @@ description, and portrait thumbnail.
   checks now run in both engines: 61 of 61 in Chromium, and 61 of 61 in
   WebKit, whose keyboard checks use Option+Tab, since its Tab skips links
   by default, as Safari's does.
+- **Fixed after release, third (2026-12-11):** on an iPhone, after one
+  link's card was shown and dismissed with a tap elsewhere, a tap on a
+  link that card had covered navigated at once. It didn't reproduce
+  exactly in desktop WebKit (no iOS simulator here), so three weak points
+  went:
+  - **Taps:** a click counted as a tap only if its touch landed on the
+    same link. iOS moves a tap that lands just beside a link onto the
+    link, so the touch can hit the text around it while the click (marked
+    "mouse") hits the link. A click is now a tap when the last pointer
+    down, anywhere, was a touch (and it isn't from the keyboard:
+    `detail` 0). A second tap that lands beside an open card's link, and
+    so closes the card first, still navigates.
+  - **Focus after a tap:** closing a touch card handed focus back to its
+    link; if iOS keeps that focus, a later focus event could reopen the
+    old card over the next link (reproduced in WebKit by focusing the link
+    after the tap away). Only Escape hands focus back now; otherwise it's
+    dropped.
+  - **Keyboard cards** open only when the last input was a key press, so
+    focus left by a tap or a script can't open one.
+
+  Checked in both engines with simulated iOS taps (a touch beside the
+  link, then a "mouse" click on it): 67 of 67 browser checks in Chromium
+  and in WebKit, and the reported sequence, in four variants, on a local
+  build of the real content.
 - **A known limit:** the first time a reader focuses a link by keyboard,
   the index is fetched after the focus event, so a screen reader may not
   announce that first card. Later focuses are announced.
