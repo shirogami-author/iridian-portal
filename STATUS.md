@@ -1944,6 +1944,16 @@ description, and portrait thumbnail.
 - **Found by hand:** on touch, Escape gave focus back to the link, and that
   programmatic focus counts as `:focus-visible`, so the card reopened at
   once. The focus handler now ignores the focus `close()` gives back.
+- **Fixed after release (2026-12-11):** on an iPhone (the DM, in Firefox
+  for iOS, which like every iOS browser uses WebKit), a tap navigated
+  straight to the page. WebKit reports a tap's `click` as
+  `pointerType: "mouse"`, and the script believed the click over the
+  `pointerdown`, which says `touch`. Chromium reports `touch` for both, so
+  the browser checks missed it. A click now counts as a tap when a touch
+  `pointerdown` on the same link came just before it. Reproduced in
+  Chromium with a touch `pointerdown` followed by a "mouse" click (the
+  card didn't open before the fix, and did after it; a second tap
+  navigates); the 61 browser checks still pass.
 - **A known limit:** the first time a reader focuses a link by keyboard,
   the index is fetched after the focus event, so a screen reader may not
   announce that first card. Later focuses are announced.

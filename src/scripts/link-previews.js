@@ -313,16 +313,17 @@ if (content) {
 		'pointerdown',
 		(event) => {
 			const link = event.pointerType === 'touch' ? linkFrom(event.target) : null;
-			lastTouch = link ? { link, time: event.timeStamp } : null;
+			lastTouch = link ? { link, time: performance.now() } : null;
 			if (link) loadIndex();
 		},
 		{ passive: true },
 	);
 	content.addEventListener('click', (event) => {
 		const link = linkFrom(event.target);
-		// A click is a tap when it says so, or (where clicks don't carry a
-		// pointer type) when it follows a touch on the same link.
-		const tapped = event.pointerType ? event.pointerType === 'touch' : lastTouch?.link === link && event.timeStamp - lastTouch.time < TOUCH_CLICK;
+		// A click is a tap when it follows a touch on the same link, or says
+		// so. The touch comes first: iOS Safari reports a tap's click as
+		// `pointerType: "mouse"`, and some browsers give clicks no type.
+		const tapped = (lastTouch?.link === link && performance.now() - lastTouch.time < TOUCH_CLICK) || event.pointerType === 'touch';
 		lastTouch = null;
 		if (!link || !tapped || failed || event.defaultPrevented || event.button !== 0) return;
 		if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
