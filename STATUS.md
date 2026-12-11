@@ -1920,6 +1920,14 @@ description, and portrait thumbnail.
     114 KB in total. Driving 30 real pages the same way (counts only): 109
     hovers and 25 taps opened a card whose title matched its index entry,
     with no navigation on the first tap and no page errors.
+  - **On the live site**, after the push (CI and the deploy green): the
+    index has the same 194 entries and 6 thumbnails; a content page loads
+    the bundled script and the landing page doesn't; the same 30-page
+    browser run, at 1280 px with a mouse and at 360 px with touch, opened
+    109 hover cards and 25 tap cards, every title matching, with no page
+    errors. So hover, focus, and tap work on desktop and phone sizes, and
+    citation marks, downloads, anchors, and links outside the page text
+    are unchanged (the fixture run above checks those one by one).
 - **Where it differs from the spec:**
   - The script loads only on **compiled pages** (not the landing page,
     browse pages, session indexes, or 404), since their lists are out of
