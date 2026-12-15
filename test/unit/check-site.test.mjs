@@ -179,3 +179,32 @@ test('link previews: an index over its budget fails', async () => {
 	const big = JSON.stringify(goodIndex).replace('{', `{${' '.repeat(150_001)}`);
 	assert.match(await runSite(site(big)), /FAIL \(.*budget: link previews: 1/);
 });
+
+// Skill trees (docs/specs/skill-trees.md): the markup the plugin writes.
+const TREE = 'ab12cd34'.repeat(4);
+const treeHtml = ({ icon = `/iridian-portal/trees/${TREE}/1.webp`, extraClass = '', style = '--portal-tree-min:326px', skill = `portal-tree-${TREE.slice(0, 8)}-1` } = {}) =>
+	`<figure class="portal-tree"><p class="portal-tree__totals">Ember 1 · 1 of 1 skill taken</p><div class="portal-tree__frame" role="group" aria-label="Skill tree" tabindex="0" data-pagefind-ignore=""><svg class="portal-tree__svg${extraClass}" viewBox="0 0 408 758" width="408" height="758" style="${style}"><path class="portal-tree__link portal-tree__link--lit" d="M109.5 132.7L71.5 215.8"/><path class="portal-tree__arrow portal-tree__arrow--lit" d="M68.1 223.1L67.4 213.9L75.6 217.7Z"/><g class="portal-tree__skill portal-tree__skill--taken" tabindex="0" role="img" aria-label="Kindle, taken" data-skill="${skill}"><circle class="portal-tree__focus" cx="79" cy="79" r="62"/><circle class="portal-tree__glow" cx="79" cy="79" r="57"/><image class="portal-tree__icon" href="${icon}" x="24" y="24" width="110" height="110"/><circle class="portal-tree__ring" cx="79" cy="79" r="55"/></g><g class="portal-tree__skill portal-tree__skill--available" tabindex="0" role="img" aria-label="Spark, available" data-skill="portal-tree-${TREE.slice(0, 8)}-2"><circle class="portal-tree__face" cx="200" cy="79" r="30"/><text class="portal-tree__monogram" x="200" y="79" dy="0.35em" font-size="21.6">S</text><circle class="portal-tree__ring" cx="200" cy="79" r="30"/></g></svg></div><details class="portal-tree__list"><summary>Every skill, as a list</summary><ul><li id="portal-tree-${TREE.slice(0, 8)}-1"><strong>Kindle</strong> <span class="portal-tree__state">Taken</span> <span class="portal-tree__values">Ember 1</span><p>A lantern.</p></li><li id="portal-tree-${TREE.slice(0, 8)}-2"><strong>Spark</strong> <span class="portal-tree__state">Available</span></li></ul></details></figure>`;
+const treeSite = (main, files = { [`trees/${TREE}/1.webp`]: 'x' }) => runSite({ 'index.html': page(main), 'link-previews.json': '{}', ...files });
+
+test('skill trees: the plugin’s markup passes, with its icons', async () => {
+	assert.equal(await treeSite(treeHtml()), 'pass');
+});
+
+test('skill trees: markup outside the allowlist, a broken or stray icon, and icons over budget fail', async () => {
+	assert.match(await treeSite(treeHtml({ extraClass: ' sl-hidden' })), /tree markup/);
+	assert.match(await treeSite(treeHtml({ style: 'display:none' })), /tree markup/);
+	assert.match(await treeSite(treeHtml({ skill: `portal-tree-${TREE.slice(0, 8)}-9` })), /tree markup/);
+	assert.match(await treeSite(treeHtml().replace('<p>A lantern.</p>', '<p onclick="x">A lantern.</p>')), /event handler/);
+	assert.match(await treeSite(treeHtml().replace('<strong>Kindle</strong>', '<a href="/iridian-portal/x/">Kindle</a>')), /tree markup/);
+	assert.match(await treeSite(treeHtml().replace('<p>A lantern.</p>', '<img alt="" src="/iridian-portal/_astro/x.webp">')), /tree markup/);
+	assert.match(await treeSite(treeHtml({ icon: '/iridian-portal/_astro/Original Name.png' })), /tree markup/);
+	assert.match(await treeSite(treeHtml({ icon: 'https://example.com/1.webp' })), /outside link/);
+	assert.match(await treeSite(treeHtml(), {}), /broken tree icon/);
+	assert.match(await treeSite(treeHtml(), { [`trees/${TREE}/1.webp`]: 'x', [`trees/${'f'.repeat(32)}/1.webp`]: 'x' }), /tree unused/);
+	assert.match(await treeSite(treeHtml(), { [`trees/${TREE}/1.webp`]: 'x', [`trees/${TREE}/Original.png`]: 'x' }), /tree file/);
+	assert.match(await treeSite(treeHtml(), { [`trees/${TREE}/1.webp`]: 'x'.repeat(40_001) }), /budget: tree icon/);
+	const many = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`trees/${TREE}/${i + 1}.webp`, 'x'.repeat(39_000)]));
+	assert.match(await treeSite(treeHtml(), many), /budget: tree[^ ]/);
+	// The tree's style is allowed only inside a tree.
+	assert.match(await run('<p><span style="--portal-tree-min:326px">x</span></p>'), /content style/);
+});

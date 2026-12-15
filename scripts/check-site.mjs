@@ -28,7 +28,15 @@
 //   that page's title, and each badge its first badge; each description is
 //   the page's own, or exactly a paragraph in a list item that links to the
 //   page (a session's summary, on its index); and each thumbnail is a hash-named
-//   image in `_astro/` that exists.
+//   image in `_astro/` that exists;
+// - skill trees (docs/specs/skill-trees.md): inside a `figure.portal-tree`,
+//   only the markup src/integrations/skill-trees.mjs writes (its elements,
+//   `portal-tree*` classes, its attributes with well-formed values, ids of
+//   the form `portal-tree-<hash8>-<n>`, and one inline style,
+//   `--portal-tree-min:<n>px`, on the tree's `svg`); each icon is
+//   `<base>/trees/<hash>/<n>.webp`, exists, and is within the icon budget,
+//   with each tree's icons within their own; every skill names an item in
+//   its tree's list; and no tree folder is left that no page shows.
 //
 // This backs up the build-time guard, which reads Markdown source and can
 // only guess what the parser will treat as code or raw HTML (SPEC §5.2).
@@ -188,6 +196,46 @@ function imageProblems(attrs, { isSource = false } = {}) {
 
 const allowedStyle = /^(?:(?:--\d+:#[0-9a-f]{3}(?:[0-9a-f]{3})?|--sl-icon-size:\s*[\d.]+em|text-align:\s*(?:left|right|center))\s*(?:;\s*|$))+$/i;
 
+// Skill trees: exactly what src/integrations/skill-trees.mjs writes.
+const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const NUM = /^-?\d+(?:\.\d+)?$/;
+const TREE_ICON_URL = new RegExp(`^${escapeRegExp(BASE)}/trees/([0-9a-f]{32})/[1-9]\\d{0,2}\\.webp$`);
+const TREE_ID = /^portal-tree-[0-9a-f]{8}-[1-9]\d{0,2}$/;
+const TREE_CLASS = /^portal-tree(?:__[a-z]+(?:--[a-z]+)?)?$/;
+const treeAttrs = {
+	figure: { class: null },
+	p: { class: null },
+	div: { class: null, role: /^group$/, 'aria-label': /^[^<>]+$/, tabindex: /^0$/, 'data-pagefind-ignore': /^$/ },
+	svg: { class: null, viewbox: /^0 0 \d+ \d+$/, width: /^\d+$/, height: /^\d+$/, style: /^--portal-tree-min:\d+px$/ },
+	path: { class: null, d: /^[MLQZ0-9 .-]+$/ },
+	g: { class: null, tabindex: /^0$/, role: /^img$/, 'aria-label': /^[^<>]+$/, 'data-skill': TREE_ID },
+	circle: { class: null, cx: NUM, cy: NUM, r: NUM },
+	image: { class: null, href: TREE_ICON_URL, x: NUM, y: NUM, width: NUM, height: NUM },
+	text: { class: null, x: NUM, y: NUM, dy: /^0\.35em$/, 'font-size': NUM, 'aria-hidden': /^true$/ },
+	details: { class: null },
+	summary: {},
+	ul: {},
+	li: { id: TREE_ID },
+	strong: {},
+	span: { class: null },
+};
+const treeIconRefs = new Set(); // every tree icon a page shows
+
+/** Problems with one tag inside a skill tree. */
+function treeTagProblems(token) {
+	const found = [];
+	const allowed = treeAttrs[token.name];
+	if (!allowed) return ['tree markup'];
+	for (const [name, value] of token.attrs) {
+		if (!Object.hasOwn(allowed, name)) found.push('tree markup');
+		else if (name === 'class') {
+			if (!value.split(/\s+/).filter(Boolean).every((c) => TREE_CLASS.test(c))) found.push('tree markup');
+		} else if (allowed[name] && !allowed[name].test(value)) found.push('tree markup');
+		if (name === 'href' && token.name === 'image') treeIconRefs.add(value);
+	}
+	return found;
+}
+
 /** Problems in a page's rendered <main> content. */
 function contentProblems(html) {
 	const start = html.indexOf('<main');
@@ -197,7 +245,9 @@ function contentProblems(html) {
 	let depth = 0; // depth inside the Markdown content area, 0 when outside
 	let text = '';
 	let ownScriptOpen = false; // an allowed script must close straight away, empty
-	const stack = []; // open elements inside the content area: { name, classes }
+	const stack = []; // open elements inside the content area: { name, classes, tree }
+	const treeIds = new Set(); // list items in this page's trees
+	const treeSkills = []; // the items its skills name
 	for (const token of tokenize(html.slice(start, end))) {
 		if (ownScriptOpen && !(token.type === 'close' && token.name === 'script')) found.add('unsafe tag');
 		ownScriptOpen = false;
@@ -227,8 +277,19 @@ function contentProblems(html) {
 			if (/url\s*\(|expression\s*\(|@import/i.test(value)) found.add('outside link');
 		}
 		if (inContent || depth > 0) {
-			if (!contentTags.has(token.name)) found.add('content tag');
 			const classes = (token.attrs.find(([n]) => n === 'class')?.[1] ?? '').split(/\s+/).filter(Boolean);
+			// A skill tree's markup has its own, stricter allowlist.
+			const startsTree = token.name === 'figure' && classes.includes('portal-tree');
+			if (startsTree || stack.some((e) => e.tree)) {
+				if (startsTree && stack.some((e) => e.tree)) found.add('tree markup');
+				for (const problem of treeTagProblems(token)) found.add(problem);
+				const get = (name) => token.attrs.find(([n]) => n === name)?.[1];
+				if (token.name === 'li' && get('id')) treeIds.add(get('id'));
+				if (token.name === 'g' && get('data-skill')) treeSkills.push(get('data-skill'));
+				if (!voidTags.has(token.name) && !token.raw.endsWith('/>')) stack.push({ name: token.name, classes, tree: startsTree });
+				continue;
+			}
+			if (!contentTags.has(token.name)) found.add('content tag');
 			const inAnchor = stack.some((e) => e.name === 'a' && e.classes.includes('sl-anchor-link'));
 			for (const c of classes) {
 				if (!(contentClasses.has(c) || (c === 'sr-only' && inAnchor))) found.add('content class');
@@ -252,6 +313,7 @@ function contentProblems(html) {
 	}
 	if (text.includes('[[')) found.add('raw wikilink');
 	if (/\[!\s*secret/i.test(text)) found.add('secret marker');
+	if (!treeSkills.every((id) => treeIds.has(id)) || treeSkills.length !== new Set(treeSkills).size) found.add('tree markup');
 	return [...found];
 }
 
@@ -260,7 +322,10 @@ function contentProblems(html) {
 // JavaScript (most of it Pagefind's search UI, loaded on demand). The
 // sidebar grows with every page, so the HTML limit leaves room for it.
 // The link preview index holds one short entry per page.
-const BUDGET = { html: 250_000, image: 300_000, css: 150_000, js: 200_000, preview: 150_000, download: 10 * 1024 * 1024 };
+// A skill tree's icons are small (twice their drawn size, at most 220 px).
+const BUDGET = { html: 250_000, image: 300_000, css: 150_000, js: 200_000, preview: 150_000, download: 10 * 1024 * 1024, treeIcon: 40_000, tree: 1_000_000 };
+const TREE_FILE = /^trees\/([0-9a-f]{32})\/[1-9]\d{0,2}\.webp$/;
+const treeSizes = new Map(); // tree hash → its icons' total size
 const DOWNLOAD_FILE = /^[0-9a-f]{32}\/[a-z0-9]+(?:-[a-z0-9]+)*\.(?:pdf|epub)$/;
 const downloadLinks = new Set();
 const downloadFiles = new Set();
@@ -294,6 +359,15 @@ for (const file of files) {
 	if (posix === PREVIEW_FILE) {
 		if (size > BUDGET.preview) problems.push(['budget: link previews', rel]);
 		previewIndex = await readFile(file, 'utf8');
+		continue;
+	}
+	if (posix.startsWith('trees/')) {
+		const match = TREE_FILE.exec(posix);
+		if (!match) problems.push(['tree file', rel]);
+		else {
+			if (size > BUDGET.treeIcon) problems.push(['budget: tree icon', rel]);
+			treeSizes.set(match[1], (treeSizes.get(match[1]) ?? 0) + size);
+		}
 		continue;
 	}
 	if (posix.startsWith('downloads/')) {
@@ -380,6 +454,16 @@ function previewProblems(text) {
 if (pages === 0) problems.push(['no HTML pages', '.']);
 problems.push(...previewProblems(previewIndex));
 for (const href of downloadLinks) if (!downloadFiles.has(href)) problems.push(['broken download link', href]);
+// Skill trees: every icon a page shows exists, every tree folder is shown, and each tree's icons fit its budget.
+const treesShown = new Set();
+for (const href of treeIconRefs) {
+	treesShown.add(TREE_ICON_URL.exec(href)?.[1]);
+	if (!builtFiles.has(href)) problems.push(['broken tree icon', href]);
+}
+for (const [hash, size] of treeSizes) {
+	if (!treesShown.has(hash)) problems.push(['tree unused', `trees/${hash}`]);
+	if (size > BUDGET.tree) problems.push(['budget: tree', `trees/${hash}`]);
+}
 if (totals.css > BUDGET.css) problems.push(['budget: css', '_astro']);
 if (totals.js > BUDGET.js) problems.push(['budget: js', '_astro']);
 

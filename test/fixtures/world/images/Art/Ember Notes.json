@@ -1,0 +1,167 @@
+{
+ "Skills": [
+  {
+   "Skill Name": "Ember Note",
+   "Skill Position": "A1",
+   "Skill Position Exact": {
+    "x": 100,
+    "y": 100
+   },
+   "Skill Level": 1,
+   "Skill Description": "A tree with no ruling: it must never reach the site.",
+   "Skill Max Points": 1,
+   "Skill Current Points": 1,
+   "Skill Image": "lantern-icon-01.png",
+   "Skill Dependencies": [
+    "skill-2"
+   ],
+   "Skill Prerequisite": "1",
+   "Skill Resources": [
+    {
+     "name": "Ember",
+     "value": "1",
+     "color": "#e0703a"
+    }
+   ]
+  },
+  {
+   "Skill Name": "Second Note",
+   "Skill Position": "A1",
+   "Skill Position Exact": {
+    "x": 100,
+    "y": 240
+   },
+   "Skill Level": 1,
+   "Skill Description": "",
+   "Skill Max Points": 1,
+   "Skill Current Points": 0,
+   "Skill Image": "lantern-icon-01.png",
+   "Skill Dependencies": [],
+   "Skill Prerequisite": "1",
+   "Skill Resources": []
+  }
+ ],
+ "Class Name": "Ember Notes",
+ "FullData": {
+  "hideLockedSkills": 0,
+  "totalStats": {},
+  "config": {
+   "paths": {
+    "assets": "assets/",
+    "config": "config/",
+    "images": {
+     "skills": "skills/",
+     "backgrounds": "backgrounds/",
+     "default": "assets/images/skills/default.png"
+    }
+   },
+   "skillImages": [
+    "lantern-icon-01.png"
+   ]
+  },
+  "skills": [
+   {
+    "id": 1,
+    "x": 100,
+    "y": 100,
+    "name": "Ember Note",
+    "showActions": false,
+    "showTooltip": false,
+    "description": "A tree with no ruling: it must never reach the site.",
+    "maxPoints": 1,
+    "currentPoints": 1,
+    "requiredPoints": 0,
+    "image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAj0lEQVRoge2XQRXAMAxCI6cO6gV/9YKDysk8bAde3v6Be6CQ0LJWT0alBzAElFfRWEh5JU2INROVHsAQUF5FYyHllTQh1kyU/05gn/sJhoB4gcZCIsSLLbRZo4tD1lziQ5Voypxpo3dWnfb0D40hsHiBTtvAZEB5Jc0W0kxUegBDQHkVjYWUV9KEWHk13+ABwXL7LQNo/WkAAAAASUVORK5CYII=",
+    "shouldAnimate": true,
+    "resources": [
+     {
+      "name": "Ember",
+      "value": "1",
+      "color": "#e0703a"
+     }
+    ],
+    "size": 60,
+    "borderType": "solid",
+    "shape": "round",
+    "cost": 0,
+    "prerequisiteModeOverride": "global",
+    "exclusiveSkillIds": []
+   },
+   {
+    "id": 2,
+    "x": 100,
+    "y": 240,
+    "name": "Second Note",
+    "showActions": false,
+    "showTooltip": false,
+    "description": "",
+    "maxPoints": 1,
+    "currentPoints": 0,
+    "requiredPoints": 0,
+    "image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAiElEQVRoge2XsRHAMAgD2cq7/H7s4q3IDkmh4/KFeiRLIBfc2YxKD4AEyKuIFiKvJIaYnaj0AEiAvIpoIfJKYojZieLvBLrPJyABfIHRQhji6xZq1+j1kI2XuK0SY5nDNnp21Wm2f2iQwPUFJm0DzAB5JXELsROVHgAJkFcRLUReSQwxeTXf4AFROllLI6nNhQAAAABJRU5ErkJggg==",
+    "shouldAnimate": true,
+    "resources": [],
+    "size": 60,
+    "borderType": "solid",
+    "shape": "round",
+    "cost": 0,
+    "prerequisiteModeOverride": "global",
+    "exclusiveSkillIds": []
+   }
+  ],
+  "connections": [
+   {
+    "id": "1-2",
+    "from": 1,
+    "to": 2,
+    "hasControlPoint": false,
+    "controlPoint": {
+     "x": 0,
+     "y": 0
+    },
+    "mutuallyExclusive": false,
+    "dotted": false,
+    "isHovered": false
+   }
+  ],
+  "dragOffset": {
+   "x": -12.5,
+   "y": 3
+  },
+  "treePosition": {
+   "x": 40,
+   "y": -20
+  },
+  "scale": 0.9,
+  "currentBackgroundLink": "assets/backgrounds/harrowgate-dusk.jpg",
+  "currentName": "Ember Notes",
+  "availableImages": [
+   "lantern-icon-01.png"
+  ],
+  "customImages": [
+   {
+    "id": "img-lantern-icon-01",
+    "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAj0lEQVRoge2XQRXAMAxCI6cOag0HtYaDysk8bAde3v6Be6CQ0LJWT0alBzAElFfRWEh5JU2INROVHsAQUF5FYyHllTQh1kyU/05gn/sJhoB4gcZCIsSLLbRZo4tD1lziQ5Voypxpo3dWnfb0D40hsHiBTtvAZEB5Jc0W0kxUegBDQHkVjYWUV9KEWHk13+ABuSnNPD+glcwAAAAASUVORK5CYII=",
+    "name": "lantern-icon-01.png",
+    "isDefault": false
+   }
+  ],
+  "prerequisiteMode": "one",
+  "newsItems": [
+   {
+    "id": "news0001",
+    "date": "2026-01-01",
+    "title": "A news item from the tool",
+    "content": "Tool news that must never reach the portal."
+   }
+  ],
+  "closedNewsIds": [
+   "news0001"
+  ],
+  "accountStatus": {
+   "logged_in": true,
+   "email": "someone@example.invalid"
+  },
+  "showPatreonModal": false
+ }
+}

@@ -820,12 +820,13 @@ details.portal-aside--collapsed[open] > summary.starlight-aside__title::after {
 }
 
 /*
- * Link previews (src/scripts/link-previews.js): one card, reused, appended
- * to <body> and shown as a manual popover (or, where the Popover API is
- * missing, a fixed element toggled with `hidden`). The script sets `top`
- * and `left`; everything else is here.
+ * The floating card (src/scripts/card.js), shared by link previews and
+ * skill tree tooltips: one element per kind, reused, appended to <body> and
+ * shown as a manual popover (or, where the Popover API is missing, a fixed
+ * element toggled with `hidden`). The scripts set `top`, `left`, and
+ * `max-width`; everything else is here.
  */
-.portal-preview {
+.portal-card {
 	position: fixed;
 	inset: auto;
 	top: 0;
@@ -836,7 +837,6 @@ details.portal-aside--collapsed[open] > summary.starlight-aside__title::after {
 	max-width: min(20rem, calc(100vw - 2rem));
 	margin: 0;
 	padding: 0.75rem 0.85rem;
-	overflow: visible;
 	border: 1px solid var(--portal-rule);
 	border-top: 2px solid var(--portal-brass);
 	border-radius: 0.5rem;
@@ -847,6 +847,11 @@ details.portal-aside--collapsed[open] > summary.starlight-aside__title::after {
 	font-size: var(--sl-text-sm);
 	line-height: 1.45;
 	text-align: start;
+}
+
+/* Link previews (src/scripts/link-previews.js). */
+.portal-preview {
+	overflow: visible;
 }
 .portal-preview:is(:popover-open, :not([popover]):not([hidden])) {
 	display: flex;
@@ -901,5 +906,193 @@ details.portal-aside--collapsed[open] > summary.starlight-aside__title::after {
 			opacity: 0;
 			transform: translateY(2px);
 		}
+	}
+}
+
+/*
+ * Skill trees (docs/specs/skill-trees.md, src/integrations/skill-trees.mjs):
+ * the totals, the drawing in a frame that scrolls sideways on a narrow
+ * screen, and the list. State is never colour alone: a taken skill has a
+ * thick brass ring and a glow, an available one a thin iridian ring, and a
+ * locked one a thin dashed ring with its icon dimmed (the sync writes a
+ * locked skill's icon in greyscale, since WebKit can't filter an SVG image).
+ * Every ring meets 3:1 against the page in both themes.
+ */
+.sl-markdown-content .portal-tree {
+	margin-inline: 0;
+}
+.sl-markdown-content .portal-tree__totals {
+	margin: 0 0 0.5rem;
+	color: var(--sl-color-gray-2);
+	font-family: var(--sl-font);
+	font-size: var(--sl-text-sm);
+	font-variant-numeric: tabular-nums;
+}
+.sl-markdown-content .portal-tree__frame {
+	overflow-x: auto;
+	overscroll-behavior-x: contain;
+	border: 1px solid var(--portal-rule);
+	border-radius: 0.5rem;
+	/* Shadows at an edge with more tree beyond it (they scroll away at the ends). */
+	background:
+		linear-gradient(to right, var(--portal-card) 40%, transparent) left / 2.5rem 100% no-repeat local,
+		linear-gradient(to left, var(--portal-card) 40%, transparent) right / 2.5rem 100% no-repeat local,
+		radial-gradient(farthest-side at 0 50%, rgb(0 0 0 / 0.3), transparent) left / 0.9rem 100% no-repeat scroll,
+		radial-gradient(farthest-side at 100% 50%, rgb(0 0 0 / 0.3), transparent) right / 0.9rem 100% no-repeat scroll,
+		var(--portal-card);
+}
+.sl-markdown-content .portal-tree__frame:focus-visible {
+	outline: 2px solid var(--portal-brass);
+	outline-offset: 2px;
+}
+/*
+ * As wide as the column, but never narrower than 80% of the tree's own size
+ * (below that, the frame scrolls), and never wider than its own size (a
+ * small tree isn't blown up): `--portal-tree-min` is 80% of it.
+ */
+.sl-markdown-content svg.portal-tree__svg {
+	display: block;
+	width: 100%;
+	min-width: var(--portal-tree-min);
+	max-width: calc(var(--portal-tree-min) * 1.25);
+	height: auto;
+	margin: 0 auto;
+}
+.portal-tree__link {
+	fill: none;
+	stroke-width: 2;
+	stroke-linecap: round;
+}
+.portal-tree__link--dotted {
+	stroke-dasharray: 2 5;
+}
+.portal-tree__link--lit {
+	stroke: var(--portal-brass);
+	stroke-width: 3;
+}
+.portal-tree__link--open {
+	stroke: var(--sl-color-accent);
+}
+.portal-tree__link--dim {
+	stroke: var(--sl-color-gray-4);
+	opacity: 0.75;
+}
+.portal-tree__arrow--lit {
+	fill: var(--portal-brass);
+}
+.portal-tree__arrow--open {
+	fill: var(--sl-color-accent);
+}
+.portal-tree__arrow--dim {
+	fill: var(--sl-color-gray-4);
+	opacity: 0.75;
+}
+.portal-tree__skill {
+	cursor: pointer;
+	outline: none;
+}
+.portal-tree__ring {
+	fill: none;
+}
+.portal-tree__skill--taken .portal-tree__ring {
+	stroke: var(--portal-brass);
+	stroke-width: 4;
+}
+.portal-tree__glow {
+	fill: none;
+	stroke: var(--portal-brass);
+	stroke-width: 8;
+	opacity: 0.3;
+}
+.portal-tree__skill--available .portal-tree__ring {
+	stroke: var(--sl-color-accent);
+	stroke-width: 2;
+}
+.portal-tree__skill--locked .portal-tree__ring {
+	stroke: var(--sl-color-gray-4);
+	stroke-width: 1.5;
+	stroke-dasharray: 4 3;
+}
+.portal-tree__skill--locked :is(.portal-tree__icon, .portal-tree__face, .portal-tree__monogram) {
+	opacity: 0.5;
+}
+.portal-tree__face {
+	fill: var(--portal-card-hover);
+}
+.portal-tree__monogram {
+	fill: var(--sl-color-white);
+	font-family: var(--portal-serif);
+	font-weight: 600;
+	text-anchor: middle;
+	pointer-events: none;
+}
+.portal-tree__focus {
+	fill: none;
+	stroke: var(--sl-color-white);
+	stroke-width: 2;
+	opacity: 0;
+}
+.portal-tree__skill:focus-visible .portal-tree__focus {
+	opacity: 1;
+}
+.portal-tree__skill:hover .portal-tree__ring {
+	stroke-width: 4;
+}
+.sl-markdown-content .portal-tree__list {
+	margin-top: 0.75rem;
+}
+.sl-markdown-content .portal-tree__list > summary {
+	cursor: pointer;
+	color: var(--sl-color-text-accent);
+	font-family: var(--sl-font);
+	font-size: var(--sl-text-sm);
+	font-weight: 600;
+}
+.sl-markdown-content .portal-tree__list li > p {
+	margin-top: 0.25rem;
+}
+.sl-markdown-content .portal-tree__state,
+.sl-markdown-content .portal-tree__values {
+	margin-inline-start: 0.35rem;
+	color: var(--sl-color-gray-3);
+	font-family: var(--sl-font);
+	font-size: var(--sl-text-sm);
+}
+.sl-markdown-content .portal-tree__values::before {
+	content: '· ';
+}
+
+/* The tooltip (src/scripts/skill-tree.js): the card, scrolling when tall. */
+.portal-tree-card {
+	max-height: 60vh;
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+.portal-tree-card:is(:popover-open, :not([popover]):not([hidden])) {
+	display: block;
+}
+.portal-tree-card p {
+	margin: 0;
+	overflow-wrap: break-word;
+}
+.portal-tree-card p + p {
+	margin-top: 0.4rem;
+}
+.portal-tree-card__title {
+	color: var(--sl-color-white);
+	font-family: var(--portal-serif);
+	font-size: var(--sl-text-base);
+	font-weight: 600;
+	line-height: 1.25;
+}
+.portal-tree-card .portal-tree-card__values {
+	margin-top: 0.15rem;
+	color: var(--portal-brass-text);
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: no-preference) {
+	.portal-tree-card:is(:popover-open, :not([popover]):not([hidden])) {
+		animation: portal-preview-in 0.14s ease-out;
 	}
 }

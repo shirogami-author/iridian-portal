@@ -19,6 +19,7 @@
 // | real names   | (full mode) a real-name entry appears as whole, capitalized words on any page |
 // | images       | an image is held, missing, or ambiguous, or a page refers to an asset the image index doesn't publish |
 // | files        | a download link isn't to a file the index publishes, or isn't named after its page; (full mode) a linked file's readable text has a hidden or real name |
+// | trees        | a skill tree isn't one the index publishes; a skill's text has a wikilink, a URL, HTML, or a DM-only marker; (full mode) a hidden or real name |
 //
 // Warnings don't hold a page. They go to the report (and, from M6, the
 // auditor's evidence): capitalized proper-noun phrases on generated pages
@@ -56,6 +57,8 @@ import { collectHeadings, compileSources, quietErrors, readJson, readSources, to
 import { downloadsIn } from './lib/files.mjs';
 import { assetsIn, imageResolver } from './lib/images.mjs';
 import { loadRegistry, normalizeName } from './lib/names.mjs';
+import { skillTexts } from './lib/skill-trees.mjs';
+import { treesIn } from '../src/lib/skill-tree.mjs';
 
 export const MODES = ['generator', 'full'];
 export const CHECKS = { generator: ['schema', 'structure', 'links', 'registry'], full: ['schema', 'structure', 'links', 'registry', 'hidden-names', 'real-names'] };
@@ -240,6 +243,20 @@ function containsWords(haystack, needle) {
 	return false;
 }
 
+/**
+ * Why a skill's text can't be shown, or null (docs/specs/skill-trees.md).
+ * The text is plain and rendered escaped, so this is about what it says: a
+ * wikilink or Markdown link, a URL, markup, or a DM-only marker means it
+ * came from somewhere it shouldn't have.
+ */
+export function treeTextProblem(text) {
+	if (/\[\[|\]\]|!\[|\]\(/.test(text)) return 'link';
+	if (/\b(?:https?|ftp|file):\/\//i.test(text) || /\b(?:javascript|vbscript|data|mailto):\S/i.test(text) || /\bwww\.\w/i.test(text)) return 'url';
+	if (/<[A-Za-z!?/]|&(?:#\d+|#x[0-9a-f]+|[a-z][a-z0-9]*);/i.test(text)) return 'html';
+	if (/\[!\s*secret|\bDM[\s_-]+(?:only|notes?)\b|%%/i.test(text)) return 'dm-marker';
+	return null;
+}
+
 /** Heading ids on a compiled page, as rendered (github-slugger). */
 const headingIds = (body) => new Set(collectHeadings(body.split('\n')).values());
 
@@ -297,6 +314,26 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
 		for (const note of notes) results.get(note).push({ code: 'schema:duplicate-name', detail: [...notes].join(', ') });
 	}
 
+	// Skill trees (docs/specs/skill-trees.md): every tree a page shows is
+	// one the index publishes now, so a tree held or changed since the page
+	// was last compiled (a reverted page) takes the page down with it. Its
+	// text is part of the page's.
+	const treesOf = new Map(pages.map((p) => [p.note, []]));
+	for (const page of pages) {
+		for (const hash of new Set(treesIn(parsed.get(page.note).body ?? ''))) {
+			if (!images) results.get(page.note).push({ code: 'trees:unverified', detail: hash });
+			else if (!images.publishedTree(hash)) results.get(page.note).push({ code: 'trees:missing', detail: hash });
+			else treesOf.get(page.note).push(images.treeData(hash));
+		}
+		for (const tree of treesOf.get(page.note)) {
+			for (const skill of skillTexts(tree)) {
+				const problem = treeTextProblem(skill.text);
+				if (problem) results.get(page.note).push({ code: 'trees:text', detail: problem, skill: skill.name });
+			}
+		}
+	}
+	const treeText = (note) => treesOf.get(note).flatMap((tree) => skillTexts(tree).map((s) => s.text)).join('\n\n');
+
 	// Structure: vault folder paths.
 	const folderNames = new Set();
 	for (const folder of vaultFolders) {
@@ -308,7 +345,7 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
 		// destinations are left out. So is a place's `region`: it comes from
 		// the vault folder by design, and the schema check already limits it
 		// to slug segments. The rest of the frontmatter is still checked.
-		const text = withoutRegion(page.text).replace(/\]\([^)\n]*\)/g, ']()');
+		const text = `${withoutRegion(page.text).replace(/\]\([^)\n]*\)/g, ']()')}\n\n${treeText(page.note)}`;
 		if (folderPatterns.some((re) => re.test(text))) results.get(page.note).push({ code: 'structure:vault-path', detail: '' });
 	}
 
@@ -410,7 +447,7 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
 		const hasRealName = (text) => readerWordLists(text, { capitalizedOnly: true }).some((list) => realMatch(list).length > 0);
 		// Hidden names: a hit on a name the party knows for another note is a
 		// warning; any other holds the page.
-		const hiddenHits = (text, page, code, { capitalizedOnly = false } = {}) => {
+		const hiddenHits = (text, page, code, { capitalizedOnly = false, extra = {} } = {}) => {
 			const [hidden_, registered_] = capitalizedOnly ? [hiddenNameMatch, registeredNameMatch] : [hiddenMatch, registeredMatch];
 			const hits = readerWordLists(text, { capitalizedOnly }).flatMap((list) => {
 				const registered = registered_(list);
@@ -423,7 +460,7 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
 				flagged.add(entry);
 				if (registry.has(entry.name) && entry.note !== page.note) {
 					if (!registry.notesFor(entry.name).has(page.note)) warn(page.note, 'warning:shared-name', entry.name);
-				} else results.get(page.note).push({ code, detail: entry.name, note: entry.note, ...(hidden.some((h) => h.dm && normalizeName(h.name) === normalizeName(entry.name)) ? { dm: true } : {}) });
+				} else results.get(page.note).push({ code, detail: entry.name, note: entry.note, ...extra, ...(hidden.some((h) => h.dm && normalizeName(h.name) === normalizeName(entry.name)) ? { dm: true } : {}) });
 			}
 		};
 		for (const page of pages) {
@@ -433,9 +470,14 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
 			// can read of them meets the same rules (scripts/lib/files.mjs).
 			const fileTexts = images ? [...new Set(downloadsIn(page.text).map((d) => d.asset).filter(Boolean))].map((a) => images.fileText(a)).filter((t) => typeof t === 'string') : [];
 			for (const text of fileTexts) if (hasRealName(text)) results.get(page.note).push({ code: 'files:real-name', detail: '' });
+			// A tree's text is read as the page's own (docs/specs/skill-trees.md).
+			// A real name's skill is given by position only: its name may be the hit.
+			const skills = treesOf.get(page.note).flatMap(skillTexts);
+			for (const skill of skills) if (hasRealName(skill.text)) results.get(page.note).push({ code: 'trees:real-name', detail: '', skill: skill.position });
 			if (manifest[page.note]?.status === 'deterministic') continue;
 			hiddenHits(pageText(page.text), page, 'names:hidden');
 			for (const text of fileTexts) hiddenHits(text, page, 'files:hidden-name', { capitalizedOnly: true });
+			for (const skill of skills) hiddenHits(skill.text, page, 'trees:hidden-name', { extra: { skill: skill.name } });
 			for (const phrase of properNouns(parsed.get(page.note).body ?? '', registry)) warn(page.note, 'warning:proper-noun', phrase);
 		}
 	}

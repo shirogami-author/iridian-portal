@@ -13,17 +13,17 @@
 //   innerHTML: the index holds content strings.
 //
 // Loaded from src/components/MarkdownContent.astro as a bundled module, so
-// check-site's rule for scripts in <main> still holds.
+// check-site's rule for scripts in <main> still holds. The card itself, and
+// its placement, are shared with skill tree tooltips (src/scripts/card.js).
 
 import { BASE } from '../lib/model.mjs';
+import { el, hideCard, makeCard, place as placeCard, showCard, topBound } from './card.js';
 
 const INDEX_URL = `${BASE}/link-previews.json`;
 const TONES = new Set(['accent', 'green', 'red', 'gold', 'blue', 'purple', 'neutral']);
 const OPEN_DELAY = 300; // ms of hover before a card opens
 const CLOSE_DELAY = 200; // ms after the pointer leaves the link and the card
 const TOUCH_WAIT = 1000; // ms a first tap waits for the index before navigating
-const MARGIN = 16; // px between the card and the viewport's edges
-const GAP = 6; // px between the link and the card
 // Unlikely as a heading slug, so the ids can't clash with the page's own.
 const CARD_ID = 'portal-lp-card';
 
@@ -105,19 +105,8 @@ function linkFrom(target) {
 	return link && candidateSlug(link) ? link : null;
 }
 
-const supportsPopover = typeof HTMLElement !== 'undefined' && 'showPopover' in HTMLElement.prototype;
-
-function el(tag, className) {
-	const node = document.createElement(tag);
-	if (className) node.className = className;
-	return node;
-}
-
 function buildCard() {
-	card = el('div', 'portal-preview');
-	card.id = CARD_ID;
-	if (supportsPopover) card.popover = 'manual';
-	else card.hidden = true;
+	card = makeCard('portal-card portal-preview', CARD_ID);
 	const portrait = el('img', 'portal-preview-portrait');
 	portrait.alt = '';
 	portrait.decoding = 'async';
@@ -181,53 +170,10 @@ function fill(link, entry, touch) {
 	}
 }
 
-/** The line box of the link to anchor to: the one the pointer is on, if any. */
-function anchorRect(link, point) {
-	const rects = [...link.getClientRects()].filter((r) => r.width > 0 || r.height > 0);
-	if (rects.length === 0) return link.getBoundingClientRect();
-	if (!point) return rects[0];
-	const distance = (r) => Math.max(r.top - point.y, 0, point.y - r.bottom) * 1000 + Math.max(r.left - point.x, 0, point.x - r.right);
-	return rects.reduce((best, r) => (distance(r) < distance(best) ? r : best));
-}
-
-const clamp = (value, min, max) => Math.min(Math.max(value, min), Math.max(min, max));
-
-/** The bottom of Starlight's fixed bars (the header, and on phones "On this page"): the top of what a reader can see. */
-function topBound() {
-	let bound = 0;
-	for (const bar of document.querySelectorAll('header.header, mobile-starlight-toc nav')) {
-		const r = bar.getBoundingClientRect();
-		if (r.height > 0 && r.top <= bound + 1 && r.bottom < document.documentElement.clientHeight / 2) bound = Math.max(bound, r.bottom);
-	}
-	return bound;
-}
-
 /** Below the link, flipped above when there isn't room, kept inside the viewport. */
-function place(link, point) {
-	const r = anchorRect(link, point);
-	const width = document.documentElement.clientWidth;
-	const height = document.documentElement.clientHeight;
-	// The CSS limit uses 100vw, which counts a classic scrollbar; this doesn't.
-	card.style.maxWidth = `min(20rem, ${width - 2 * MARGIN}px)`;
-	const { offsetWidth: w, offsetHeight: h } = card;
-	const minTop = Math.max(MARGIN, topBound() + GAP);
-	let top = r.bottom + GAP;
-	if (top + h > height - MARGIN && r.top - GAP - h >= minTop) top = r.top - GAP - h;
-	card.style.top = `${Math.round(clamp(top, minTop, height - MARGIN - h))}px`;
-	card.style.left = `${Math.round(clamp(r.left, MARGIN, width - MARGIN - w))}px`;
-}
-
-function show() {
-	if (supportsPopover) {
-		if (!card.matches(':popover-open')) card.showPopover();
-	} else card.hidden = false;
-}
-
-function hide() {
-	if (supportsPopover) {
-		if (card.matches(':popover-open')) card.hidePopover();
-	} else card.hidden = true;
-}
+const place = (link, point) => placeCard(card, link, point);
+const show = () => showCard(card);
+const hide = () => hideCard(card);
 
 /** Open the card for a link, if the index knows it. */
 function open(link, how, point) {

@@ -1,2 +1,3 @@
 - image Coast Overview Map.png: publish
 - file Harbor Ledger.epub: publish
+- tree Lantern Path.json: publish

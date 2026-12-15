@@ -350,3 +350,61 @@ test('link previews: content pages load the script as a bundled module; the land
 	for (const slug of ['', 'browse/people', 'sessions/main']) assert.deepEqual(previewScript(await html(slug)), [], slug || 'landing');
 	assert.doesNotMatch(await readFile(path.join(dist, '404.html'), 'utf8'), /MarkdownContent\.astro_astro_type_script/);
 });
+
+// Skill trees (docs/specs/skill-trees.md).
+test('skill trees: the tree page has the totals, the drawing, and the list, with every state and hash-pathed icons', { skip }, async () => {
+	const page = main(await html('lore/the-lantern-path'));
+	assert.match(page, /<p class="portal-tree__totals">Ember 2 · Frost 1 · 3 of 8 skills taken<\/p>/);
+	assert.equal([...page.matchAll(/<svg class="portal-tree__svg"/g)].length, 1);
+	for (const state of ['taken', 'available', 'locked']) assert.match(page, new RegExp(`portal-tree__skill--${state}`), state);
+	for (const state of ['lit', 'open', 'dim']) assert.match(page, new RegExp(`portal-tree__link--${state}`), state);
+	assert.match(page, /portal-tree__link--dotted/);
+	assert.doesNotMatch(page, /<path class="portal-tree__link[^"]*" d="[^"]*Q/, 'every connection is straight, as the tool draws it');
+	assert.match(page, /<text class="portal-tree__monogram"[^>]*>WS<\/text>/);
+	const items = [...page.matchAll(/<li id="(portal-tree-[0-9a-f]{8}-\d+)"><strong>([^<]+)<\/strong>/g)];
+	assert.equal(items.length, 8);
+	assert.deepEqual(items.slice(0, 2).map((m) => m[2]), ['Wayfinder&#39;s Spark', 'Kindle']);
+	for (const [, id] of items) assert.match(page, new RegExp(`data-skill="${id}"`));
+	const icons = [...page.matchAll(/<image class="portal-tree__icon" href="([^"]+)"/g)].map((m) => m[1]);
+	assert.equal(icons.length, 7);
+	for (const href of icons) {
+		assert.match(href, new RegExp(`^${BASE}/trees/[0-9a-f]{32}/[1-9]\\d*\\.webp$`));
+		assert.ok(existsSync(path.join(dist, href.slice(BASE.length))), href);
+	}
+	// The list is what search sees.
+	const fragments = (await walk(path.join(dist, 'pagefind'))).filter((f) => f.endsWith('.pf_fragment'));
+	assert.ok(fragments.some((f) => gunzipSync(readFileSync(f)).toString('utf8').includes('The lantern holds through the longest night')));
+	// Wren's page links to it.
+	assert.match(main(await html('party/main/wren-ashdown')), new RegExp(`<a href="${BASE}/lore/the-lantern-path/">The Lantern Path</a>`));
+});
+
+test('skill trees: no file name, editor state, or held tree reaches the site', { skip }, async () => {
+	const needles = ['lantern path.json', 'lantern-icon-01', 'ember notes', 'ember note', 'second note', 'tool news', 'harrowgate-dusk', 'example.invalid', 'patreon'];
+	for (const file of await walk(dist)) {
+		let content = readFileSync(file);
+		if (/\.pf_(?:fragment|index|meta|filter)$/.test(file)) content = gunzipSync(content);
+		const haystack = content.toString('utf8').toLowerCase();
+		for (const needle of needles) assert.ok(!haystack.includes(needle), `${path.relative(dist, file)} contains ${needle}`);
+	}
+	// The icons are files, never data URIs in the page.
+	assert.doesNotMatch(await html('lore/the-lantern-path'), /data:image/);
+	// One tree folder, the published one.
+	assert.equal((await readdir(path.join(dist, 'trees'))).length, 1);
+});
+
+test('skill trees: the tooltip script loads as a bundled module only on a page with a tree; the frame scrolls, the page doesn’t', { skip }, async () => {
+	const treeScript = async (slug) => {
+		const tags = [...main(await html(slug)).matchAll(/<script\b[^>]*>/g)].map((m) => m[0]).filter((tag) => tag.includes('MarkdownContent'));
+		const sources = await Promise.all(tags.map((t) => readFile(path.join(dist, t.match(/src="([^"]+)"/)?.[1].slice(BASE.length) ?? 'missing'), 'utf8').catch(() => '')));
+		return { tags, tooltip: sources.filter((s) => s.includes('portal-tree-card')) };
+	};
+	const page = await treeScript('lore/the-lantern-path');
+	assert.equal(page.tags.length, 2);
+	for (const tag of page.tags) assert.match(tag, new RegExp(`^<script type="module" src="${BASE}/_astro/[\\w.-]+\\.js">$`));
+	assert.equal(page.tooltip.length, 1);
+	for (const slug of ['people/captain-orla-venn', 'party/main/wren-ashdown']) assert.equal((await treeScript(slug)).tooltip.length, 0, slug);
+	// The frame scrolls sideways; the SVG keeps at least 80% of its size.
+	const css = (await walk(path.join(dist, '_astro'))).filter((f) => f.endsWith('.css')).map((f) => readFileSync(f, 'utf8')).join('\n');
+	assert.match(css, /\.portal-tree__frame\{[^}]*overflow-x:auto/);
+	assert.match(css, /svg\.portal-tree__svg\{[^}]*min-width:var\(--portal-tree-min\)/);
+});

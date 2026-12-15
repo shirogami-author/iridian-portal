@@ -768,3 +768,60 @@ test('images: an embedded image is published hash-named, and an image ruling tak
 	assert.ok(held.checkFailures.some((f) => f.note === 'Sunstone Amulet' && f.issues.some((i) => i.code.startsWith('images:'))));
 	assert.equal(w.remoteFile('content', `assets/${asset}`), null);
 });
+
+test('skill trees: a ruled tree is published by hash; a point spent in the vault opens the gate and replaces it, with no Claude', async () => {
+	const w = await world();
+	await w.run();
+	// The fixture tree, embedded in a note's main body, with a `tree` ruling in its frontmatter.
+	const tree = JSON.parse(await readFile(path.join(fixtures, 'world', 'images', 'Art', 'Lantern Path.json'), 'utf8'));
+	await writeFile(path.join(w.vault, 'Attachments', 'Lantern Path.json'), JSON.stringify(tree));
+	await edit(path.join(w.vault, 'Items', 'Sunstone Amulet.md'), '# Overview\n', '# Overview\n\n![[Lantern Path.json]]\n');
+	await edit(path.join(w.vault, 'Items', 'Sunstone Amulet.md'), 'tags:\n', 'portal:\n  - "tree Lantern Path.json: publish"\ntags:\n');
+	w.vaultCommit('a tree');
+	const manifest = JSON.parse(await readFile(path.join(w.state, 'manifest.json'), 'utf8'));
+	manifest['Sunstone Amulet'] = { status: 'published', slug: 'items/a-curious-trinket' };
+	await writeFile(path.join(w.state, 'manifest.json'), JSON.stringify(manifest));
+	await writeFile(path.join(w.state, 'sources', 'published', 'Sunstone Amulet.md'), '---\ntitle: "A Curious Trinket"\ndescription: "A warm amulet."\ncategory: "item"\n---\n\nIt glows at dawn.\n\n![[Lantern Path.json]]\n');
+	git(w.state, 'add', '--all');
+	git(w.state, 'commit', '--quiet', '-m', 'portal-page: publish');
+	git(w.state, 'push', '--quiet', 'origin', 'HEAD:main');
+
+	const first = await w.run({ budget: '0' });
+	assert.deepEqual(first.content.added, ['items/a-curious-trinket']);
+	assert.equal(first.images.trees.used, 1);
+	const page = w.remoteFile('content', 'docs/items/a-curious-trinket.md');
+	const [, hash] = /^::skill-tree\{tree="([0-9a-f]{32})"\}$/m.exec(page) ?? [];
+	assert.ok(hash, 'the page shows the tree by hash');
+	assert.ok(w.remoteFile('content', `assets/trees/${hash}/tree.json`) !== null);
+	assert.ok(w.remoteFile('content', `assets/trees/${hash}/2.webp`) !== null);
+	const files = git(w.remotes.content, 'ls-tree', '-r', '--name-only', 'main');
+	assert.doesNotMatch(w.remoteLog('content') + files + page, /Lantern Path|lantern-icon|harrowgate-dusk/);
+
+	// The player spends a point; the DM exports again, under the same name.
+	tree.FullData.skills.find((s) => s.name === 'Cinder Mark').currentPoints = 1;
+	await writeFile(path.join(w.vault, 'Attachments', 'Lantern Path.json'), JSON.stringify(tree));
+	w.vaultCommit('a point spent');
+	const second = await w.run({ budget: '0', generator: { accepts: () => false } });
+	assert.deepEqual(second.gate.reasons, ['media']);
+	assert.deepEqual(second.content.updated, ['items/a-curious-trinket']);
+	assert.equal(second.usage.generator, 0);
+	const updated = w.remoteFile('content', 'docs/items/a-curious-trinket.md');
+	const [, next] = /^::skill-tree\{tree="([0-9a-f]{32})"\}$/m.exec(updated) ?? [];
+	assert.ok(next && next !== hash, 'a changed tree gets a new hash');
+	assert.ok(w.remoteFile('content', `assets/trees/${next}/tree.json`) !== null);
+	assert.equal(w.remoteFile('content', `assets/trees/${hash}/tree.json`), null, 'the old folder is removed');
+	assert.match(JSON.parse(w.remoteFile('content', `assets/trees/${next}/tree.json`)).skills.find((s) => s.name === 'Cinder Mark').points.toString(), /^1$/);
+
+	// Nothing changed: the gate stays shut.
+	const third = await w.run({ budget: '0' });
+	assert.equal(third.gate.proceed, false);
+
+	// A ruling that holds the tree takes the page down (it can't revert to a version that shows it).
+	await edit(path.join(w.vault, 'Items', 'Sunstone Amulet.md'), '"tree Lantern Path.json: publish"', '"tree Lantern Path.json: hold"');
+	w.vaultCommit('hold the tree');
+	const held = await w.run({ budget: '0' });
+	assert.ok(held.queue['Sunstone Amulet']?.reasons.includes('policy'), 'a changed tree ruling re-queues the note that embeds it');
+	assert.deepEqual(held.content.removed, ['items/a-curious-trinket']);
+	assert.ok(held.checkFailures.some((f) => f.note === 'Sunstone Amulet' && f.issues.some((i) => i.code === 'trees:held' || i.code === 'trees:missing')));
+	assert.equal(w.remoteFile('content', `assets/trees/${next}/tree.json`), null);
+});

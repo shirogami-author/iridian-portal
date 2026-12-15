@@ -22,6 +22,13 @@
 // files.mjs), which a page links rather than embeds. They're held unless a
 // `file <name>: publish` ruling names them, and are copied as they are.
 //
+// It also holds skill trees (scripts/lib/skill-trees.mjs, docs/specs/
+// skill-trees.md): JSON exports a page embeds (`![[Tree.json]]`). Like a
+// file, a tree is held unless a `tree <name>: publish` ruling names it. It's
+// read, checked, and normalized here; its text goes through the name checks
+// with the page that embeds it, and it's written to the content repo as
+// `assets/trees/<hash>/` (the normalized `tree.json` and its icons).
+//
 // Nothing here names campaign content. Codes and counts are safe to log;
 // vault paths are not.
 
@@ -30,6 +37,8 @@ import { copyFile, mkdir, readdir, readFile, rm, rmdir, stat, writeFile } from '
 import path from 'node:path';
 import sharp from 'sharp';
 import { DOWNLOAD_FILE, MAX_FILE_BYTES, downloadsIn, isDownloadFile, readableText } from './files.mjs';
+import { MAX_TREE_BYTES, TreeError, isTreeFile, looksLikeTree, parseJson, readTree } from './skill-trees.mjs';
+import { TREE_HASH, TREE_ICON, treesIn } from '../../src/lib/skill-tree.mjs';
 
 /** Image files the portal publishes, by extension (lowercase). */
 export const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif'];
@@ -135,13 +144,18 @@ function rulingsFor(rulings, relList, isKind) {
  * @param {{ rel: string }[]} o.files  every file in it (`readVault().files`)
  * @param {{ file: string, text: string }[]} [o.rulings]  the Policy's `image` rulings
  * @param {{ file: string, text: string }[]} [o.fileRulings]  the Policy's `file` rulings
- * @returns {Promise<{ version: 1, images: object[], files: object[] }>} each
+ * @param {{ file: string, text: string }[]} [o.treeRulings]  the Policy's `tree` rulings
+ * @returns {Promise<{ version: 1, images: object[], files: object[], trees: object[] }>} each
  *   image: `{ rel, status, reason, asset }`. `status` is `publish`, `held`,
  *   `hidden`, `too-large`, or `unreadable`; `asset` is set for every image
  *   that can be read. Each downloadable file is the same, plus `text`, what
- *   the name checks can read of it (scripts/lib/files.mjs).
+ *   the name checks can read of it (scripts/lib/files.mjs). Each JSON file
+ *   is a tree entry, plus `tree`, the normalized tree when it can be read;
+ *   its `asset` is `trees/<hash>`, and its status may also be `unsupported`
+ *   or `icon` (scripts/lib/skill-trees.mjs). JSON that isn't a tree export is
+ *   `unreadable` (`not-a-tree`).
  */
-export async function buildImageIndex({ root, files, rulings = [], fileRulings = [] }) {
+export async function buildImageIndex({ root, files, rulings = [], fileRulings = [], treeRulings = [] }) {
 	const imageFiles = files.map((f) => f.rel).filter(isImageFile);
 	// Every ruling that names a file counts, and a hold beats a publish.
 	const imageRulings = rulingsFor(rulings, imageFiles, isImageFile);
@@ -203,9 +217,63 @@ export async function buildImageIndex({ root, files, rulings = [], fileRulings =
 		else downloads.push({ rel, status: 'held', reason: 'needs-ruling', asset, text });
 	}
 	downloads.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
-	// Rulings that name no image or file (a typo, or a removed file) are
-	// reported, since an ignored hold would publish.
-	return { version: 1, images, files: downloads, unmatchedRulings: imageRulings.unmatched() + fileRulingsParsed.unmatched() };
+
+	// Skill trees: held unless a ruling publishes them, and only when the
+	// portal can draw them.
+	const treeFiles = files.map((f) => f.rel).filter(isTreeFile);
+	const treeRulingsParsed = rulingsFor(treeRulings, treeFiles, isTreeFile);
+	const trees = [];
+	for (const rel of treeFiles) {
+		const ruled = treeRulingsParsed.statusOf(rel);
+		const full = path.join(root, ...rel.split('/'));
+		const { size } = await stat(full);
+		// A hidden file isn't read at all: the `.obsidian` folder is full of JSON.
+		if (isHiddenPath(rel)) {
+			trees.push({ rel, status: 'hidden', reason: 'dm-or-dot-folder', asset: null, tree: null });
+			continue;
+		}
+		if (size > MAX_TREE_BYTES) {
+			trees.push({ rel, status: 'too-large', reason: 'too-large', asset: null, tree: null });
+			continue;
+		}
+		const bytes = await readFile(full);
+		if (!looksLikeTree(parseJson(bytes))) {
+			trees.push({ rel, status: 'unreadable', reason: 'not-a-tree', asset: null, tree: null });
+			continue;
+		}
+		let read;
+		try {
+			read = await readTree(bytes);
+		} catch (err) {
+			if (!(err instanceof TreeError)) throw err;
+			trees.push({ rel, status: err.code, reason: err.detail, asset: null, tree: null });
+			continue;
+		}
+		const entry = { asset: `trees/${read.hash}`, tree: read.tree };
+		if (ruled) trees.push({ rel, status: ruled, reason: 'ruling', ...entry });
+		else trees.push({ rel, status: 'held', reason: 'needs-ruling', ...entry });
+	}
+	trees.sort((a, b) => (a.rel < b.rel ? -1 : a.rel > b.rel ? 1 : 0));
+	// Rulings that name no image, file, or tree (a typo, or a removed file)
+	// are reported, since an ignored hold would publish.
+	return { version: 1, images, files: downloads, trees, unmatchedRulings: imageRulings.unmatched() + fileRulingsParsed.unmatched() + treeRulingsParsed.unmatched() };
+}
+
+/**
+ * A hash of every image, downloadable file, and tree the vault could
+ * publish (not those in `DM Notes` or dot folders: Obsidian rewrites its own
+ * JSON constantly), by path and content. The sync's gate opens when it
+ * changes, so a new icon, a replaced PDF, or a point spent in a tree reaches
+ * the site with no note changed (docs/specs/skill-trees.md).
+ */
+export async function mediaHash(root, files) {
+	const h = createHash('sha256');
+	const rels = files.map((f) => f.rel).filter((rel) => (isImageFile(rel) || isDownloadFile(rel) || isTreeFile(rel)) && !isHiddenPath(rel));
+	for (const rel of rels.sort()) {
+		const bytes = await readFile(path.join(root, ...rel.split('/')));
+		h.update(`${rel}\u0000`).update(createHash('sha256').update(bytes).digest()).update('\u0000');
+	}
+	return h.digest('hex');
 }
 
 /** The target of an embed's inside (`folder/file.png|300`): the path, without size or heading. */
@@ -260,6 +328,8 @@ export function imageResolver(index) {
 	};
 	const images = kind(Array.isArray(index?.images) ? index.images : [], isImageFile, 'not-image');
 	const files = kind(Array.isArray(index?.files) ? index.files : [], isDownloadFile, 'not-file');
+	const trees = kind(Array.isArray(index?.trees) ? index.trees : [], isTreeFile, 'not-tree');
+	const treeAsset = (hash) => `trees/${hash}`;
 	return {
 		resolve: images.resolve,
 		published: (asset) => images.published.has(asset),
@@ -272,20 +342,44 @@ export function imageResolver(index) {
 		/** What the name checks can read of a published file, or null. */
 		fileText: (asset) => files.published.get(asset)?.text ?? null,
 		fileCounts: files.counts,
+		/** Like `resolve`, for a skill tree (`not-tree` for anything else); a published tree's `asset` is `trees/<hash>`. */
+		resolveTree: trees.resolve,
+		/** True if a publishable tree has this hash, and no held tree does. */
+		publishedTree: (hash) => trees.published.has(treeAsset(hash)),
+		treeSourceOf: (hash) => trees.published.get(treeAsset(hash))?.rel ?? null,
+		/** The normalized tree a published hash names, or null. */
+		treeData: (hash) => trees.published.get(treeAsset(hash))?.tree ?? null,
+		treeCounts: trees.counts,
 	};
 }
 
 /**
- * The image files a note's text embeds, and the downloadable files it links
- * or embeds, normalized (see `normalizeTarget`).
+ * The image files and skill trees a note's text embeds, and the
+ * downloadable files it links or embeds, normalized (see `normalizeTarget`).
  */
 export function embedsIn(text) {
 	const found = new Set();
 	for (const match of String(text).matchAll(/(!?)\[\[([^[\]\n]*)\]\]/g)) {
 		const t = normalizeTarget(match[2]);
-		if ((match[1] && isImageFile(t)) || isDownloadFile(t)) found.add(t);
+		if ((match[1] && (isImageFile(t) || isTreeFile(t))) || isDownloadFile(t)) found.add(t);
 	}
 	return found;
+}
+
+/**
+ * The notes whose text embeds a tree that one of these `tree` rulings
+ * names: a changed tree ruling re-queues them (docs/specs/skill-trees.md).
+ *
+ * @param {{ file: string }[]} rulings  tree rulings (from `parsePolicy`)
+ * @param {{ title: string, body: string }[]} notes  the sanitized notes
+ * @param {string[]} rels  every file in the vault
+ */
+export function notesEmbeddingRuledTrees(rulings, notes, rels) {
+	const treeRels = rels.filter(isTreeFile).map((r) => r.toLowerCase());
+	const named = new Set(rulings.flatMap(({ file }) => treeRels.filter((rel) => names(normalizeTarget(file), rel, isTreeFile))));
+	if (named.size === 0) return [];
+	const embedded = (t) => treeRels.some((rel) => named.has(rel) && (rel === t || rel.endsWith(`/${t}`)));
+	return notes.filter((n) => [...embedsIn(n.body)].some((t) => isTreeFile(t) && embedded(t))).map((n) => n.title);
 }
 
 /**
@@ -294,7 +388,8 @@ export function embedsIn(text) {
  * counts for nothing.
  */
 export function embeddedByNote(target, noteEmbeds, images) {
-	const resolve = isDownloadFile(normalizeTarget(target)) ? images.resolveFile : images.resolve;
+	const t = normalizeTarget(target);
+	const resolve = isDownloadFile(t) ? images.resolveFile : isTreeFile(t) ? images.resolveTree : images.resolve;
 	const page = resolve(target).rel;
 	if (!page) return false;
 	for (const e of noteEmbeds) if (resolve(e).rel === page) return true;
@@ -392,6 +487,62 @@ export async function writeFileAssets(contentDir, pages, { images, root }) {
 		if (used.has(rel)) continue;
 		await rm(path.join(dir, ...rel.split('/')));
 		await rmdir(path.join(dir, rel.split('/')[0])).catch(() => {});
+		removed += 1;
+	}
+	return { used: used.size, written, removed };
+}
+
+/** True for a tree folder that holds what `writeTreeAssets` writes: `tree.json` and its icons. */
+async function treeFolderComplete(dir) {
+	const names = await readdir(dir).catch(() => null);
+	if (!names?.includes('tree.json')) return false;
+	const tree = parseJson(await readFile(path.join(dir, 'tree.json')));
+	const icons = Array.isArray(tree?.skills) ? tree.skills.map((s) => s?.icon).filter(Boolean) : null;
+	if (!icons) return false;
+	const expected = new Set(['tree.json', ...icons]);
+	return names.length === expected.size && names.every((n) => expected.has(n));
+}
+
+/**
+ * Write the skill trees that the compiled pages show under
+ * `<content>/assets/trees/<hash>/` (`tree.json`, the normalized tree, and its
+ * icons, `<n>.webp`), and remove tree folders no page shows any more. A
+ * folder that's already there and complete is kept (its name is the tree's
+ * hash). Entries that aren't hash-shaped (`.gitkeep`) are left alone.
+ *
+ * @param {string} contentDir
+ * @param {{ text: string }[]} pages  the final compiled pages
+ * @param {object} o
+ * @param {ReturnType<typeof imageResolver>} o.images  the index
+ * @param {string} o.root  the raw vault
+ */
+export async function writeTreeAssets(contentDir, pages, { images, root }) {
+	const dir = path.join(contentDir, 'assets', 'trees');
+	const used = new Set(pages.flatMap((p) => treesIn(p.text)));
+	const existing = new Set((await readdir(dir).catch(() => [])).filter((name) => TREE_HASH.test(name)));
+	let written = 0;
+	for (const hash of [...used].sort()) {
+		const folder = path.join(dir, hash);
+		if (existing.has(hash) && (await treeFolderComplete(folder))) continue;
+		const rel = images.treeSourceOf(hash);
+		if (!rel) throw Object.assign(new Error('a tree a page shows has no source file'), { code: 'EASSETSOURCE' });
+		const read = await readTree(await readFile(path.join(root, ...rel.split('/'))));
+		// The vault file changed since the index was built: fail, rather than
+		// write a tree under another tree's name.
+		if (read.hash !== hash) throw Object.assign(new Error('a tree changed during the run'), { code: 'ETREECHANGED' });
+		await rm(folder, { recursive: true, force: true });
+		await mkdir(folder, { recursive: true });
+		await writeFile(path.join(folder, 'tree.json'), `${JSON.stringify(read.tree)}\n`);
+		for (const icon of read.icons) {
+			if (!TREE_ICON.test(icon.name)) throw Object.assign(new Error('a bad icon name'), { code: 'ETREEICON' });
+			await writeFile(path.join(folder, icon.name), icon.bytes);
+		}
+		written += 1;
+	}
+	let removed = 0;
+	for (const hash of existing) {
+		if (used.has(hash)) continue;
+		await rm(path.join(dir, hash), { recursive: true, force: true });
 		removed += 1;
 	}
 	return { used: used.size, written, removed };

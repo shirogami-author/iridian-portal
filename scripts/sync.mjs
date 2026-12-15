@@ -56,7 +56,7 @@ import { AUDITOR_MINUTES, Meter, TIME_CAP_MINUTES, estimate, parseBudget, planBu
 import { ClaudeError, SIMULATE, UsageLimitError, authSpike, stubAuditor, stubGenerator } from './lib/claude.mjs';
 import { MAX_ATTEMPTS, claudeGenerator, handoutSource, partySource, slugFor, withHandouts } from './lib/generator.mjs';
 import { commitAll, deleteRemoteBranch, deletedBySync, forcePushBranch, git, hasRef, head, isAncestor, isRepo, pagesAt, push, slugsAt, treeOf } from './lib/git.mjs';
-import { buildImageIndex, embedsIn, imageResolver, writeAssets, writeFileAssets } from './lib/images.mjs';
+import { buildImageIndex, embedsIn, imageResolver, mediaHash, notesEmbeddingRuledTrees, writeAssets, writeFileAssets, writeTreeAssets } from './lib/images.mjs';
 import { backstorySeed, hygieneList, hygieneMarkdown, hygieneScan } from './lib/hygiene.mjs';
 import { loadRegistry } from './lib/names.mjs';
 import { isPartyLine, parsePolicy, rulingsFor } from './lib/policy.mjs';
@@ -216,6 +216,10 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 		return vault.notes.filter((n) => ENTITY_KINDS.has(n.cls) && (n.folder.toLowerCase() === f || n.folder.toLowerCase().startsWith(`${f}/`)));
 	};
 	for (const line of policyDiff.lines) for (const folder of parsePolicy(line).knownFolders) for (const n of inFolder(folder)) policyNotes.add(n.title);
+	// A changed `tree` ruling re-queues the notes that embed the tree
+	// (docs/specs/skill-trees.md), so their pages can show it or leave it out.
+	const treeRulingChanges = policyDiff.lines.flatMap((line) => parsePolicy(line).trees);
+	for (const title of notesEmbeddingRuledTrees(treeRulingChanges, notes, vault.files.map((f) => f.rel))) policyNotes.add(title);
 	const excluded = new Set(policy.exclude.map(resolveTitle).filter(Boolean));
 	// An exclude ruling that names no note (a typo) fails open, so it's reported.
 	const unresolved = policy.exclude.filter((t) => !resolveTitle(t));
@@ -310,6 +314,9 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 	if (state.tooling_sha !== toolingSha) reasons.push('tooling');
 	if (requeueSpec.type !== 'none') reasons.push('requeue');
 	if (state.published_hash != null && state.published_hash !== publishedHash) reasons.push('sources');
+	// An image, file, or tree changed in the vault, with no note changed.
+	const media = await mediaHash(raw, vault.files);
+	if (state.media_hash != null && state.media_hash !== media) reasons.push('media');
 	// With a budget of 0 nothing on the queue can be taken.
 	if (actionable.length > 0 && budgetTokens > 0) reasons.push('queue');
 	if (Object.keys(pending).length > 0) reasons.push('pending');
@@ -336,7 +343,7 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 		vaultSha,
 		contentSha,
 		gate: { proceed, reasons },
-		hashes: { sanitized: sanitizedHash, policy: policyHash },
+		hashes: { sanitized: sanitizedHash, policy: policyHash, media },
 		policyLines,
 		manifest,
 		state,
@@ -403,9 +410,15 @@ export function checkQuestion(note, issues, outcome) {
 		proposed ??= owner && owner !== name ? `- [[${owner}|${name}]]: known name` : `- [[${owner ?? name}]]: known name`;
 	}
 	if (issues.some((i) => i.code === 'names:real')) parts.push('It contains a real-world name from the real-name list. Fix the vault note, or add a ruling for the note.');
+	// A skill tree's text (docs/specs/skill-trees.md) is the DM's export: the fix is in the tool.
+	const treeHidden = [...new Map(issues.filter((i) => i.code === 'trees:hidden-name' && i.detail).map((i) => [i.detail, i.skill])).entries()];
+	if (treeHidden.length > 0) parts.push(`Its skill tree uses ${treeHidden.length === 1 ? 'a name' : 'names'} the party hasn't heard: ${treeHidden.map(([name, skill]) => `“${name}”${skill ? ` (skill “${skill}”)` : ''}`).join(', ')}. Change the skill in the tree and export it again, or add a known-name ruling if the party knows ${treeHidden.length === 1 ? 'it' : 'them'}.`);
+	if (issues.some((i) => i.code === 'trees:real-name')) parts.push(`Its skill tree contains a real-world name from the real-name list (skill ${[...new Set(issues.filter((i) => i.code === 'trees:real-name').map((i) => i.skill))].join(', ')}, counting from the top). Change it in the tree and export it again.`);
+	const treeText = issues.filter((i) => i.code === 'trees:text');
+	if (treeText.length > 0) parts.push(`Its skill tree has text the portal won't show (a link, a URL, markup, or a DM-only marker) in ${treeText.map((i) => `“${i.skill}” (${i.detail})`).join(', ')}.`);
 	const titles = issues.filter((i) => i.code === 'registry:title' || i.code === 'registry:alias').map((i) => `“${i.detail}”`);
 	if (titles.length > 0) parts.push(`Its title or aliases (${titles.join(', ')}) aren't names the party knows for this note.`);
-	const other = [...new Set(issues.map((i) => i.code).filter((c) => !/^names:|^registry:(?:title|alias)$/.test(c)))];
+	const other = [...new Set(issues.map((i) => i.code).filter((c) => !/^names:|^registry:(?:title|alias)$|^trees:(?:hidden-name|real-name|text)$/.test(c)))];
 	if (other.length > 0) parts.push(`Other check failures: ${other.join(', ')}.`);
 	return { question: `The page failed the deterministic checks and ${outcome}. ${parts.join(' ')}`.trim(), proposed_ruling: proposed };
 }
@@ -661,11 +674,12 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 	if (run.vaultSha && isRepo(raw) && head(raw) !== run.vaultSha) throw new SyncError('vault-sha-mismatch');
 	const done = finalizeRegistry({ registry: run.registryBuilt, vault, handouts: run.handouts ?? [] });
 	const registry = loadRegistry(done.registry);
-	// Images and downloadable files (SPEC §5.6): indexed from the raw vault,
-	// with the Policy's `image` and `file` rulings (note frontmatter
+	// Images, downloadable files (SPEC §5.6), and skill trees
+	// (docs/specs/skill-trees.md): indexed from the raw vault, with the
+	// Policy's `image`, `file`, and `tree` rulings (note frontmatter
 	// included, merged by readVault).
 	const mediaPolicy = parsePolicy(vault.notes.find((n) => n.cls === 'policy')?.text ?? '');
-	const imageIndex = await buildImageIndex({ root: raw, files: vault.files, rulings: mediaPolicy.images, fileRulings: mediaPolicy.files });
+	const imageIndex = await buildImageIndex({ root: raw, files: vault.files, rulings: mediaPolicy.images, fileRulings: mediaPolicy.files, treeRulings: mediaPolicy.trees });
 	const images = imageResolver(imageIndex);
 	// A page may show only the images its own note embeds in its main body,
 	// and link only the files it links there.
@@ -787,7 +801,8 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 	await writeContent(tree, final.pages, previous);
 	const assets = await writeAssets(tree, final.pages, { images, root: raw });
 	const fileAssets = await writeFileAssets(tree, final.pages, { images, root: raw });
-	run.images = { ...assets, index: images.counts(), unmatchedRulings: imageIndex.unmatchedRulings, files: { ...fileAssets, index: images.fileCounts() } };
+	const treeAssets = await writeTreeAssets(tree, final.pages, { images, root: raw });
+	run.images = { ...assets, index: images.counts(), unmatchedRulings: imageIndex.unmatchedRulings, files: { ...fileAssets, index: images.fileCounts() }, trees: { ...treeAssets, index: images.treeCounts() } };
 
 	let preflightOk = true;
 	if (preflight) {
@@ -880,6 +895,7 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 		content_sha: contentOk && isRepo(content) ? git(content, ['rev-parse', 'refs/heads/main']) : state.content_sha,
 		hygiene_hash: run.hygiene?.hash ?? state.hygiene_hash ?? null,
 		published_hash: sourcesHash(run.published),
+		media_hash: run.hashes.media ?? state.media_hash ?? null,
 		content_stale: !contentOk,
 		raw_hashes: Object.fromEntries(Object.entries(run.noteInfo).map(([k, v]) => [k, v.rawHash])),
 		queue: run.queue,
@@ -1023,6 +1039,7 @@ export function countsLine(run) {
 		`pages: ${run.compiledPages ?? 0} compiled, ${c.added.length} added, ${c.updated.length} updated, ${c.removed.length} removed`,
 		run.images ? `images: ${run.images.used} on pages, ${run.images.written} written, ${run.images.removed} removed${run.images.unmatchedRulings ? `; ${run.images.unmatchedRulings} image or file ruling(s) name no file` : ''}` : null,
 		run.images?.files ? `files: ${run.images.files.used} linked, ${run.images.files.written} written, ${run.images.files.removed} removed` : null,
+		run.images?.trees ? `trees: ${run.images.trees.used} shown, ${run.images.trees.written} written, ${run.images.trees.removed} removed` : null,
 		`held: ${run.held.length} open (${run.checkFailures?.length ?? 0} from checks)`,
 		`queue: ${Object.keys(run.queue).length} (${run.actionable.filter((n) => Object.hasOwn(run.queue, n)).length} for the generator)`,
 		`generated ${run.generated.length}, audited ${run.audited.length} (${run.auditedCarried} carried over), pending ${Object.keys(run.pending).length}`,

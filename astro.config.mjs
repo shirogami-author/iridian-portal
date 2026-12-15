@@ -6,6 +6,7 @@ import citations from './src/integrations/citations.mjs';
 import redactions from './src/integrations/redactions.mjs';
 import melt from './src/integrations/melt.mjs';
 import collapsible from './src/integrations/collapsible.mjs';
+import skillTrees from './src/integrations/skill-trees.mjs';
 import { ACTS, BASE, CAMPAIGNS } from './src/lib/model.mjs';
 
 /**
@@ -79,6 +80,9 @@ export default defineConfig({
 		// A folded callout's aside renders collapsed, as a native disclosure
 		// (SPEC §5.2).
 		collapsible(),
+		// A skill tree's directive becomes its drawing, its totals, and its
+		// list (docs/specs/skill-trees.md).
+		skillTrees(),
 		noSitemap,
 		starlight({
 			title: 'The Iridian Portal',

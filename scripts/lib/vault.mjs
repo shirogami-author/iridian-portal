@@ -115,8 +115,8 @@ export function stringList(value) {
  *   `- [[Note]]#Section: ruling`; anything else gives `- [[Note]]: ruling`
  *   (`exclude`, `publish verbatim (given in [[Session 03]])`, …). An
  *   `"image <file>: ruling"` entry gives the Policy's own image line,
- *   `- image <file>: ruling`, and a `"file <file>: ruling"` entry its
- *   file line.
+ *   `- image <file>: ruling`, and a `"file <file>: ruling"` or
+ *   `"tree <file>: ruling"` entry its file or tree line.
  *
  * The sanitizer keeps only its own frontmatter fields, so neither reaches a
  * sanitized note; they reach the generator as Policy lines, like any other.
@@ -142,10 +142,10 @@ export function noteRulings(note) {
 	}
 	for (const ruling of stringList(fm[RULING_KEYS.rulings])) {
 		if (/\n/.test(ruling)) continue;
-		// An image or file ruling is about that file, not the note, so it
-		// becomes the Policy's own `- image <file>: <ruling>` (or `- file …`)
-		// line (SPEC §5.11).
-		if (/^(?:image|file)[ \t]/i.test(ruling)) {
+		// An image, file, or tree ruling is about that file, not the note, so
+		// it becomes the Policy's own `- image <file>: <ruling>` (or
+		// `- file …`, `- tree …`) line (SPEC §5.11).
+		if (/^(?:image|file|tree)[ \t]/i.test(ruling)) {
 			lines.push(`- ${ruling}`);
 			continue;
 		}

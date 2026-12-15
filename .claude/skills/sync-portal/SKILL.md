@@ -156,6 +156,13 @@ whether the name is known.
   and the page title as alt text; a battle map, or an image an `image`
   ruling holds, holds the page, so leave those out unless an
   `image <file>: publish` ruling names them.
+- **Skill trees:** you may keep a tree embed (`![[Tree.json]]`) that the
+  note's own main body embeds, written exactly as the note writes it, on a
+  line of its own, and only when a `tree <file>: publish` ruling names it
+  (a tree with no ruling holds the page; leave it out and add a held item).
+  The ruling is the DM's word that the whole tree may be shown. Don't
+  restate the skills or their totals in the prose: the tree shows them.
+  Never link a tree (`[[Tree.json]]`), or write its directive yourself.
 - **Never**: raw HTML, Markdown images (`![…](…)`), note embeds, external
   links, tags (`#npc`), vault folder or file paths, comments, or the words
   "DM Notes", "DM only", or "Planning" as headings or markers.

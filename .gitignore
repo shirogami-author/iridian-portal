@@ -8,6 +8,8 @@ dist/
 src/content/docs/
 src/content/assets/
 public/downloads/
+src/content/trees/
+public/trees/
 _content/
 
 # Local and editor files

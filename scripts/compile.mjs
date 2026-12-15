@@ -39,6 +39,14 @@
 //   the page's own note links it. A bare link's text is the page title and
 //   the file type. Otherwise it's the plain label, and a held, missing, or
 //   ambiguous file holds the page (`files:*`).
+// - A skill tree embed (`![[Tree.json]]`), alone on its line, becomes a
+//   leaf directive naming the tree's hash, `::skill-tree{tree="<hash>"}`, in
+//   a paragraph of its own (docs/specs/skill-trees.md), when the index
+//   publishes the tree and the page's own note embeds it. A held, missing,
+//   ambiguous, or unreadable tree, a plain link to one, an embed that shares
+//   its line, and a directive written by hand hold the page (`trees:*`).
+//   Without an index, the embed is dropped. A session page's tree embeds are
+//   dropped, and a landing page can't show one.
 // - `lastUpdated` changes only when the compiled page changes.
 //
 // Prints counts only, unless run with --verbose (for private debugging).
@@ -50,10 +58,12 @@ import { parseArgs } from 'node:util';
 import { FrontmatterError, formatPage, parsePage } from '../src/lib/frontmatter.mjs';
 import { INDEX_SLUG, PAGE_FIELDS, SOURCE_FIELDS, slugToHref } from '../src/lib/model.mjs';
 import { stripCode } from '../src/lib/page-rules.mjs';
+import { treeDirective } from '../src/lib/skill-tree.mjs';
 import { DOWNLOAD_LINK_IN_SOURCE, downloadHref, isDownloadFile } from './lib/files.mjs';
-import { buildImageIndex, embedTarget, embeddedByNote, imageResolver, isImageFile, toContentRoot, writeAssets, writeFileAssets } from './lib/images.mjs';
+import { buildImageIndex, embedTarget, embeddedByNote, imageResolver, isImageFile, toContentRoot, writeAssets, writeFileAssets, writeTreeAssets } from './lib/images.mjs';
 import { loadRegistry } from './lib/names.mjs';
 import { parsePolicy } from './lib/policy.mjs';
+import { isTreeFile } from './lib/skill-trees.mjs';
 import { WIKILINK, createSlugger, githubSlug, headingText, parseWikilink } from './lib/wikilinks.mjs';
 
 /** Manifest statuses whose pages are compiled and can be linked to. */
@@ -68,7 +78,7 @@ export const COMPILED_STATUSES = new Set(['published', 'deterministic']);
  * the new version says nothing about the old one, and the old one is checked
  * again on its own.
  */
-export const REVERTIBLE = /^(?:schema:|structure:(?:code|directive|callout|not-markdown|index-page)$|links:(?:broken|anchor|external|title|reference-definition)$|images:|files:(?!hidden-name$|real-name$)|source:|callout:unknown-type$)/;
+export const REVERTIBLE = /^(?:schema:|structure:(?:code|directive|callout|not-markdown|index-page)$|links:(?:broken|anchor|external|title|reference-definition)$|images:|files:(?!hidden-name$|real-name$)|trees:(?!hidden-name$|real-name$|text$)|source:|callout:unknown-type$)/;
 
 const SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)*$/;
 const CALLOUT = /^>[ \t]?\[!([^\]\n]*)\]([-+]?)[ \t]*(.*)$/;
@@ -243,7 +253,7 @@ export function compileSources({ sources, manifest, registry, previous = new Map
 	};
 	const drafts = [];
 	const failures = [];
-	const stats = { embedsStripped: 0, imagesEmbedded: 0, filesLinked: 0, reverted: 0 };
+	const stats = { embedsStripped: 0, imagesEmbedded: 0, filesLinked: 0, treesEmbedded: 0, reverted: 0 };
 	const slugOwners = new Map();
 
 	// Pass 1: everything that doesn't depend on other pages.
@@ -281,6 +291,10 @@ export function compileSources({ sources, manifest, registry, previous = new Map
 					return '';
 				}
 				const link = parseWikilink(inner);
+				if (isTreeFile(link.target)) {
+					fail('trees:link', link.target);
+					return '';
+				}
 				checkBare(link);
 				return display(link);
 			});
@@ -352,18 +366,61 @@ export function compileSources({ sources, manifest, registry, previous = new Map
 			if (data.category !== 'handout') fail(`files:${file.status}`, file.reason === file.status ? target : `${file.reason}: ${target}`);
 			return text;
 		};
-		// Images come only from embeds, and downloads only from file links: a
-		// source that writes a Markdown image, or a link into the downloads,
-		// itself would skip their rules.
-		// Code (fenced or inline) is left alone.
-		if (/!\[[^\]\n]*\]\(/.test(stripCode(body).prose)) fail('images:markdown');
-		if (DOWNLOAD_LINK_IN_SOURCE.test(stripCode(body).prose)) fail('files:markdown');
+		// A skill tree becomes its directive, in a paragraph of its own
+		// (docs/specs/skill-trees.md). It must stand alone on its line, so it
+		// can't sit in a list, a callout, or a sentence.
+		const treeEmbed = (inner, alone) => {
+			const target = embedTarget(inner);
+			const leaveOut = () => {
+				stats.embedsStripped += 1;
+				return '';
+			};
+			// A recap is the vault's text, as written: its embeds are dropped.
+			if (!images || typeof slug !== 'string' || exempt) return leaveOut();
+			if (slug === INDEX_SLUG) {
+				fail('trees:page');
+				return leaveOut();
+			}
+			if (!alone) {
+				fail('trees:placement', target);
+				return leaveOut();
+			}
+			if (noteEmbeds && !embeddedByNote(target, noteEmbeds.get(note) ?? new Set(), images)) {
+				fail('trees:not-in-note', target);
+				return leaveOut();
+			}
+			const tree = images.resolveTree(target);
+			if (tree.status === 'publish') {
+				stats.treesEmbedded += 1;
+				return `\n${treeDirective(tree.asset.slice('trees/'.length))}\n`;
+			}
+			// A handout may not show a tree it can't, as with an image.
+			if (data.category !== 'handout') fail(`trees:${tree.status}`, tree.reason === tree.status ? target : `${tree.reason}: ${target}`);
+			return leaveOut();
+		};
+		// Images come only from embeds, downloads only from file links, and
+		// trees only from tree embeds: a source that writes a Markdown image,
+		// a link into the downloads, or a tree directive itself would skip
+		// their rules. Code (fenced or inline) is left alone.
+		const prose = stripCode(body).prose;
+		if (/!\[[^\]\n]*\]\(/.test(prose)) fail('images:markdown');
+		if (DOWNLOAD_LINK_IN_SOURCE.test(prose)) fail('files:markdown');
+		if (/::\s*skill-tree/i.test(prose)) fail('trees:markdown');
 		let lines = mapProseLines(body.split('\n'), (line) =>
 			line.replace(/(!?)\[\[([^[\]\n]*)\]\]/g, (whole, bang, inner) => {
-				if (isDownloadFile(embedTarget(inner))) return fileLink(inner);
+				const target = embedTarget(inner);
+				if (isDownloadFile(target)) return fileLink(inner);
+				if (isTreeFile(target)) {
+					if (bang) return treeEmbed(inner, line.trim() === whole && !/^(?: {4}|\t)/.test(line));
+					// A tree is shown, never linked: the link would print the file name.
+					fail('trees:link', target);
+					return '';
+				}
 				return bang ? embed(inner) : whole;
 			}),
-		);
+		)
+			.join('\n')
+			.split('\n');
 		lines = convertCallouts(lines, ctx).lines;
 		mapProseLines(lines, (line) => {
 			for (const match of line.matchAll(WIKILINK)) if (!match[1]) checkBare(parseWikilink(match[2]));
@@ -602,8 +659,8 @@ async function main() {
 		const files = (await readdir(values.images, { recursive: true, withFileTypes: true }))
 			.filter((e) => e.isFile())
 			.map((e) => ({ rel: path.relative(values.images, path.join(e.parentPath, e.name)).split(path.sep).join('/') }));
-		const policy = values.policy ? parsePolicy(await readFile(values.policy, 'utf8')) : { images: [], files: [] };
-		images = imageResolver(await buildImageIndex({ root: values.images, files, rulings: policy.images, fileRulings: policy.files }));
+		const policy = values.policy ? parsePolicy(await readFile(values.policy, 'utf8')) : { images: [], files: [], trees: [] };
+		images = imageResolver(await buildImageIndex({ root: values.images, files, rulings: policy.images, fileRulings: policy.files, treeRulings: policy.trees }));
 	}
 
 	const previous = await readCompiled(values.out);
@@ -619,6 +676,7 @@ async function main() {
 	const { written, removed } = await writeContent(values.out, pages, previous);
 	const assets = images ? await writeAssets(values.out, pages, { images, root: values.images }) : null;
 	const fileAssets = images ? await writeFileAssets(values.out, pages, { images, root: values.images }) : null;
+	const treeAssets = images ? await writeTreeAssets(values.out, pages, { images, root: values.images }) : null;
 
 	if (values.report) {
 		await writeFile(values.report, `${JSON.stringify({ pages: pages.map(({ note, slug, changed }) => ({ note, slug, changed })), failures, stats }, null, 2)}\n`);
@@ -627,7 +685,8 @@ async function main() {
 		`compile: ${pages.length} page(s), ${written} written, ${pages.length - written} unchanged, ${removed} removed, ` +
 			`${failures.length} held (${stats.reverted} kept at their last version), ${stats.embedsStripped} embed(s) stripped` +
 			(assets ? `, ${assets.used} image(s) (${assets.written} written, ${assets.removed} removed)` : '') +
-			(fileAssets ? `, ${fileAssets.used} file(s) (${fileAssets.written} written, ${fileAssets.removed} removed)` : ''),
+			(fileAssets ? `, ${fileAssets.used} file(s) (${fileAssets.written} written, ${fileAssets.removed} removed)` : '') +
+			(treeAssets ? `, ${treeAssets.used} tree(s) (${treeAssets.written} written, ${treeAssets.removed} removed)` : ''),
 	);
 	if (failures.length > 0) {
 		const counts = {};

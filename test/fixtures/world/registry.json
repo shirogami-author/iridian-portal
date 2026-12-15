@@ -17,7 +17,8 @@
     { "name": "The Siege of Harrowgate", "note": "The Siege of Harrowgate" },
     { "name": "The Tide Mother", "note": "The Tide Mother" },
     { "name": "Mother of Tides", "note": "The Tide Mother" },
-    { "name": "The Saltglass Compact", "note": "The Saltglass Compact" }
+    { "name": "The Saltglass Compact", "note": "The Saltglass Compact" },
+    { "name": "The Lantern Path", "note": "The Lantern Path" }
   ],
   "structural": [
     "Home",

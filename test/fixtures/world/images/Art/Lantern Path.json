@@ -1,0 +1,586 @@
+{
+ "Skills": [
+  {
+   "Skill Name": "Kindle",
+   "Skill Position": "A1",
+   "Skill Position Exact": {
+    "x": 1395,
+    "y": 400
+   },
+   "Skill Level": 1,
+   "Skill Description": "Wren lights the small brass lantern she carries.\n\nIts glow\nshows the way home.",
+   "Skill Max Points": 1,
+   "Skill Current Points": 1,
+   "Skill Image": "lantern-icon-01.png",
+   "Skill Dependencies": [
+    "skill-12",
+    "skill-13"
+   ],
+   "Skill Prerequisite": "1",
+   "Skill Resources": [
+    {
+     "name": "Ember",
+     "value": "1",
+     "color": "#e0703a"
+    }
+   ]
+  },
+  {
+   "Skill Name": "Ashen Step",
+   "Skill Position": "A1",
+   "Skill Position Exact": {
+    "x": 1340,
+    "y": 600
+   },
+   "Skill Level": 1,
+   "Skill Description": "Light feet on hot ground.",
+   "Skill Max Points": 3,
+   "Skill Current Points": 2,
+   "Skill Image": "lantern-icon-01.png",
+   "Skill Dependencies": [
+    "skill-14"
+   ],
+   "Skill Prerequisite": "1",
+   "Skill Resources": [
+    {
+     "name": "Ember",
+     "value": "1",
+     "color": "#e0703a"
+    }
+   ]
+  },
+  {
+   "Skill Name": "Hearthward",
+   "Skill Position": "A1",
+   "Skill Position Exact": {
+    "x": 1500,
+    "y": 600
+   },
+   "Skill Level": 1,
+   "Skill Description": "A ward that keeps the cold out of a camp.",
+   "Skill Max Points": 1,
+   "Skill Current Points": 1,
+   "Skill Image": "lantern-icon-01.png",
+   "Skill Dependencies": [
+    "skill-15"
+   ],
+   "Skill Prerequisite": "1",
+   "Skill Resources": [
+    {
+     "name": "Frost",
+     "value": "1",
+     "color": "#7ab8e0"
+    }
+   ]
+  },
+  {
+   "Skill Name": "Cinder Mark",
+   "Skill Position": "A1",
+   "Skill Position Exact": {
+    "x": 1340,
+    "y": 740
+   },
+   "Skill Level": 1,
+   "Skill Description": "A sign burned into a door.",
+   "Skill Max Points": 1,
+   "Skill Current Points": 0,
+   "Skill Image": "lantern-icon-01.png",
+   "Skill Dependencies": [
+    "skill-15",
+    "skill-16"
+   ],
+   "Skill Prerequisite": "1",
+   "Skill Resources": [
+    {
+     "name": "Ember",
+     "value": "1",
+     "color": "#e0703a"
+    }
+   ]
+  },
+  {
+   "Skill Name": "Rime Lantern",
+   "Skill Position": "A1",
+   "Skill Position Exact": {
+    "x": 1500,
+    "y": 740
+   },
+   "Skill Level": 1,
+   "Skill Description": "The lantern burns cold and blue.",
+   "Skill Max Points": 1,
+   "Skill Current Points": 0,
+   "Skill Image": "lantern-icon-01.png",
+   "Skill Dependencies": [
+    "skill-16"
+   ],
+   "Skill Prerequisite": "1",
+   "Skill Resources": [
+    {
+     "name": "Frost",
+     "value": "2",
+     "color": "#7ab8e0"
+    }
+   ]
+  },
+  {
+   "Skill Name": "Twin Flame",
+   "Skill Position": "A1",
+   "Skill Position Exact": {
+    "x": 1420,
+    "y": 880
+   },
+   "Skill Level": 1,
+   "Skill Description": "Warm and cold in one flame.",
+   "Skill Max Points": 1,
+   "Skill Current Points": 0,
+   "Skill Image": "lantern-icon-01.png",
+   "Skill Dependencies": [
+    "skill-18"
+   ],
+   "Skill Prerequisite": "1",
+   "Skill Resources": [
+    {
+     "name": "Ember",
+     "value": "1",
+     "color": "#e0703a"
+    },
+    {
+     "name": "Frost",
+     "value": "1",
+     "color": "#7ab8e0"
+    }
+   ]
+  },
+  {
+   "Skill Name": "Wayfinder's Spark",
+   "Skill Position": "A1",
+   "Skill Position Exact": {
+    "x": 1800,
+    "y": 420
+   },
+   "Skill Level": 1,
+   "Skill Description": "A spark that points north.",
+   "Skill Max Points": 1,
+   "Skill Current Points": 0,
+   "Skill Image": "lantern-icon-01.png",
+   "Skill Dependencies": [],
+   "Skill Prerequisite": "1",
+   "Skill Resources": [
+    {
+     "name": "Ember",
+     "value": "1",
+     "color": "#e0703a"
+    }
+   ]
+  },
+  {
+   "Skill Name": "The Long Night",
+   "Skill Position": "A1",
+   "Skill Position Exact": {
+    "x": 1395,
+    "y": 1000
+   },
+   "Skill Level": 1,
+   "Skill Description": "The lantern holds through the longest night of the year.\n\nIt does not go out when the wind rises, nor when the rain comes sideways off the harbor.\n\nThose who walk beside it say they can see the shape of the road ahead, a little further than they should.\n\nWren has never tested how far.\n\nThe company would rather she did not.",
+   "Skill Max Points": 1,
+   "Skill Current Points": 0,
+   "Skill Image": "lantern-icon-01.png",
+   "Skill Dependencies": [],
+   "Skill Prerequisite": "1",
+   "Skill Resources": [
+    {
+     "name": "Frost",
+     "value": "1",
+     "color": "#7ab8e0"
+    }
+   ]
+  }
+ ],
+ "Class Name": "The Lantern Path",
+ "FullData": {
+  "hideLockedSkills": 0,
+  "totalStats": {},
+  "config": {
+   "paths": {
+    "assets": "assets/",
+    "config": "config/",
+    "images": {
+     "skills": "skills/",
+     "backgrounds": "backgrounds/",
+     "default": "assets/images/skills/default.png"
+    }
+   },
+   "skillImages": [
+    "lantern-icon-01.png"
+   ]
+  },
+  "skills": [
+   {
+    "id": 11,
+    "x": 1395,
+    "y": 400,
+    "name": "Kindle",
+    "showActions": false,
+    "showTooltip": false,
+    "description": "Wren lights the small brass lantern she carries.\n\nIts glow\nshows the way home.",
+    "maxPoints": 1,
+    "currentPoints": 1,
+    "requiredPoints": 0,
+    "image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAj0lEQVRoge2XQRXAMAxCY6MO6q828FcH2Mg8bAde3v6Be6CQ0LJ2T0alBzAElFfRWEh5JU2INROVHsAQUF5FYyHllTQh1kyU/05gnfsJhoB4gcZCIsSbLbRYo5tD1lziQ5Voypxpo3dWnfb0D40hsHmBTtvAZEB5Jc0W0kxUegBDQHkVjYWUV9KEWHk13+ABfWkrWhDbJOcAAAAASUVORK5CYII=",
+    "shouldAnimate": true,
+    "resources": [
+     {
+      "name": "Ember",
+      "value": "1",
+      "color": "#e0703a"
+     }
+    ],
+    "size": 110,
+    "borderType": "solid",
+    "shape": "round",
+    "cost": 0,
+    "prerequisiteModeOverride": "global",
+    "exclusiveSkillIds": []
+   },
+   {
+    "id": 12,
+    "x": 1340,
+    "y": 600,
+    "name": "Ashen Step",
+    "showActions": false,
+    "showTooltip": false,
+    "description": "Light feet on hot ground.",
+    "maxPoints": 3,
+    "currentPoints": 2,
+    "requiredPoints": 0,
+    "image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAjklEQVRoge2XsRHAMAwCNZPXcMOmbljDMyk7JAWnyxf0AoOEy1o9GZUewBBQXkVjIeWVNCHWTFR6AENAeRWNhZRX0oRYM1H+O4F97icYAuIFGguJEC+20GaNLg5Zc4kPVaIpc6aN3ll12tM/NIbA4gU6bQOTAeWVNFtIM1HpAQwB5VU0FlJeSRNi5dV8gwf06W8t6cb6owAAAABJRU5ErkJggg==",
+    "shouldAnimate": true,
+    "resources": [
+     {
+      "name": "Ember",
+      "value": "1",
+      "color": "#e0703a"
+     }
+    ],
+    "size": 60,
+    "borderType": "solid",
+    "shape": "round",
+    "cost": 0,
+    "prerequisiteModeOverride": "global",
+    "exclusiveSkillIds": []
+   },
+   {
+    "id": 13,
+    "x": 1500,
+    "y": 600,
+    "name": "Hearthward",
+    "showActions": false,
+    "showTooltip": false,
+    "description": "A ward that keeps the cold out of a camp.",
+    "maxPoints": 1,
+    "currentPoints": 1,
+    "requiredPoints": 0,
+    "image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAj0lEQVRoge2XQRXAMAxC46pecFBDOKiXuso8bAde3v6Be6CQ0JJvT0alBxAEnFdRWMh5JUWIPROVHkAQcF5FYSHnlRQh9kyU/k7g7PUJgoB5gcZCJsSXLXRYo5dD1lziTZVoypxoo2tWndb0D40gcHmBTttAZMB5JcUW8kxUegBBwHkVhYWcV1KE2Hk13+ABQKj9Wu01Ql4AAAAASUVORK5CYII=",
+    "shouldAnimate": true,
+    "resources": [
+     {
+      "name": "Frost",
+      "value": "1",
+      "color": "#7ab8e0"
+     }
+    ],
+    "size": 60,
+    "borderType": "solid",
+    "shape": "round",
+    "cost": 0,
+    "prerequisiteModeOverride": "global",
+    "exclusiveSkillIds": []
+   },
+   {
+    "id": 14,
+    "x": 1340,
+    "y": 740,
+    "name": "Cinder Mark",
+    "showActions": false,
+    "showTooltip": false,
+    "description": "A sign burned into a door.",
+    "maxPoints": 1,
+    "currentPoints": 0,
+    "requiredPoints": 0,
+    "image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAj0lEQVRoge2XQRXAMAxCo6RK8FJreKmSKsk8bAde3v6Be6CQ0LJWT0alBzAElFfRWEh5JU2INROVHsAQUF5FYyHllTQh1kyU/05gn/sJhoB4gcZCIsSLLbRZo4tD1lziQ5Voypxpo3dWnfb0D40hsHiBTtvAZEB5Jc0W0kxUegBDQHkVjYWUV9KEWHk13+ABBYrLD+cCk88AAAAASUVORK5CYII=",
+    "shouldAnimate": true,
+    "resources": [
+     {
+      "name": "Ember",
+      "value": "1",
+      "color": "#e0703a"
+     }
+    ],
+    "size": 60,
+    "borderType": "solid",
+    "shape": "round",
+    "cost": 0,
+    "prerequisiteModeOverride": "global",
+    "exclusiveSkillIds": []
+   },
+   {
+    "id": 15,
+    "x": 1500,
+    "y": 740,
+    "name": "Rime Lantern",
+    "showActions": false,
+    "showTooltip": false,
+    "description": "The lantern burns cold and blue.",
+    "maxPoints": 1,
+    "currentPoints": 0,
+    "requiredPoints": 0,
+    "image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAj0lEQVRoge2XQRXAMAxCY6Ny6goHdYWc2sg8bAde3v6Be6CQ0JJvT0alBxAEnFdRWMh5JUWIPROVHkAQcF5FYSHnlRQh9kyU/k7g7PUJgoB5gcZCJsSXLXRYo5dD1lziTZVoypxoo2tWndb0D40gcHmBTttAZMB5JcUW8kxUegBBwHkVhYWcV1KE2Hk13+ABJQq5h6CYJNgAAAAASUVORK5CYII=",
+    "shouldAnimate": true,
+    "resources": [
+     {
+      "name": "Frost",
+      "value": "2",
+      "color": "#7ab8e0"
+     }
+    ],
+    "size": 60,
+    "borderType": "solid",
+    "shape": "round",
+    "cost": 0,
+    "prerequisiteModeOverride": "global",
+    "exclusiveSkillIds": []
+   },
+   {
+    "id": 16,
+    "x": 1420,
+    "y": 880,
+    "name": "Twin Flame",
+    "showActions": false,
+    "showTooltip": false,
+    "description": "Warm and cold in one flame.",
+    "maxPoints": 1,
+    "currentPoints": 0,
+    "requiredPoints": 0,
+    "image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAjklEQVRoge2XsRHAMAwCtZ8nccMubpjE+yk7JAWnyxf0AoOEy7o9GZUewBBQXkVjIeWVNCHWTFR6AENAeRWNhZRX0oRYM1H+O4F91icYAuIFGguJEF+20GaNXg5Zc4kPVaIpc6aNrll12tM/NIbA5QU6bQOTAeWVNFtIM1HpAQwB5VU0FlJeSRNi5dV8gwdwxv1aMT9kwwAAAABJRU5ErkJggg==",
+    "shouldAnimate": true,
+    "resources": [
+     {
+      "name": "Ember",
+      "value": "1",
+      "color": "#e0703a"
+     },
+     {
+      "name": "Frost",
+      "value": "1",
+      "color": "#7ab8e0"
+     }
+    ],
+    "size": 60,
+    "borderType": "solid",
+    "shape": "round",
+    "cost": 0,
+    "prerequisiteModeOverride": "global",
+    "exclusiveSkillIds": []
+   },
+   {
+    "id": 17,
+    "x": 1800,
+    "y": 420,
+    "name": "Wayfinder's Spark",
+    "showActions": false,
+    "showTooltip": false,
+    "description": "A spark that points north.",
+    "maxPoints": 1,
+    "currentPoints": 0,
+    "requiredPoints": 0,
+    "image": "assets/images/skills/lantern-icon-01.png",
+    "shouldAnimate": true,
+    "resources": [
+     {
+      "name": "Ember",
+      "value": "1",
+      "color": "#e0703a"
+     }
+    ],
+    "size": 60,
+    "borderType": "solid",
+    "shape": "round",
+    "cost": 0,
+    "prerequisiteModeOverride": "global",
+    "exclusiveSkillIds": []
+   },
+   {
+    "id": 18,
+    "x": 1395,
+    "y": 1000,
+    "name": "The Long Night",
+    "showActions": false,
+    "showTooltip": false,
+    "description": "The lantern holds through the longest night of the year.\n\nIt does not go out when the wind rises, nor when the rain comes sideways off the harbor.\n\nThose who walk beside it say they can see the shape of the road ahead, a little further than they should.\n\nWren has never tested how far.\n\nThe company would rather she did not.",
+    "maxPoints": 1,
+    "currentPoints": 0,
+    "requiredPoints": 0,
+    "image": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAjklEQVRoge2XsRHAMAwCNQ4143g/j+Pa4yg7JAWnyxf0AoOES149GZUeQBBwXkVhIeeVFCH2TFR6AEHAeRWFhZxXUoTYM1H6O4F79icIAuYFGguZEC+20GWNLg5Zc4kPVaIpc6KN7ll1WtM/NILA4gU6bQORAeeVFFvIM1HpAQQB51UUFnJeSRFi59V8gwcslODxeGvh6wAAAABJRU5ErkJggg==",
+    "shouldAnimate": true,
+    "resources": [
+     {
+      "name": "Frost",
+      "value": "1",
+      "color": "#7ab8e0"
+     }
+    ],
+    "size": 110,
+    "borderType": "solid",
+    "shape": "round",
+    "cost": 0,
+    "prerequisiteModeOverride": "global",
+    "exclusiveSkillIds": []
+   }
+  ],
+  "connections": [
+   {
+    "id": "11-12",
+    "from": 11,
+    "to": 12,
+    "hasControlPoint": false,
+    "controlPoint": {
+     "x": 0,
+     "y": 0
+    },
+    "mutuallyExclusive": false,
+    "dotted": false,
+    "isHovered": false
+   },
+   {
+    "id": "11-13",
+    "from": 11,
+    "to": 13,
+    "hasControlPoint": false,
+    "controlPoint": {
+     "x": 0,
+     "y": 0
+    },
+    "mutuallyExclusive": false,
+    "dotted": true,
+    "isHovered": false
+   },
+   {
+    "id": "12-14",
+    "from": 12,
+    "to": 14,
+    "hasControlPoint": false,
+    "controlPoint": {
+     "x": 0,
+     "y": 0
+    },
+    "mutuallyExclusive": false,
+    "dotted": false,
+    "isHovered": false
+   },
+   {
+    "id": "13-15",
+    "from": 13,
+    "to": 15,
+    "hasControlPoint": false,
+    "controlPoint": {
+     "x": 0,
+     "y": 0
+    },
+    "mutuallyExclusive": false,
+    "dotted": false,
+    "isHovered": false
+   },
+   {
+    "id": "14-15",
+    "from": 14,
+    "to": 15,
+    "hasControlPoint": false,
+    "controlPoint": {
+     "x": 0,
+     "y": 0
+    },
+    "mutuallyExclusive": false,
+    "dotted": false,
+    "isHovered": false
+   },
+   {
+    "id": "14-16",
+    "from": 14,
+    "to": 16,
+    "hasControlPoint": true,
+    "controlPoint": {
+     "x": 1330,
+     "y": 900
+    },
+    "mutuallyExclusive": false,
+    "dotted": false,
+    "isHovered": false
+   },
+   {
+    "id": "15-16",
+    "from": 15,
+    "to": 16,
+    "hasControlPoint": false,
+    "controlPoint": {
+     "x": 0,
+     "y": 0
+    },
+    "mutuallyExclusive": false,
+    "dotted": false,
+    "isHovered": false
+   },
+   {
+    "id": "16-18",
+    "from": 16,
+    "to": 18,
+    "hasControlPoint": false,
+    "controlPoint": {
+     "x": 0,
+     "y": 0
+    },
+    "mutuallyExclusive": false,
+    "dotted": false,
+    "isHovered": false
+   }
+  ],
+  "dragOffset": {
+   "x": -12.5,
+   "y": 3
+  },
+  "treePosition": {
+   "x": 40,
+   "y": -20
+  },
+  "scale": 0.9,
+  "currentBackgroundLink": "assets/backgrounds/harrowgate-dusk.jpg",
+  "currentName": "The Lantern Path",
+  "availableImages": [
+   "lantern-icon-01.png"
+  ],
+  "customImages": [
+   {
+    "id": "img-lantern-icon-01",
+    "src": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAADAAAAAwCAYAAABXAvmHAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAj0lEQVRoge2XQRXAMAxCI6cOag0HtYaDysk8bAde3v6Be6CQ0LJWT0alBzAElFfRWEh5JU2INROVHsAQUF5FYyHllTQh1kyU/05gn/sJhoB4gcZCIsSLLbRZo4tD1lziQ5Voypxpo3dWnfb0D40hsHiBTtvAZEB5Jc0W0kxUegBDQHkVjYWUV9KEWHk13+ABuSnNPD+glcwAAAAASUVORK5CYII=",
+    "name": "lantern-icon-01.png",
+    "isDefault": false
+   }
+  ],
+  "prerequisiteMode": "one",
+  "newsItems": [
+   {
+    "id": "news0001",
+    "date": "2026-01-01",
+    "title": "A news item from the tool",
+    "content": "Tool news that must never reach the portal."
+   }
+  ],
+  "closedNewsIds": [
+   "news0001"
+  ],
+  "accountStatus": {
+   "logged_in": true,
+   "email": "someone@example.invalid"
+  },
+  "showPatreonModal": false
+ }
+}

@@ -33,7 +33,7 @@ and its spec is folded into SPEC.md.
 | Link previews: a card with the target's title, category, description, and portrait on links in page text | [`link-previews.md`](docs/specs/link-previews.md) | Nothing | **Done** 2026-12-11 (M7, Update 2026-12-11) |
 | Page tags: tags beside the category, from the DM's list in the Policy, assigned with evidence | [`page-tags.md`](docs/specs/page-tags.md) | Nothing | Not started |
 | Tag board: a page per tag, and a `/tags/` board filtering every page by tags and category | [`tag-board.md`](docs/specs/tag-board.md) | Page tags | Not started |
-| Skill trees: a hero's skill tree, drawn read-only in a page with its progress and tooltips (recorded 2026-12-14) | [`skill-trees.md`](docs/specs/skill-trees.md) | Nothing | Not started |
+| Skill trees: a hero's skill tree, drawn read-only in a page with its progress and tooltips (recorded 2026-12-14) | [`skill-trees.md`](docs/specs/skill-trees.md) | Nothing | **Built** 2026-12-14 (M7, Update 2026-12-14); the real tree's page waits on the DM (Carried forward, General) |
 
 ## M1: Live skeleton, hardened
 
@@ -2046,9 +2046,208 @@ An independent subagent (Opus, medium effort) reviewed the change.
   rotation during the wait swallowed the tap. Only a scroll of more than
   10 px cancels it now. 61 browser checks, all passing. No findings left.
 
+### Update (2026-12-14): skill trees
+
+The DM asked for a hero's skill tree on the portal, read-only, from the
+tool's JSON export in the vault
+([`docs/specs/skill-trees.md`](docs/specs/skill-trees.md), decisions with
+the DM on 2026-12-14).
+
+- **Reading a tree** (`scripts/lib/skill-trees.mjs`). `readTree` reads only
+  `FullData`, and of it only the fields the spec lists; it fails closed with
+  `trees:unreadable`, `trees:unsupported` (naming the feature), `trees:icon`,
+  or `trees:too-large`. It normalizes as the spec says (padding, order,
+  paragraphs, clamped points, WebP icons named by position), checks its own
+  output against the tree schema (`unreadable` if it doesn't match), and
+  hashes the normalized tree, each icon's source and greyscale flag, and
+  `TREE_ENCODER_VERSION`.
+- **The index** (`scripts/lib/images.mjs`) lists every JSON file outside
+  `DM Notes` and dot folders: a tree export is read, anything else is
+  `unreadable` (`not-a-tree`), so an embed of it holds the page with the
+  spec's code. `imageResolver` gains `resolveTree`, `publishedTree`,
+  `treeSourceOf`, `treeData`, and `treeCounts`; `embedsIn` returns tree
+  embeds; `buildImageIndex` takes `treeRulings`. Existing exports keep their
+  behaviour, so the vault's helper needed only additions.
+- **The ruling.** `tree <file>: <ruling>` in `parsePolicy`, note frontmatter
+  (`noteRulings`), and the generator's copy of the Policy (folders dropped),
+  matched as an `image` ruling is. A changed tree ruling re-queues the notes
+  that embed the tree (`notesEmbeddingRuledTrees`).
+- **Compiling and checking.** A tree embed alone on its line becomes
+  `::skill-tree{tree="<hash>"}` in a paragraph of its own; the other
+  `trees:*` codes are the spec's, plus `trees:placement` (an embed that
+  shares its line, sits in a list or a callout), `trees:page` (the landing
+  page), and `trees:duplicate` (the same tree twice on a page: its ids would
+  clash). The page rules accept that one leaf directive and refuse any
+  other. `check.mjs` reads each skill's name, paragraphs, and resource names
+  as page text: `trees:text` (a link, URL, markup, or DM marker), the vault
+  path check, and in full mode `trees:hidden-name` (naming the skill) and
+  `trees:real-name` (naming its position only, since its name may be the
+  hit). The three drop the page; the other `trees:` codes revert it. Held
+  items explain tree hits in their question.
+- **Content and site.** The sync (CI and local) writes
+  `assets/trees/<hash>/` and prunes it; staging splits it into
+  `src/content/trees/` and `public/trees/` (both git-ignored); the guard and
+  check-site have the spec's rules. The plugin
+  (`src/integrations/skill-trees.mjs`) emits escaped static HTML as a raw
+  HTML node; the tooltip (`src/scripts/skill-tree.js`) shares
+  `src/scripts/card.js` and the `portal-card` class with link previews,
+  which moved onto them unchanged.
+- **The gate** (found while building). The CI sync's gate opened only on
+  note, Policy, source, or content changes, so a point spent in a tree (or
+  a replaced image or PDF) never started a run; local mode and the helper
+  force one. The gate now also opens on `media`: a hash of every image,
+  file, and tree outside `DM Notes` and dot folders, kept in `state.json`
+  as `media_hash`. The first run after this records it without opening the
+  gate.
+- **Fixtures.** An invented *Lantern Path* for Wren Ashdown in the tool's
+  format, with editor state that must be dropped (news, account, image
+  names, background), eight skills with generated icons, every state, a
+  dotted connection, a stale control point (drawn straight), a root with no
+  points, a tool-icon skill, and a skill with two points (counted once in
+  the totals); its page, a ruling, and a
+  link from Wren's page. A second tree with no ruling stays off the site.
+  Unsupported, SVG-icon, and malformed trees are built in the unit tests.
+- **Checked:**
+  - `npm test`: 241 tests, all passing; new
+    `test/unit/skill-trees.test.mjs` (reader, codes, hash, state and totals,
+    ruling, index, re-queue, compiler, checks, writing, page rules, guard,
+    staging, drawing, plugin), new check-site cases, and a sync test (a ruled
+    tree published by hash; a point spent in the vault opens the gate on
+    `media` alone and replaces the folder with no Claude; a hold takes the
+    page and its folder down).
+  - `npm run build:fixture && npm run check:site && npm run test:site`:
+    three new site tests (the page's totals, states, icons, list, and
+    search; no file name, editor state, or held tree anywhere in `dist/`;
+    the tooltip script bundled only on a page with a tree, and the frame's
+    scrolling CSS).
+  - **By hand, in Chromium and WebKit through Playwright** (in a scratch
+    folder, not the repo), on the fixture site: 86 checks in each engine,
+    all passing, in both themes. Hover (the delay, crossing into the card,
+    closing after leaving both, `aria-describedby`), a quick pass, every
+    skill's card inside the viewport, a click; keyboard Tab in list order,
+    Escape, blur; a long description scrolling inside the card on a short
+    screen; at 360 px no page scroll and a scrolling frame; touch (open,
+    move, tap away, page scroll, frame scroll, Escape, the edge skill after
+    scrolling the frame) and an iOS-style tap (a touch, then a "mouse"
+    click); reduced motion; no JavaScript (the list has everything, no
+    card). Then link previews again after the move to the shared card:
+    hover, keyboard, Escape, a citation mark, first tap, "Open page",
+    tap away, an iOS-style tap, and a second tap navigating.
+  - **On the real content:** `sync-local --generator stub --budget 0
+    --preflight` against the real repos passes (no page changes; the real
+    tree is indexed and held, having no ruling yet). The throwaway branches
+    were deleted. Then, on private copies of the three repos, a temporary
+    note embedding the real tree with a ruling: the page passed the full
+    checks against the real hidden-name and real-name lists, the preflight
+    build and check-site passed, all 18 skills and 25 connections drew, the
+    icons came to 52 KB in all (5 KB at most, re-read after review round 1), the totals matched the tool’s
+    own stats summary, and at 360 px the frame scrolled while the page
+    didn't. The copies were then deleted.
+  - **The vault's helper** (`/portal-page`) gained the spec's changes: its
+    `context` lists the note's trees, their status, and a publishable
+    tree's skill count; its `check` names the skill in a tree's issues; its
+    skill knows the `tree` ruling and the `trees:*` codes; and the vault's
+    Policy syntax note lists the `file` and `tree` rulings. Run against the
+    real vault, with throwaway copies of the state and content clones (so
+    its local commits landed nowhere): `refresh` passed (no page changes),
+    `context` showed the new section, and `check` passed on a published
+    page's current source. On a private vault copy with the temporary trial
+    note, `context` listed the real tree as publishable and `check` passed in
+    full mode. The copies were deleted.
+  - **Lighthouse** (accessibility only) on the fixture tree page: 100 on
+    desktop and on mobile.
+- **Found while building:** Astro's local content cache keys a page's
+  render on its Markdown, so a change to the plugin's output (its totals,
+  say) doesn't show in a local build until `node_modules/.astro` and
+  `.astro` are cleared. CI and the deploy build from scratch, so they're
+  unaffected; a tree's own change gives it a new hash, and a new directive.
+- **Where it differs from the spec:**
+  - **Connections are straight; control points are ignored.** The review
+    read the tool's source (MIT, public): it draws every connection as a
+    straight bar, centre to centre; its control-point UI is commented out,
+    and a connection's `controlPoint` is set once, at its midpoint, and never
+    updated. Drawing it as a curve would show what the tool doesn't, and a
+    stale point could fall outside the tree. The format keeps `curve` (always
+    `null`), and the plugin can still draw one.
+  - **A per-skill prerequisite override, or an old export's `damage`, is
+    `trees:unsupported`.** The tool stores and edits the override, but its
+    own point rules use only the tree's mode (and still read `damage` as
+    required points), so honouring the override would show a state the tool
+    doesn't. The real tree uses neither. The spec's `all`-override fixture
+    became a test of the refusal.
+  - **The hash covers the icons' sources, not their encoded bytes**, which
+    can differ with sharp's build (the DM's arm64 Mac and Linux CI); a unit
+    test pins the fixture tree's hash, so CI catches any drift. A complete
+    folder is kept, so two machines' encodes under one name cause no churn.
+  - **No `defs`, `clipPath`, or `marker`.** Icons are cut to a circle when
+    the sync encodes them, and arrowheads are their own small paths, so the
+    SVG needs no `url()` references and check-site no exception for them.
+    The allowlist gains `text` instead, for the monogram the spec asks for.
+  - **A locked icon is written in greyscale by the sync**, rather than
+    filtered in CSS: WebKit (so every iOS browser) doesn't apply CSS
+    filters to an SVG `<image>`. A point spent re-encodes the tree anyway.
+  - **The SVG is never wider than the tree's own size**, so a small tree
+    isn't blown up; `max-width` is 1.25 × `--portal-tree-min`, so no second
+    inline style is needed. The frame shows scroll shadows at an edge with
+    more tree beyond it.
+  - **The frame's label is "Skill tree"**, not the page's title: the
+    Markdown plugin doesn't see the page's frontmatter.
+  - **The totals count each taken skill's value once**, not value × points
+    as the spec said: the review read the tool's `calculateTotalStats`,
+    which adds a plain value once however many points the skill has (only
+    its formula values scale with points). The spec asked for the totals to
+    be checked against the tool's summary, and the DM compares the two side
+    by side, so the portal follows the tool. Every skill in the real tree
+    has one point at most, so the two agree today. The tool's formula
+    values (`10%`, `[5 * CurrentPoints]`) are `trees:unreadable`, failing
+    closed. **For the DM:** say if value × points is wanted after all.
+  - **A mouse click on a skill opens its card at once**, as well as hover.
+  - **Codes added:** `trees:placement`, `trees:page`, `trees:duplicate`,
+    `trees:text`, and in the guard `trees:schema`, `trees:stray-icon`,
+    `trees:missing-icon`, `trees:unused`, and `structure:tree`.
+  - **The `media` gate reason** (above), which the spec's update flow
+    needed for the CI path.
+  - **A hidden tree isn't read** (it's listed `hidden` with no hash), since
+    `.obsidian` is full of JSON; so a visible copy of a `DM Notes` tree isn't
+    caught as a copy, as an image's would be. A tree still needs its own
+    ruling to publish.
+
+#### Review
+
+An independent subagent (Opus) reviewed the change, reading the tool's
+public source to check its semantics.
+
+- **Round 1:** no privacy or fail-open hole; one high, one medium, three
+  low. All fixed:
+  - *(high)* a connection's control point could fall outside the tree's
+    box, which the guard's schema refuses, failing the preflight (so every
+    page's push) or the deploy; and the tool never draws it anyway.
+    Connections are now straight, and the reader checks its own output
+    against the schema, so a mismatch holds one page.
+  - *(medium)* the hash covered the encoded WebP bytes, which can differ
+    between the DM's Mac and CI, so the two would flip a tree's folder and
+    its page's date: it now covers the icons' sources, pinned by a test.
+  - *(low)* per-skill overrides and an old export's `damage` disagree with
+    the tool's point rules: now `unsupported`.
+  - *(low)* SPEC text about curves; *(low)* no general test of reader
+    output against the schema: both fixed.
+- **Round 2:** the fixes confirmed; one medium, one low. Both fixed:
+  - *(medium)* the tool's stats summary adds each taken skill's value once,
+    not times its points: the totals follow the tool (Where it differs).
+  - *(low)* `damage` flavour text was `unreadable`: it's now read as the
+    tool reads it (`parseInt`).
+- **Round 3:** both fixes confirmed; approved. One low note: a pointer from
+  the feature spec's status line to these differences, added.
+
 ## Proposed spec changes
 
 None pending.
+
+### Folded in after M7 (2026-12-14)
+
+Skill trees (M7, Update 2026-12-14) went into §1's decisions table, §3.5,
+§5.1, §5.2, §5.6, §5.7 (the `media` gate), §5.9, §5.11, and §5.14 as they
+were built, with a dated note in §2.
 
 ### Folded in after M7 (2026-12-11)
 
@@ -2343,6 +2542,13 @@ Findings that affect later milestones, grouped by the milestone they affect.
   old title in the published sources when a rename is unambiguous by title
   (it now detects renames only by identical text). Until then, follow a
   rename in the sources by hand. Raise with the DM before M8.
+
+- **The real skill tree's page** (docs/specs/skill-trees.md, Done when)
+  waits on the DM: a vault note that embeds the tree's export and carries
+  the tree's rules as prose (written through `/portal-page`), a `tree
+  <file>: publish` ruling, and a link from the hero's page. Then: compare it
+  with the tool side by side, check the tooltips on a phone, spend a point
+  and refresh, and run Lighthouse on the page (accessibility 95 or more).
 
 - **Credentials need the DM.** Claude can't generate keys or set secrets in
   auto mode. When a milestone needs a credential, give the DM exact,

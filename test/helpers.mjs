@@ -11,14 +11,14 @@ export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '
 export const fixtures = path.join(root, 'test', 'fixtures');
 const json = async (...p) => JSON.parse(await readFile(path.join(fixtures, ...p), 'utf8'));
 
-/** The fixture world's image index: its `images/` folder, with `policy.md`'s image and file rulings. */
+/** The fixture world's image index: its `images/` folder, with `policy.md`'s image, file, and tree rulings. */
 export async function worldImages() {
 	const dir = path.join(fixtures, 'world', 'images');
 	const files = (await readdir(dir, { recursive: true, withFileTypes: true }))
 		.filter((e) => e.isFile())
 		.map((e) => ({ rel: path.relative(dir, path.join(e.parentPath, e.name)).split(path.sep).join('/') }));
 	const policy = parsePolicy(await readFile(path.join(fixtures, 'world', 'policy.md'), 'utf8'));
-	return buildImageIndex({ root: dir, files, rulings: policy.images, fileRulings: policy.files });
+	return buildImageIndex({ root: dir, files, rulings: policy.images, fileRulings: policy.files, treeRulings: policy.trees });
 }
 
 /** The invented fixture world, loaded. */

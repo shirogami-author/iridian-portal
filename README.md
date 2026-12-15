@@ -91,6 +91,10 @@ without it. Removing the embed from the vault note isn't enough
 on its own: the page then fails its check and keeps its last version,
 image included, until it's rewritten.
 
+**Taking a skill tree down** works the same way: `"tree <file>: hold"` in
+the note's `portal` frontmatter (or a `tree` line in the Policy) drops every
+page that shows it, and its `assets/trees/` folder, on the next refresh.
+
 **Only deletions stick.** Editing a page in the content repo by hand, to
 redact a sentence say, does *not* last: the next sync recompiles every page
 from the state repo's sources and overwrites the edit. Delete the page
@@ -366,6 +370,14 @@ flags when run without them.
   hash of its contents, resized and without metadata, with the page title as
   its alt text, so no original file name reaches the site. Astro optimizes
   it again at build time. A page's opening image is shown as its portrait.
+- **Skill trees** (`scripts/lib/skill-trees.mjs`,
+  [`docs/specs/skill-trees.md`](docs/specs/skill-trees.md)): a page embeds a
+  hero's tree, a JSON export from the skill tree tool, and the site draws it
+  read-only, with its progress, totals, and a tooltip on each skill. A tree
+  is held until a `tree <file>: publish` ruling names it. The sync keeps only
+  the fields a drawing needs, re-encodes the icons, and writes the tree to
+  the content repo's `assets/trees/<hash>/`; a point spent in the vault gives
+  a new hash on the next refresh, with no Claude work.
 - `scripts/check.mjs` runs the deterministic checks (SPEC §5.9) on compiled
   pages: schema, structure, links, and the registry; and, after the
   generator has exited, the hidden-name and real-name checks. Any failure

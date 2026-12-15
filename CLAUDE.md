@@ -276,6 +276,15 @@ text.
   download is named after the page, never the vault file. Like an image,
   a file is a claim: link it only when the party has it, or the DM says it
   may be shared.
+- **Skill trees** (a hero's tree, exported from the skill tree tool as one
+  JSON file) are embedded on a line of their own: `![[Tree.json]]`. A page
+  may embed a tree only when its own note embeds it in its main body, and
+  only when a `tree <file>: publish` ruling names it; without one the tree
+  is held. A tree is a claim, like an image: the ruling is the DM saying
+  the whole tree may be shown, every skill, taken or not. The page's prose
+  doesn't restate the skills, their descriptions, or the totals: the tree
+  shows them. Never link a tree, and never embed one on a session page or
+  the landing page.
 - Write from the shared knowledge of the table, not one character's point
   of view.
 - **Page effects.** Set `effect` in a page's frontmatter only when a ruling

@@ -16,6 +16,8 @@
 //   would be inlined, which check-site refuses in <main> and the site test
 //   catches. If it ever shrinks that far, lower Vite's limit
 //   (`vite.build.assetsInlineLimit` in astro.config.mjs).
+// - on a page that shows a skill tree (docs/specs/skill-trees.md), the
+//   tree's tooltip script, bundled the same way.
 //
 // The extra sections and the wrapper sit outside `.sl-markdown-content`, so
 // check-site's content allowlist still covers exactly the compiled Markdown.
@@ -33,6 +35,8 @@ const isLanding = entry.id === '' || entry.id === INDEX_SLUG;
 // The schema allows only known effects; check again, since the value becomes a class.
 const effect = EFFECTS.includes(entry.data.effect) ? entry.data.effect : null;
 const previews = !isLanding && (await catalog()).byId.has(entry.id);
+// The compiler writes a tree's directive alone on its line (docs/specs/skill-trees.md).
+const hasTree = !isLanding && /^::skill-tree\{tree="[0-9a-f]{32}"\}$/m.test(entry.body ?? '');
 ---
 
 {isLanding && <Landing part="top" />}
@@ -54,6 +58,13 @@ const previews = !isLanding && (await catalog()).byId.has(entry.id);
 	previews && (
 		<script>
 			import '../scripts/link-previews.js';
+		</script>
+	)
+}
+{
+	hasTree && (
+		<script>
+			import '../scripts/skill-tree.js';
 		</script>
 	)
 }

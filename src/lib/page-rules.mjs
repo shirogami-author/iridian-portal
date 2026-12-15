@@ -8,6 +8,7 @@
 import { z } from 'astro/zod';
 import { FrontmatterError, parsePage } from './frontmatter.mjs';
 import { BASE, INDEX_SLUG, expectedSlug, pageSchema } from './model.mjs';
+import { leafDirectives } from './skill-tree.mjs';
 
 /** Aside types Starlight renders, which the compiler emits. */
 export const ASIDE_TYPES = ['note', 'tip', 'caution', 'danger'];
@@ -164,6 +165,9 @@ function proseIssues(rawProse, slug) {
 		const type = match[2];
 		if (type !== undefined && !ASIDE_TYPES.includes(type)) found.push(issue('structure:directive', type));
 	}
+	// The one leaf directive is a skill tree's, as the compiler writes it,
+	// alone in its paragraph (docs/specs/skill-trees.md).
+	for (const leaf of leafDirectives(rawProse)) if (!leaf.ok) found.push(issue('structure:directive', leaf.hash ? 'skill-tree placement' : 'leaf'));
 	return found;
 }
 
@@ -218,5 +222,10 @@ export function checkCompiledPage(relPath, text) {
 	issues.push(...markerIssues(text));
 	const code = stripCode(body);
 	issues.push(...code.issues, ...proseIssues(code.prose, slug));
+	// A tree belongs on a page of its own, never on a recap or the landing page.
+	const treeHashes = leafDirectives(code.prose).map((l) => l.hash).filter(Boolean);
+	if ((index || data?.category === 'session') && treeHashes.length > 0) issues.push(issue('trees:page'));
+	// Each tree's markup has its own ids, so a page shows a tree once.
+	if (new Set(treeHashes).size < treeHashes.length) issues.push(issue('trees:duplicate'));
 	return { issues, data, body };
 }

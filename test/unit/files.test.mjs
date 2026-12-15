@@ -212,7 +212,7 @@ test('staging refuses a file asset that is not a published file', async () => {
 	} catch (err) {
 		out = String(err.stderr);
 	}
-	assert.match(out, /not a hash-named image or a published file/);
+	assert.match(out, /not a hash-named image, a published file, or a tree/);
 	assert.doesNotMatch(out, /Secret Plans/);
 });
 

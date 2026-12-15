@@ -24,3 +24,7 @@ sleeve is always rolled up, for reasons she calls "practical".
 - Found the [[Sunstone Amulet]] sewn into a dead courier's coat ([[Session 2]]).
 - Talked [[Orla Venn|Captain Venn]] out of throwing the party off her ship
   ([[Session 3]]).
+
+## Skills
+
+Wren's training follows [[The Lantern Path]].

@@ -1,6 +1,9 @@
 # Skill trees
 
-**Status:** Not started. Recorded 2026-12-14.
+**Status:** Built 2026-12-14 (STATUS.md, M7, Update 2026-12-14). Recorded 2026-12-14.
+Where the build differs from this proposal (connections drawn straight,
+per-skill overrides refused, totals counting each skill's value once, as
+the tool does), STATUS's "Where it differs from the spec" and SPEC.md win.
 **Depends on:** nothing.
 **SPEC sections:** §3.2 and §3.5 (a tree is a claim, like an image or a
 file), §5.1 (content format), §5.2 (site, check-site, performance budget),

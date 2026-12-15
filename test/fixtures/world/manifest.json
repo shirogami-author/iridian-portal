@@ -17,6 +17,7 @@
   "The Siege of Harrowgate": { "status": "published", "slug": "history/the-siege-of-harrowgate" },
   "The Tide Mother": { "status": "published", "slug": "people/the-tide-mother" },
   "The Saltglass Compact": { "status": "published", "slug": "lore/the-saltglass-compact" },
+  "The Lantern Path": { "status": "published", "slug": "lore/the-lantern-path" },
   "Minor NPCs": { "status": "published", "slug": "people/minor-acquaintances" },
   "Session 1": { "status": "deterministic", "slug": "sessions/act-1/session-1-salt-and-smoke" },
   "Session 2": { "status": "deterministic", "slug": "sessions/act-1/session-2-a-couriers-coat" },
