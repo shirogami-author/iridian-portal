@@ -33,6 +33,7 @@ and its spec is folded into SPEC.md.
 | Link previews: a card with the target's title, category, description, and portrait on links in page text | [`link-previews.md`](docs/specs/link-previews.md) | Nothing | **Done** 2026-12-11 (M7, Update 2026-12-11) |
 | Page tags: tags beside the category, from the DM's list in the Policy, assigned with evidence | [`page-tags.md`](docs/specs/page-tags.md) | Nothing | Not started |
 | Tag board: a page per tag, and a `/tags/` board filtering every page by tags and category | [`tag-board.md`](docs/specs/tag-board.md) | Page tags | Not started |
+| Skill trees: a hero's skill tree, drawn read-only in a page with its progress and tooltips (recorded 2026-12-14) | [`skill-trees.md`](docs/specs/skill-trees.md) | Nothing | Not started |
 
 ## M1: Live skeleton, hardened
 
