@@ -26,7 +26,9 @@ Features a reader of the portal asked for, recorded on 2026-12-10 after an
 interview with the DM. They aren't milestones: each can be built at any
 time, on its own, from its spec in [`docs/specs/`](docs/specs/README.md).
 When one lands, it gets a dated **Update** section like other work here,
-and its spec is folded into SPEC.md.
+and its spec is folded into SPEC.md. The last four rows came from the DM
+(2026-12-19): secrets for the players to find, chosen from a list of
+pitches.
 
 | Feature | Spec | Depends on | Status |
 | --- | --- | --- | --- |
@@ -34,6 +36,10 @@ and its spec is folded into SPEC.md.
 | Page tags: tags beside the category, from the DM's list in the Policy, assigned with evidence | [`page-tags.md`](docs/specs/page-tags.md) | Nothing | Not started |
 | Tag board: a page per tag, and a `/tags/` board filtering every page by tags and category | [`tag-board.md`](docs/specs/tag-board.md) | Page tags | Not started |
 | Skill trees: a hero's skill tree, drawn read-only in a page with its progress and tooltips (recorded 2026-12-14) | [`skill-trees.md`](docs/specs/skill-trees.md) | Nothing | **Built** 2026-12-14 (M7, Update 2026-12-14); the real tree's page waits on the DM (Carried forward, General) |
+| Effects that spread: links, preview cards, search results, and tab titles of a corrupted page catch its corruption (recorded 2026-12-19) | [`effects-that-spread.md`](docs/specs/effects-that-spread.md) | Nothing | Not started |
+| More page effects: `shifting`, `scorched`, and `waterlogged` (recorded 2026-12-19) | [`more-page-effects.md`](docs/specs/more-page-effects.md) | Nothing | Not started |
+| The archive's voice: the site's interface text in an anonymous archivist's voice, and a console note (recorded 2026-12-19) | [`archive-voice.md`](docs/specs/archive-voice.md) | Nothing | Not started |
+| Hidden records: unlisted pages, secret doors, words of power in the search box, and sealed records (recorded 2026-12-19) | [`hidden-records.md`](docs/specs/hidden-records.md) | Nothing | Not started |
 
 ## M1: Live skeleton, hardened
 
