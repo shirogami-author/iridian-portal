@@ -2291,6 +2291,13 @@ link to it, its preview card, and its browser tab.
   - **Lighthouse** (accessibility only), on the real content: 96 on the
     corrupted page and 100 on the landing page, on desktop and mobile. The
     corrupted page's score was 96 before this too, for small link targets.
+  - **On the live site**, after the deploy (CI and the deploy both passed):
+    `/effects.css` is byte for byte the local build's; the same 68 checks
+    pass in Chromium and WebKit (page text, "Mentioned in", the browse page,
+    the sidebar, search results, and the card; the faint split only, with
+    reduced motion); the tab's title decays and comes back over real tab
+    switches; and Lighthouse gives 96 and 100 again. The phone checks used an
+    emulated phone, not a real one.
 - **Found while building:**
   - Starlight's rules are in a cascade layer, so any unlayered rule beats
     them, whatever their specificity. The first build's `position: relative`
