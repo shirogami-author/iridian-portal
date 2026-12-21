@@ -312,6 +312,50 @@ test('a page with an effect: the wrapper outside the content, blanks marked, tex
 	assert.doesNotMatch(main(await html('')), /portal-effect/);
 });
 
+// Effects that spread (docs/specs/effects-that-spread.md).
+
+test('the effect stylesheet lists the corrupted page in every link form, and nothing else; every page loads it', { skip }, async () => {
+	const css = await readFile(path.join(dist, 'effects.css'), 'utf8');
+	const href = `${BASE}/items/the-harbor-ledger`;
+	assert.deepEqual(new Set([...css.matchAll(/[^\s(,]*\[[^\]]*\]/g)].map((m) => m[0])), new Set([`a[href="${href}/"]`, `a[href="${href}"]`, `a[href^="${href}/#"]`, `a[href^="${href}#"]`, `.portal-preview[data-href="${href}/"]`]));
+	assert.match(css, /animation: portal-link-glitch/);
+	// A search result can be clicked anywhere only while its link isn't positioned.
+	assert.match(css, /#starlight__search \.pagefind-ui__result-link \{\s*position: static;/);
+	// The keyframes and the colours it uses are in the site's own stylesheet.
+	const own = (await walk(path.join(dist, '_astro'))).filter((f) => f.endsWith('.css')).map((f) => readFileSync(f, 'utf8')).join('\n');
+	assert.match(own, /@keyframes portal-link-glitch/);
+	for (const [, name] of css.matchAll(/var\((--[\w-]+)\)/g)) assert.match(own, new RegExp(`:root[^{}]*\\{[^}]*${name}:`), name);
+	const pages = (await walk(dist)).filter((f) => f.endsWith('.html'));
+	for (const file of pages) {
+		const page = await readFile(file, 'utf8');
+		const head = page.slice(0, page.indexOf('</head>'));
+		assert.equal(head.split(`<link rel="stylesheet" href="${BASE}/effects.css"`).length, 2, path.relative(dist, file));
+	}
+	// The links it reaches are there, as it expects them: in the sidebar, page text, "Mentioned in", and the browse page.
+	const link = `href="${href}/"`;
+	const amulet = await html('items/sunstone-amulet');
+	assert.ok(amulet.slice(0, amulet.indexOf('<main')).includes(link), 'sidebar');
+	const [before, mentioned] = main(await html('party/main/wren-ashdown')).split('portal-backlinks"');
+	assert.ok(main(amulet).split('portal-backlinks"')[0].includes(link), 'page text');
+	assert.ok(before && mentioned.includes(link), '"Mentioned in"');
+	assert.ok(main(await html('browse/items')).includes(link), 'browse page');
+});
+
+test('the tab script is a bundled module, only on a page with the corrupted effect; every module script is a file', { skip }, async () => {
+	const decays = [];
+	for (const file of (await walk(dist)).filter((f) => f.endsWith('.html'))) {
+		const page = await readFile(file, 'utf8');
+		// Starlight's own small inline scripts (its theme, its sidebar state)
+		// aren't modules, and none is in <main>.
+		for (const [tag] of page.matchAll(/<script\b[^>]*type="module"[^>]*>/g)) assert.match(tag, new RegExp(`src="${BASE}/_astro/[\\w.-]+\\.js"`));
+		for (const [, src] of main(page).matchAll(/<script\b(?:[^>]*src="([^"]*)")?[^>]*>/g)) {
+			assert.ok(src, `an inline script in ${path.relative(dist, file)}`);
+			if (readFileSync(path.join(dist, src.slice(BASE.length)), 'utf8').includes('visibilitychange')) decays.push(path.relative(dist, file).split(path.sep).join('/'));
+		}
+	}
+	assert.deepEqual(decays, ['items/the-harbor-ledger/index.html']);
+});
+
 // Link previews (docs/specs/link-previews.md).
 
 test('link previews: an index entry for every compiled page but the landing page, with only what the page shows', { skip }, async () => {
@@ -339,13 +383,16 @@ test('link previews: an index entry for every compiled page but the landing page
 });
 
 test('link previews: content pages load the script as a bundled module; the landing, browse, and index pages do not', { skip }, async () => {
-	const previewScript = (page) => [...main(page).matchAll(/<script\b[^>]*>/g)].map((m) => m[0]).filter((tag) => tag.includes('MarkdownContent'));
+	const holds = (tag, needle) => readFileSync(path.join(dist, tag.match(/src="([^"]+)"/)[1].slice(BASE.length)), 'utf8').includes(needle);
+	const previewScript = (page) => [...main(page).matchAll(/<script\b[^>]*>/g)].map((m) => m[0]).filter((tag) => tag.includes('MarkdownContent') && holds(tag, 'link-previews.json'));
 	for (const slug of ['people/captain-orla-venn', 'items/the-harbor-ledger', 'sessions/act-1/session-1-salt-and-smoke']) {
 		const tags = previewScript(await html(slug));
 		assert.equal(tags.length, 1, slug);
 		assert.match(tags[0], new RegExp(`^<script type="module" src="${BASE}/_astro/[\\w.-]+\\.js">$`));
 		const file = path.join(dist, tags[0].match(/src="([^"]+)"/)[1].slice(BASE.length));
 		assert.match(await readFile(file, 'utf8'), /link-previews\.json/);
+		// The card carries its page's address, which the effect stylesheet selects.
+		assert.match(await readFile(file, 'utf8'), /\.dataset\.href\s*=/);
 	}
 	for (const slug of ['', 'browse/people', 'sessions/main']) assert.deepEqual(previewScript(await html(slug)), [], slug || 'landing');
 	assert.doesNotMatch(await readFile(path.join(dist, '404.html'), 'utf8'), /MarkdownContent\.astro_astro_type_script/);

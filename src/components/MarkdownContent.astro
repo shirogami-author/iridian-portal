@@ -11,13 +11,12 @@
 // - on every compiled page except the landing page, the link previews
 //   script (docs/specs/link-previews.md), bundled into `_astro/`. Browse
 //   pages, session indexes, and the 404 page aren't compiled pages, so
-//   they don't load it. Astro bundles the script into its own file only
-//   while it's above Vite's inline limit (4 KB minified); a smaller one
-//   would be inlined, which check-site refuses in <main> and the site test
-//   catches. If it ever shrinks that far, lower Vite's limit
-//   (`vite.build.assetsInlineLimit` in astro.config.mjs).
+//   they don't load it.
 // - on a page that shows a skill tree (docs/specs/skill-trees.md), the
 //   tree's tooltip script, bundled the same way.
+// - on a page with the `corrupted` effect (docs/specs/effects-that-spread.md),
+//   the script that decays its tab's title while the reader is on another
+//   tab, bundled the same way.
 //
 // The extra sections and the wrapper sit outside `.sl-markdown-content`, so
 // check-site's content allowlist still covers exactly the compiled Markdown.
@@ -65,6 +64,14 @@ const hasTree = !isLanding && /^::skill-tree\{tree="[0-9a-f]{32}"\}$/m.test(entr
 	hasTree && (
 		<script>
 			import '../scripts/skill-tree.js';
+		</script>
+	)
+}
+{
+	effect === 'corrupted' && (
+		<script>
+			import { watchTab } from '../scripts/tab-decay.js';
+			watchTab(document, window);
 		</script>
 	)
 }

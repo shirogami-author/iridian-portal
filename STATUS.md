@@ -36,7 +36,7 @@ pitches.
 | Page tags: tags beside the category, from the DM's list in the Policy, assigned with evidence | [`page-tags.md`](docs/specs/page-tags.md) | Nothing | Not started |
 | Tag board: a page per tag, and a `/tags/` board filtering every page by tags and category | [`tag-board.md`](docs/specs/tag-board.md) | Page tags | Not started |
 | Skill trees: a hero's skill tree, drawn read-only in a page with its progress and tooltips (recorded 2026-12-14) | [`skill-trees.md`](docs/specs/skill-trees.md) | Nothing | **Built** 2026-12-14 (M7, Update 2026-12-14); the real tree's page waits on the DM (Carried forward, General) |
-| Effects that spread: links, preview cards, search results, and tab titles of a corrupted page catch its corruption (recorded 2026-12-19) | [`effects-that-spread.md`](docs/specs/effects-that-spread.md) | Nothing | Not started |
+| Effects that spread: links, preview cards, search results, and tab titles of a corrupted page catch its corruption (recorded 2026-12-19) | [`effects-that-spread.md`](docs/specs/effects-that-spread.md) | Nothing | **Done** 2026-12-21 (M7, Update 2026-12-21) |
 | More page effects: `shifting`, `scorched`, and `waterlogged` (recorded 2026-12-19) | [`more-page-effects.md`](docs/specs/more-page-effects.md) | Nothing | Not started |
 | The archive's voice: the site's interface text in an anonymous archivist's voice, and a console note (recorded 2026-12-19) | [`archive-voice.md`](docs/specs/archive-voice.md) | Nothing | Not started |
 | Hidden records: unlisted pages, secret doors, words of power in the search box, and sealed records (recorded 2026-12-19) | [`hidden-records.md`](docs/specs/hidden-records.md) | Nothing | Not started |
@@ -2245,9 +2245,95 @@ public source to check its semantics.
 - **Round 3:** both fixes confirmed; approved. One low note: a pointer from
   the feature spec's status line to these differences, added.
 
+### Update (2026-12-21): effects that spread
+
+The DM asked for effects that reach past their page
+([`docs/specs/effects-that-spread.md`](docs/specs/effects-that-spread.md),
+decisions of 2026-12-19). A page with the `corrupted` effect now marks every
+link to it, its preview card, and its browser tab.
+
+- **The stylesheet.** `src/pages/effects.css.js` builds `/effects.css` from
+  the catalog and the template `src/styles/effect-links.css`. The work is in
+  `src/lib/effect-links.mjs`, which is pure, so it's unit-tested, and
+  check-site uses its list of link forms. `LINK_EFFECTS` in the model names
+  the effects that spread; the build fails if the template lacks a block for
+  one, or has one too many. To add a look (`shifting`, say), add the effect
+  to the list and a block to the template.
+- **The card and the tab.** The preview script sets `data-href` on the card.
+  `src/scripts/tab-decay.js` loads only on a corrupted page.
+- **Small scripts stay files.** `assetsInlineLimit: 0` moved Starlight's own
+  small module scripts, and Astro's image styles, out of the pages and into
+  `_astro/`. The real site has 115 KB of CSS and 122 KB of JavaScript,
+  inside the budgets (150 and 200).
+- **check-site** checks the stylesheet, as the spec asks. It also refuses a
+  backslash (an escape could spell `url(` another way), rules before the
+  first effect's block, a listed page that's missing any link form, and any
+  attribute selector that isn't one of those exact forms.
+- **Checked:**
+  - `npm test`: 248 tests, all passing: new `test/unit/effect-links.test.mjs`
+    (the stylesheet, and the tab's title), and new check-site cases.
+  - `npm run build:fixture && npm run check:site && npm run test:site`: 27
+    tests, two of them new. The real content builds and passes check-site.
+  - **In Chromium and WebKit through Playwright** (in a scratch folder), on
+    the fixture site: 146 checks in each engine, all passing, in both themes,
+    with reduced motion on and off. Page text, "Mentioned in", the browse
+    page, the sidebar (the current page too), search results and
+    sub-results, and the card, by mouse and by tap on a phone; colour,
+    underline, outline, and size the same with the stylesheet on and off,
+    also on hover and focus; other links, other cards, and the skill tree
+    tooltip untouched; no page scroll at 360 px. Then 68 checks in each
+    engine on a build of the real content.
+  - **The tab**, by switching real tabs in headless Chromium: the title
+    decays, differently each time, and comes back exactly. Going to another
+    page and back leaves it whole.
+  - **Flashing** (WCAG 2.3.1): two damaged frames in about a quarter of a
+    second, at most once in 7 seconds.
+  - **Lighthouse** (accessibility only), on the real content: 96 on the
+    corrupted page and 100 on the landing page, on desktop and mobile. The
+    corrupted page's score was 96 before this too, for small link targets.
+- **Found while building:**
+  - Starlight's rules are in a cascade layer, so any unlayered rule beats
+    them, whatever their specificity. The first build's `position: relative`
+    (for the jump) shrank the click area of a search result to its text.
+- **Where it differs from the spec:**
+  - **Links in search results don't jump**, for that reason: their split
+    grows stronger, but they stay unpositioned.
+  - **The split at rest is fainter than the caution aside's** (about 45%
+    colour, not 70%). At full strength it made small text look bold.
+  - **`/effects.css` loads before the theme, not after.** That's where
+    Starlight puts `head` links. Its order doesn't matter: nothing else sets
+    these properties on a link outside a layer.
+  - **"No page has an inline script"** can't hold as written: Starlight's
+    theme and sidebar scripts are inline by design. The site test checks that
+    every module script is a file, and that `<main>` has no inline script.
+  - **Following a link doesn't decay the title.** That hides the page too,
+    and would have left a damaged title in the reader's history.
+  - **The touch card's "Open page" link stays plain.** The card's title
+    right above it carries the look.
+
+#### Review
+
+An independent subagent (Opus) reviewed the change, and checked every link
+on the fixture site in both engines as if every page were corrupted.
+
+- **Round 1:** approved, with no high or medium findings and five low ones.
+  All fixed:
+  - check-site passed a selector that reached other pages' links (`a[href]`,
+    or a bare prefix): only the exact link forms pass now;
+  - no committed test covered the card's `data-href`, and none covered
+    "Mentioned in", though a comment said so;
+  - this section left out the "Open page" link, and SPEC §5.2 still said an
+    effect has no JavaScript.
+- **Round 2:** the fixes confirmed; approved, with no new findings.
+
 ## Proposed spec changes
 
 None pending.
+
+### Folded in after M7 (2026-12-21)
+
+Effects that spread (M7, Update 2026-12-21) went into §5.2 as they were
+built, with a dated note in §2.
 
 ### Folded in after M7 (2026-12-14)
 

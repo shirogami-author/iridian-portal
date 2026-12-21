@@ -17,7 +17,7 @@ its status line here and in the spec says so.
 | [Page tags](page-tags.md) | Tags beside a page's category, from a list the DM keeps in the Portal Policy, assigned only with evidence | Nothing | Not started |
 | [Tag board](tag-board.md) | A page per tag, and a `/tags/` board that filters every page by tags and category | Page tags | Not started |
 | [Skill trees](skill-trees.md) | A hero's skill tree, from the tool's JSON in the vault, drawn read-only in a page with its progress and a tooltip on each skill | Nothing | Built 2026-12-14 |
-| [Effects that spread](effects-that-spread.md) | Links to a corrupted page glitch wherever they appear, and so do its preview card, its search result, and its tab title while the reader is away | Nothing | Not started |
+| [Effects that spread](effects-that-spread.md) | Links to a corrupted page glitch wherever they appear, and so do its preview card, its search result, and its tab title while the reader is away | Nothing | Built 2026-12-21 |
 | [More page effects](more-page-effects.md) | Three new page effects: `shifting` (a name that won't hold still), `scorched`, and `waterlogged` | Nothing | Not started |
 | [The archive's voice](archive-voice.md) | The site's own text (search, labels, the 404 page) in an anonymous archivist's voice, and a note in the browser console | Nothing | Not started |
 | [Hidden records](hidden-records.md) | Unlisted pages, secret doors, words of power typed into the search box, and sealed records that only a word opens | Nothing | Not started |

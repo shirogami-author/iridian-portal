@@ -29,6 +29,12 @@
 //   the page's own, or exactly a paragraph in a list item that links to the
 //   page (a session's summary, on its index); and each thumbnail is a hash-named
 //   image in `_astro/` that exists;
+// - the effect stylesheet (`effects.css`, docs/specs/effects-that-spread.md)
+//   exists; every address in it is a built page that shows the effect its
+//   block is for; every built page with an effect that spreads is in that
+//   effect's block, in every form a link takes, and no other form (a bare
+//   prefix could reach another page's links); it loads nothing; and it
+//   counts toward the CSS budget;
 // - skill trees (docs/specs/skill-trees.md): inside a `figure.portal-tree`,
 //   only the markup src/integrations/skill-trees.mjs writes (its elements,
 //   `portal-tree*` classes, its attributes with well-formed values, ids of
@@ -49,7 +55,8 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { BASE } from '../src/lib/model.mjs';
+import { linkSelectors } from '../src/lib/effect-links.mjs';
+import { BASE, LINK_EFFECTS } from '../src/lib/model.mjs';
 
 const args = process.argv.slice(2);
 const verbose = args.includes('--verbose');
@@ -341,6 +348,11 @@ const linkedItems = new Map(); // page slug → the paragraphs of each list item
 const builtFiles = new Set(); // every file, as `${BASE}/<path>`
 let previewIndex = null; // the index file's text, if there is one
 
+// The effect stylesheet, and the effect each built page shows, to check it against.
+const EFFECTS_FILE = 'effects.css';
+const pageEffects = new Map(); // page slug → its effect, or null
+let effectsCss = null; // the stylesheet's text, if there is one
+
 /** The visible text of an HTML fragment, decoded, with whitespace collapsed. */
 const visibleText = (fragment) => decodeEntities(fragment.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
 
@@ -359,6 +371,11 @@ for (const file of files) {
 	if (posix === PREVIEW_FILE) {
 		if (size > BUDGET.preview) problems.push(['budget: link previews', rel]);
 		previewIndex = await readFile(file, 'utf8');
+		continue;
+	}
+	if (posix === EFFECTS_FILE) {
+		totals.css += size;
+		effectsCss = await readFile(file, 'utf8');
 		continue;
 	}
 	if (posix.startsWith('trees/')) {
@@ -397,6 +414,7 @@ for (const file of files) {
 		const description = html.match(/<meta\s+name="description"\s+content="([^"]*)"/)?.[1];
 		if (description !== undefined) pageDescriptions.set(slug, decodeEntities(description));
 	}
+	if (slug !== null) pageEffects.set(slug, html.match(/<div class="portal-effect portal-effect--([a-z]+)"/)?.[1] ?? null);
 	if (slug !== null) {
 		const badge = html.match(/<ul class="portal-badges"[^>]*>\s*<li class="portal-badge portal-badge--([a-z]+)"[^>]*>([\s\S]*?)<\/li>/);
 		if (badge) pageBadges.set(slug, { tone: badge[1], text: visibleText(badge[2]) });
@@ -451,8 +469,42 @@ function previewProblems(text) {
 	return found;
 }
 
+/** Problems with the effect stylesheet: `[kind, detail]`. */
+function effectLinkProblems(css) {
+	if (css === null) return [['effect links: missing', EFFECTS_FILE]];
+	const found = [];
+	// It loads nothing. A backslash could spell any of these another way, and
+	// nothing in the file needs one.
+	if (/url\s*\(|@import|expression\s*\(|\\/i.test(css)) found.push(['effect links: unsafe', EFFECTS_FILE]);
+	// Each effect's rules follow its comment; there's nothing before the first.
+	const [before, ...parts] = css.split(/\/\*! effect: ([a-z]+) \*\//);
+	if (before.trim() !== '') found.push(['effect links: block', EFFECTS_FILE]);
+	const blocks = new Map();
+	for (let i = 0; i < parts.length; i += 2) {
+		if (!LINK_EFFECTS.includes(parts[i]) || blocks.has(parts[i])) found.push(['effect links: block', parts[i]]);
+		blocks.set(parts[i], parts[i + 1]);
+	}
+	for (const [effect, block] of blocks) {
+		// Every string in the file is the address of a page.
+		const slugs = new Set([...block.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => (m[1] ?? m[2]).replace(/\/?#?$/, '')));
+		for (const href of slugs) {
+			const slug = href.startsWith(`${BASE}/`) ? href.slice(BASE.length + 1) : null;
+			if (slug === null || !pageEffects.has(slug)) found.push(['effect links: unknown page', href]);
+			else if (pageEffects.get(slug) !== effect) found.push(['effect links: page without the effect', href]);
+		}
+		// Every attribute selector is one of the forms for such a page, in full.
+		const known = new Set([...pageEffects].filter(([, e]) => e === effect).flatMap(([slug]) => linkSelectors(slug)).map((selector) => selector.split(' ')[0]));
+		if (![...block.matchAll(/[^\s(,]*\[[^\]]*\]/g)].every(([selector]) => known.has(selector))) found.push(['effect links: selector', effect]);
+	}
+	for (const [slug, effect] of pageEffects) {
+		if (LINK_EFFECTS.includes(effect) && !linkSelectors(slug).every((selector) => blocks.get(effect)?.includes(selector))) found.push(['effect links: page not listed', slug]);
+	}
+	return found;
+}
+
 if (pages === 0) problems.push(['no HTML pages', '.']);
 problems.push(...previewProblems(previewIndex));
+problems.push(...effectLinkProblems(effectsCss));
 for (const href of downloadLinks) if (!downloadFiles.has(href)) problems.push(['broken download link', href]);
 // Skill trees: every icon a page shows exists, every tree folder is shown, and each tree's icons fit its budget.
 const treesShown = new Set();
@@ -479,4 +531,4 @@ if (problems.length > 0) {
 	process.exit(1);
 }
 
-console.log(`check-site: pass (${pages} page(s), all noindex, no sitemap, content clean, link previews checked, within the performance budget)`);
+console.log(`check-site: pass (${pages} page(s), all noindex, no sitemap, content clean, link previews and effect links checked, within the performance budget)`);

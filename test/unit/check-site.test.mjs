@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { effectLinksCss } from '../../src/lib/effect-links.mjs';
 import { root } from '../helpers.mjs';
 
 const page = (main) =>
@@ -12,10 +13,15 @@ const page = (main) =>
 /** Run check-site on one page: the content area's HTML, or `{ html }` for a whole page. */
 const run = (main) => runSite({ 'index.html': typeof main === 'string' ? page(main) : main.html, 'link-previews.json': '{}' });
 
-/** Run check-site on a built site: `{ 'path/in/dist': content }`. */
-async function runSite(files) {
+/**
+ * Run check-site on a built site: `{ 'path/in/dist': content }`. The effect
+ * stylesheet is empty, as on a site with no such page, unless the files give one.
+ */
+async function runSite(given) {
+	const files = { 'effects.css': '', ...given };
 	const dir = await mkdtemp(path.join(tmpdir(), 'check-site-'));
 	for (const [rel, content] of Object.entries(files)) {
+		if (content === null) continue;
 		await mkdir(path.dirname(path.join(dir, rel)), { recursive: true });
 		await writeFile(path.join(dir, rel), content);
 	}
@@ -57,10 +63,8 @@ test('page effects: the wrapper sits outside the content area, and only the reda
 	// The wrapper (src/components/MarkdownContent.astro) and the redaction
 	// marks (src/integrations/redactions.mjs), as the site renders them.
 	const content = '<div class="sl-markdown-content"><p>A <span class="portal-redacted">███</span> name and <del>a struck phrase</del>.</p></div>';
-	const effect = (inner) => ({
-		html: `<!doctype html><html><head><meta name="robots" content="noindex, nofollow"></head><body><main><div class="portal-effect portal-effect--corrupted">${inner}</div></main></body></html>`,
-	});
-	assert.equal(await run(effect(content)), 'pass');
+	const effect = (inner) => `<!doctype html><html><head><meta name="robots" content="noindex, nofollow"></head><body><main><div class="portal-effect portal-effect--corrupted">${inner}</div></main></body></html>`;
+	assert.equal(await runSite({ 'index.html': page('<p>x</p>'), 'items/ledger/index.html': effect(content), 'link-previews.json': '{}', 'effects.css': effectLinksCss('/*! effect: corrupted */ :is(EFFECT-LINKS) {}', [{ slug: 'items/ledger', effect: 'corrupted' }]) }), 'pass');
 	assert.equal(await run('<p>Plain <span class="portal-redacted">█</span>.</p>'), 'pass');
 	assert.equal(await run('<p><del><span class="portal-melt-char">a</span> <span class="portal-melt-char">b</span></del></p>'), 'pass');
 	// The effect's classes, or an inline style, inside the content area fail.
@@ -178,6 +182,59 @@ test('link previews: a bad index fails, by kind, with no slugs in the output', a
 test('link previews: an index over its budget fails', async () => {
 	const big = JSON.stringify(goodIndex).replace('{', `{${' '.repeat(150_001)}`);
 	assert.match(await runSite(site(big)), /FAIL \(.*budget: link previews: 1/);
+});
+
+// The effect stylesheet (docs/specs/effects-that-spread.md): a corrupted
+// ledger, and a plain amulet that links to it.
+const effectPage = (effect) => page('<p>x</p>').replace('<div class="sl-markdown-content">', `<div class="portal-effect portal-effect--${effect}"><div class="sl-markdown-content">`).replace('</main>', '</div></main>');
+const LEDGER = '/iridian-portal/items/ledger/';
+const template = '/*! effect: corrupted */\n:is(EFFECT-LINKS) { text-shadow: 1px 0 red; }';
+const goodCss = effectLinksCss(template, [{ slug: 'items/ledger', effect: 'corrupted' }, { slug: 'items/amulet' }]);
+const effectSite = (css, extra = {}) =>
+	runSite({ 'index.html': page('<p>x</p>'), 'items/ledger/index.html': effectPage('corrupted'), 'items/amulet/index.html': page(`<p><a href="${LEDGER}">x</a></p>`), 'link-previews.json': '{}', 'effects.css': css, ...extra });
+
+test('effect links: a good stylesheet passes', async () => {
+	assert.equal(await effectSite(goodCss), 'pass');
+});
+
+test('effect links: a bad stylesheet fails, by kind, with no slugs in the output', async () => {
+	for (const [css, kind] of [
+		[null, 'effect links: missing'],
+		// A page that isn't built, and one without the effect.
+		[goodCss.replace(':is(', ':is(a[href="/iridian-portal/items/tide-almanac/"], '), 'effect links: unknown page'],
+		[goodCss.replace(':is(', ":is(a[href='https://example.com/'], "), 'effect links: unknown page'],
+		[goodCss.replace(':is(', ':is(a[href="/iridian-portal/items/amulet/#top"], '), 'effect links: unknown page'],
+		[goodCss.replace(':is(', ':is(a[href="/iridian-portal/items/amulet/"], '), 'effect links: page without the effect'],
+		// A selector that isn't a form a link to the page takes: every link, a
+		// prefix that reaches other pages, or an unquoted one.
+		[goodCss.replace(':is(', ':is(a[href], '), 'effect links: selector'],
+		[goodCss.replace(':is(', `:is(a[href^="${LEDGER.slice(0, -1)}"], `), 'effect links: selector'],
+		[goodCss.replace(':is(', ':is(a[href*=amulet], '), 'effect links: selector'],
+		// A corrupted page that's missing, or missing a form.
+		['', 'effect links: page not listed'],
+		[goodCss.replace(`a[href^="${LEDGER}#"], `, ''), 'effect links: page not listed'],
+		// Anything that loads, however it's spelled.
+		[`${goodCss}a { background: url(/iridian-portal/x.png); }`, 'effect links: unsafe'],
+		[`${goodCss}a { background: u\\72l(/iridian-portal/x.png); }`, 'effect links: unsafe'],
+		[`${goodCss}@import "${LEDGER}";`, 'effect links: unsafe'],
+		[`${goodCss}a { width: expression(1); }`, 'effect links: unsafe'],
+		// Rules outside a block, an effect with no link look, and a block twice.
+		[`a { color: red; }\n${goodCss}`, 'effect links: block'],
+		[`${goodCss}/*! effect: scorched */ a { color: red; }`, 'effect links: block'],
+		[`${goodCss}${goodCss}`, 'effect links: block'],
+	]) {
+		const out = await effectSite(css);
+		// A page that shouldn't be listed is also a selector that shouldn't be there.
+		const also = /page without|unknown page/.test(kind) ? ', effect links: selector: 1' : '';
+		assert.match(out, new RegExp(`FAIL \\(${kind}: 1${also}\\)`), `${kind}: ${out}`);
+		assert.doesNotMatch(out, /ledger|amulet|almanac/i, 'no slugs without --verbose');
+	}
+});
+
+test('effect links: the stylesheet counts toward the CSS budget', async () => {
+	const astro = { [`_astro/site.Ab_Cd.css`]: ' '.repeat(149_000) };
+	assert.equal(await effectSite(goodCss, astro), 'pass');
+	assert.match(await effectSite(goodCss + ' '.repeat(1_000), astro), /FAIL \(budget: css: 1\)/);
 });
 
 // Skill trees (docs/specs/skill-trees.md): the markup the plugin writes.

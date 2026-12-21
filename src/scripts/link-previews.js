@@ -16,7 +16,7 @@
 // check-site's rule for scripts in <main> still holds. The card itself, and
 // its placement, are shared with skill tree tooltips (src/scripts/card.js).
 
-import { BASE } from '../lib/model.mjs';
+import { BASE, slugToHref } from '../lib/model.mjs';
 import { el, hideCard, makeCard, place as placeCard, showCard, topBound } from './card.js';
 
 const INDEX_URL = `${BASE}/link-previews.json`;
@@ -148,6 +148,11 @@ function isOpen() {
 /** Fill the card for one link's entry. */
 function fill(link, entry, touch) {
 	const { portrait, title, badge, description, open } = parts;
+	// The page this card is for: a page's effect reaches its card by this
+	// address (docs/specs/effects-that-spread.md).
+	const slug = candidateSlug(link);
+	if (slug) card.dataset.href = slugToHref(slug);
+	else delete card.dataset.href;
 	const thumb = typeof entry.p === 'string' && entry.p.startsWith(`${BASE}/_astro/`) ? entry.p : null;
 	portrait.hidden = !thumb;
 	if (thumb) portrait.src = thumb;

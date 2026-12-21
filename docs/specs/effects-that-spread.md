@@ -1,6 +1,7 @@
 # Effects that spread
 
-**Status:** Not started. Recorded 2026-12-19.
+**Status:** Built 2026-12-21. Recorded 2026-12-19. Where the build differs is in
+[`STATUS.md`](../../STATUS.md) (M7, Update 2026-12-21).
 **Depends on:** nothing. Site code only. [More page effects](more-page-effects.md)
 and [hidden records](hidden-records.md) each add a rule here when they land
 (below).

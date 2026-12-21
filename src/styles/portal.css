@@ -387,14 +387,24 @@
  * search and screen readers read exactly what the page says.
  */
 
+/* The corrupted effect's two tones. On the root, since links to a corrupted
+   page carry them on every page (src/styles/effect-links.css): at rest, as
+   the split below, fainter than the aside's, which makes small text look
+   bold. */
+:root {
+	--portal-corrupt-warm: color-mix(in srgb, var(--portal-glitch-magenta) 70%, transparent);
+	--portal-corrupt-cool: color-mix(in srgb, var(--portal-glitch-cyan) 70%, transparent);
+	--portal-corrupt-split:
+		-1px 0 color-mix(in srgb, var(--portal-corrupt-warm) 65%, transparent),
+		1px 0 color-mix(in srgb, var(--portal-corrupt-cool) 65%, transparent);
+}
+
 /* `corrupted`: the record is decaying. The struck phrases are smeared out
    and pushed back, so the eye skips them, and they melt; the blanks (`█`,
    wrapped by src/integrations/redactions.mjs) glitch, flashing vivid
    colours; the warning aside is damaged; and now and then a paragraph
    softens. Unsettling, not unreadable. */
 .portal-effect--corrupted {
-	--portal-corrupt-warm: color-mix(in srgb, var(--portal-glitch-magenta) 70%, transparent);
-	--portal-corrupt-cool: color-mix(in srgb, var(--portal-glitch-cyan) 70%, transparent);
 	--portal-corrupt-line: color-mix(in srgb, var(--sl-color-white) 7%, transparent);
 }
 
@@ -735,6 +745,30 @@
 	}
 	97% {
 		transform: none;
+	}
+}
+
+/* Links to a corrupted page, and its preview card's title, wherever they are
+   (src/styles/effect-links.css): two damaged frames, then whole again. The
+   colour never changes, so the link stays readable throughout. */
+@keyframes portal-link-glitch {
+	0%,
+	98%,
+	100% {
+		left: 0;
+		text-shadow: var(--portal-corrupt-split);
+	}
+	95% {
+		left: 1px;
+		text-shadow:
+			-2px 0 var(--portal-glitch-magenta),
+			2px 0 var(--portal-glitch-cyan);
+	}
+	96.5% {
+		left: -1px;
+		text-shadow:
+			2px 0 var(--portal-glitch-magenta),
+			-2px 0 var(--portal-glitch-cyan);
 	}
 }
 

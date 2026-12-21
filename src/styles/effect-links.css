@@ -1,0 +1,44 @@
+/*
+ * How a page's effect looks on links to it, anywhere on the site
+ * (docs/specs/effects-that-spread.md). This is a template, not a stylesheet:
+ * src/pages/effects.css.js builds /effects.css from it. Each effect in
+ * LINK_EFFECTS (src/lib/model.mjs) has one block, which runs from its
+ * "effect" comment to the next one, and EFFECT-LINKS stands for the selectors
+ * of every link to a page with that effect. Keyframes are in portal.css.
+ *
+ * A look must leave a link's colour, underline, focus ring, and hover state
+ * alone, and only move under `prefers-reduced-motion: no-preference`.
+ */
+
+/*! effect: corrupted */
+
+/* At rest, a faint two-tone split, like the caution aside's title. */
+:is(EFFECT-LINKS) {
+	text-shadow: var(--portal-corrupt-split);
+}
+
+/* Every 7 to 9 seconds, a stronger split and a one-pixel jump, for a few
+   frames. Overlapping cycles, on the link and on the paragraph or list item
+   around it, keep links out of step. The jump is `left`, since a transform
+   does nothing to an inline link. */
+@media (prefers-reduced-motion: no-preference) {
+	:is(EFFECT-LINKS) {
+		position: relative;
+		animation: portal-link-glitch 7.9s steps(1, end) infinite;
+	}
+	/* A search result's link stretches over the whole result, which works only
+	   while the link itself isn't positioned, so there it splits but doesn't
+	   jump. (Starlight says so too, but in a cascade layer, which loses to the
+	   rule above.) */
+	#starlight__search .pagefind-ui__result-link {
+		position: static;
+	}
+	:is(EFFECT-LINKS):is(:nth-of-type(2n), :is(p, li):nth-of-type(2n) *) {
+		animation-duration: 8.7s;
+		animation-delay: -3.1s;
+	}
+	:is(EFFECT-LINKS):is(:nth-of-type(3n), :is(p, li):nth-of-type(3n) *) {
+		animation-duration: 7.3s;
+		animation-delay: -5.2s;
+	}
+}

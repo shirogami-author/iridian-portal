@@ -7,7 +7,7 @@ import redactions from './src/integrations/redactions.mjs';
 import melt from './src/integrations/melt.mjs';
 import collapsible from './src/integrations/collapsible.mjs';
 import skillTrees from './src/integrations/skill-trees.mjs';
-import { ACTS, BASE, CAMPAIGNS } from './src/lib/model.mjs';
+import { ACTS, BASE, CAMPAIGNS, SITE_TITLE } from './src/lib/model.mjs';
 
 /**
  * Starlight adds `@astrojs/sitemap` unless an integration with that name is
@@ -66,6 +66,9 @@ export default defineConfig({
 	// Images (SPEC §5.6): Astro re-encodes each one as WebP at several widths,
 	// under a hashed name in _astro/, and pages get a srcset.
 	image: { layout: 'constrained', responsiveStyles: true },
+	// Every bundled script stays a file in _astro/, however small: check-site
+	// refuses an inline one in a page's <main> (SPEC §5.2).
+	vite: { build: { assetsInlineLimit: 0 } },
 	integrations: [
 		contentGuard(),
 		// Session citations render as numbered reference marks, with a
@@ -85,12 +88,18 @@ export default defineConfig({
 		skillTrees(),
 		noSitemap,
 		starlight({
-			title: 'The Iridian Portal',
+			title: SITE_TITLE,
 			description: 'What the party knows of Iridia: the player-facing companion to The Dueling Fates.',
 			head: [
 				{
 					tag: 'meta',
 					attrs: { name: 'robots', content: 'noindex, nofollow' },
+				},
+				// A page's effect spreads to every link to it
+				// (docs/specs/effects-that-spread.md; src/pages/effects.css.js).
+				{
+					tag: 'link',
+					attrs: { rel: 'stylesheet', href: `${BASE}/effects.css` },
 				},
 			],
 			sidebar,

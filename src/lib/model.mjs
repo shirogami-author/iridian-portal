@@ -10,6 +10,9 @@
 /** The site's base path. Compiled links are absolute and include it. */
 export const BASE = '/iridian-portal';
 
+/** The site's name. Starlight ends every page's `<title>` with ` | ` and this. */
+export const SITE_TITLE = 'The Iridian Portal';
+
 /** The fixed list of portal categories (SPEC §5.1). */
 export const CATEGORIES = [
 	'hero',
@@ -92,6 +95,13 @@ export const PAGE_FIELDS = [
  * record is decaying. Session pages and the landing page never carry one.
  */
 export const EFFECTS = ['corrupted'];
+
+/**
+ * The effects that spread to links (docs/specs/effects-that-spread.md): every
+ * link to a page that carries one takes on a trace of it, anywhere on the
+ * site. Each has a block in src/styles/effect-links.css.
+ */
+export const LINK_EFFECTS = ['corrupted'];
 
 /** Fields a page source may carry: the page fields minus `lastUpdated`. */
 export const SOURCE_FIELDS = PAGE_FIELDS.filter((f) => f !== 'lastUpdated');
