@@ -41,4 +41,11 @@
 		animation-duration: 7.3s;
 		animation-delay: -5.2s;
 	}
+	/* A preview card is a quick read, so its title doesn't wait a whole cycle:
+	   it starts 6 seconds in, and first glitches about 1.5 seconds after the
+	   card opens (95% of 7.9s, less 6s). The clock restarts with each card,
+	   since a closed one isn't displayed. */
+	.portal-card.portal-preview .portal-preview-title {
+		animation-delay: -6s;
+	}
 }

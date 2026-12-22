@@ -30,6 +30,16 @@ test('the stylesheet lists each page with the effect, in every form a link takes
 	assert.doesNotMatch(still, /animation|position/);
 });
 
+test('a preview card’s title first glitches 1 to 2 seconds after the card opens', () => {
+	const css = effectLinksCss(template, [ledger]);
+	const cycle = Number(css.match(/animation: portal-link-glitch ([\d.]+)s/)[1]);
+	const delay = Number(css.match(/\.portal-card\.portal-preview \.portal-preview-title \{\s*animation-delay: (-[\d.]+)s;/)[1]);
+	const keyframes = readFileSync(path.join(root, 'src', 'styles', 'portal.css'), 'utf8').split('@keyframes portal-link-glitch')[1];
+	const damaged = Number(keyframes.match(/([\d.]+)% \{\s*left: 1px/)[1]) / 100;
+	const first = cycle * damaged + delay;
+	assert.ok(first >= 1 && first <= 2, `${first}s`);
+});
+
 test('the stylesheet is empty when no page has an effect, and a broken template or slug fails the build', () => {
 	assert.equal(effectLinksCss(template, [{ slug: 'items/sunstone-amulet' }]), '');
 	assert.throws(() => effectLinksCss(':is(EFFECT-LINKS) {}', [ledger]), /template/);

@@ -2333,6 +2333,19 @@ on the fixture site in both engines as if every page were corrupted.
     effect has no JavaScript.
 - **Round 2:** the fixes confirmed; approved, with no new findings.
 
+#### The preview card glitches sooner (2026-12-21)
+
+At the DM's request: few readers keep a card open for a whole cycle, so its
+title now first glitches about 1.5 seconds after the card opens, then every
+7.9 seconds as before. It's one rule in the template (a negative
+`animation-delay`); the clock restarts with each card, since a closed one
+isn't displayed. Links are unchanged.
+
+- **Checked:** a new unit test works the time out from the stylesheet and
+  the keyframes (1 to 2 seconds). Timed in Chromium and WebKit: 1.5 seconds
+  on hover, on opening the card again, and on a tap on an emulated phone,
+  with the next glitch 7.9 seconds later; none with reduced motion.
+
 ## Proposed spec changes
 
 None pending.
