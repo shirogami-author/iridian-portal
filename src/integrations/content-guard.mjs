@@ -21,14 +21,25 @@
 // tree directive that isn't alone in its paragraph, any other leaf
 // directive, and a tree on a session page or the landing page.
 //
+// Hidden pages (docs/specs/hidden-records.md): it refuses a staged keys file
+// (src/content/hidden.json) that isn't sound, a page in docs/hidden/ with no
+// entry in it, and an entry whose `sealed` isn't what the page's `access`
+// says. With no keys file, any hidden page is refused. An entry with no page
+// is only counted: that's a page taken down by deleting it from the content
+// repo, which must still deploy. The page rules refuse `access` outside
+// docs/hidden/, a page there without it, and an image, a download, or a tree
+// in a sealed record.
+//
 // The rules are shared with the deterministic checks (src/lib/page-rules.mjs).
 // The guard reports counts only, because the deploy log is public. Set
 // PORTAL_GUARD_VERBOSE=1 locally to list the failing files.
 
-import { readFile, readdir } from 'node:fs/promises';
+import { lstat, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'astro/zod';
+import { NO_KEYS, keysProblems } from '../lib/hidden.mjs';
+import { HIDDEN_FOLDER } from '../lib/model.mjs';
 import { checkCompiledPage, stripCode } from '../lib/page-rules.mjs';
 import { TREE_HASH, TREE_ICON, treeSchema, treesIn } from '../lib/skill-tree.mjs';
 
@@ -143,18 +154,52 @@ export async function guardAssets(assetsDir) {
 }
 
 /**
- * Check a docs directory, the assets folder beside it, the staged
- * downloads (`null`: none, so any download link fails), and the staged
- * trees (`{ data, icons }` folders; `null`: none, so any tree fails).
- * Returns `{ pages, problems: [{ code, file }] }`.
+ * Check the staged keys file. Returns `{ keys, problems }`: `keys` is an empty
+ * file's when there is none, and null when it isn't sound.
  */
-export async function guardContent(docsDir, assetsDir = path.join(path.dirname(docsDir), 'assets'), downloadsDir = null, treesDirs = null) {
+export async function guardKeys(keysFile) {
+	const stat = await lstat(keysFile).catch((err) => {
+		if (err.code === 'ENOENT') return null;
+		throw err;
+	});
+	if (!stat) return { keys: NO_KEYS, problems: [] };
+	const file = path.basename(keysFile);
+	if (stat.isSymbolicLink()) return { keys: null, problems: [{ code: 'structure:symlink', file }] };
+	let data = null;
+	try {
+		data = JSON.parse(await readFile(keysFile, 'utf8'));
+	} catch (err) {
+		if (!(err instanceof SyntaxError)) throw err;
+		// Unreadable: not the file's shape, below.
+	}
+	const problems = keysProblems(data).map((code) => ({ code, file }));
+	return { keys: problems.length === 0 ? data : null, problems };
+}
+
+/**
+ * Check a docs directory, the assets folder beside it, the staged
+ * downloads (`null`: none, so any download link fails), the staged
+ * trees (`{ data, icons }` folders; `null`: none, so any tree fails), and the
+ * hidden pages' keys file beside the docs directory.
+ * Returns `{ pages, unusedKeys, problems: [{ code, file }] }`; `unusedKeys` is
+ * how many key entries have no page.
+ */
+export async function guardContent(
+	docsDir,
+	assetsDir = path.join(path.dirname(docsDir), 'assets'),
+	downloadsDir = null,
+	treesDirs = null,
+	keysFile = path.join(path.dirname(docsDir), 'hidden.json'),
+) {
 	const { images, problems } = await guardAssets(assetsDir);
 	const downloads = await guardDownloads(downloadsDir);
 	problems.push(...downloads.problems);
 	const trees = await guardTrees(treesDirs?.data ?? null, treesDirs?.icons ?? null);
 	problems.push(...trees.problems);
 	const treesUsed = new Set();
+	const { keys, problems: keyProblems } = await guardKeys(keysFile);
+	problems.push(...keyProblems);
+	const keyed = new Map(keys?.pages.map((p) => [p.page, p]));
 	let pages = 0;
 	const walk = async (dir) => {
 		let entries;
@@ -174,8 +219,15 @@ export async function guardContent(docsDir, assetsDir = path.join(path.dirname(d
 			else {
 				pages += 1;
 				const text = await readFile(full, 'utf8');
-				const { issues, body } = checkCompiledPage(rel, text);
+				const { issues, data, body } = checkCompiledPage(rel, text);
 				for (const { code } of issues) problems.push({ code, file: rel });
+				if (keys && rel.startsWith(`${HIDDEN_FOLDER}/`)) {
+					const slug = rel.slice(0, -'.md'.length);
+					const entry = keyed.get(slug);
+					if (!entry) problems.push({ code: 'keys:missing', file: rel });
+					else if (entry.sealed !== (data?.access === 'sealed')) problems.push({ code: 'keys:access', file: rel });
+					keyed.delete(slug);
+				}
 				for (const hash of treesIn(stripCode(body).prose)) {
 					if (!trees.trees.has(hash)) problems.push({ code: 'trees:missing', file: rel });
 					treesUsed.add(hash);
@@ -187,7 +239,7 @@ export async function guardContent(docsDir, assetsDir = path.join(path.dirname(d
 	};
 	await walk(docsDir);
 	for (const hash of trees.trees) if (!treesUsed.has(hash)) problems.push({ code: 'trees:unused', file: `trees/${hash}.json` });
-	return { pages, problems };
+	return { pages, unusedKeys: keyed.size, problems };
 }
 
 /** Summarize problems as `code: count` pairs, with no file names. */
@@ -209,20 +261,21 @@ export default function contentGuard() {
 				const docs = fileURLToPath(new URL('./content/docs/', config.srcDir));
 				const downloads = fileURLToPath(new URL('./downloads/', config.publicDir));
 				const trees = { data: fileURLToPath(new URL('./content/trees/', config.srcDir)), icons: fileURLToPath(new URL('./trees/', config.publicDir)) };
+				const keys = fileURLToPath(new URL('./content/hidden.json', config.srcDir));
 				let result;
 				try {
-					result = await guardContent(docs, undefined, downloads, trees);
+					result = await guardContent(docs, undefined, downloads, trees, keys);
 				} catch (err) {
 					throw new Error(`content guard: file system error (${err?.code ?? 'unknown'})`);
 				}
-				const { pages, problems } = result;
+				const { pages, unusedKeys, problems } = result;
 				if (problems.length > 0) {
 					if (process.env.PORTAL_GUARD_VERBOSE === '1') {
 						for (const { code, file } of problems) logger.error(`${code}: ${file}`);
 					}
 					throw new Error(`content guard: FAIL (${summarize(problems)})`);
 				}
-				logger.info(`content guard: pass (${pages} page(s))`);
+				logger.info(`content guard: pass (${pages} page(s)${unusedKeys > 0 ? `; ${unusedKeys} key entry(s) with no page` : ''})`);
 			},
 		},
 	};

@@ -42,6 +42,9 @@ time and published only as a GitHub Pages deployment.
    - runs a **quiet** `astro build` that logs counts only;
    - verifies that every page carries `noindex, nofollow` and that no sitemap
      exists (`scripts/check-site.mjs`);
+   - seals the sealed records (`scripts/seal.mjs`), then checks the site again
+     as it will be served (`check-site.mjs --sealed`), so no sealed text is
+     uploaded readable;
    - uploads and deploys the result to GitHub Pages.
 
 A push to this repo's `main` also redeploys, and so does running the
@@ -59,7 +62,9 @@ the result under this repo's **Actions** tab.
    `gh run list -R shirogami-author/iridian-portal -w deploy.yml`, then
    `gh run delete <id>` for each one. `upload-pages-artifact` lists every built
    file in its log, so the page's slug stays in those runs until they are
-   deleted or expire. Log retention on this repo is set to 14 days, and the
+   deleted or expire. That includes the addresses of hidden pages (below):
+   the DM accepted that, and anything that must not be read early is sealed.
+   Log retention on this repo is set to 14 days, and the
    Pages artifact itself expires after 1 day.
 3. Never re-run the `deploy` job of a run from before the takedown. It would
    redeploy that run's old artifact, page included. Start a fresh deploy with
@@ -137,7 +142,9 @@ instead.
 npm ci
 npm test                                     # unit tests
 npm run build:fixture                        # build the site from the fixture world
-npm run check:site && npm run test:site      # privacy check and site tests
+npm run check:site && npm run seal           # privacy check, then seal the sealed records
+npm run check:site -- --sealed               # the privacy check on what deploys
+npm run test:site                            # site tests, on the sealed build
 
 npm run stage -- ../iridian-portal-content   # copy docs/ and assets/ into src/content/
 npm run dev                                  # http://localhost:4321/iridian-portal/
@@ -169,6 +176,31 @@ planned).
 The helper refuses to run while a CI sync is running or a sync PR is open,
 and the CI sync shouldn't be dispatched while a session has unpushed
 commits.
+
+## Hidden pages
+
+A page can be published and still take some finding (SPEC §5.2). Three
+rulings on a note, in its `portal` frontmatter or the Portal Policy, make a
+**hidden page**:
+
+| Ruling | What it does |
+| --- | --- |
+| `unlisted` | The page is published at a random address (`/hidden/<token>/`), and nothing on the site lists it: not the sidebar, search, browse pages, "Mentioned in", recent pages, or link previews. |
+| `sealed` | The same, and its text is encrypted in what's deployed. The page shows its title, badges, and description, and a seal. |
+| `word <phrase>` | A **word of power** for the page. Typed into the search box, it leads there. A sealed record needs exactly one, and typed at its seal, it opens it. |
+
+A **secret door** is any link to a hidden page in another page's text. It's
+styled like the text around it, so a reader finds it by pointing, tabbing,
+or tapping.
+
+- Hidden isn't unpublished: a hidden page meets the publication policy like
+  any other. Whoever looks hard enough can find an unlisted page.
+- A `word` ruling never leaves the vault. The sync writes only the keys words
+  derive, to `assets/hidden.json` in the private content repo. The site gets
+  a file of encrypted entries (`/words.json`) that say nothing without a
+  word.
+- The rulings are applied without Claude, and removing one lists the page
+  again at its usual address.
 
 ## The CI sync
 
@@ -259,6 +291,7 @@ result; and token-expiry warnings. Logs print counts only.
 | `- [[Note]]: exclude` | Never publish the note. Takes the page down, without Claude, on the next run. |
 | `- [[Note]]: publish verbatim …` | Publish a `DM Notes/` note as a handout: its text after the header block's `---` line, without the provenance line or callouts. |
 | `- [[Note]]: <ruling>`, `- [[Note]]#Section: <ruling>` | Any other ruling, for the generator: `backstory known as of [[Session 29]]`, `publish`, … |
+| `- [[Note]]: unlisted`, `- [[Note]]: sealed`, `- [[Note]]: word <phrase>` | A hidden page, and its words (see **Hidden pages**). `word` lines are private: they never reach the generator, the state repo, or a report. |
 | `- image <file>: <ruling>` | An image ruling (used from M7). |
 
 **Rulings in a note's frontmatter.** A ruling about one note can live in
@@ -387,10 +420,13 @@ flags when run without them.
   start of every build. It fails the build if a page is MDX, has frontmatter
   outside the portal schema, sits in the wrong folder, or contains a raw
   `[[`, a `[!secret]`, another DM-only marker, raw HTML, or an external link,
-  or if `assets/` holds anything but hash-named images. It logs counts only.
+  or if `assets/` holds anything but hash-named images. It also checks that
+  the hidden pages and their keys file agree. It logs counts only.
 - `scripts/check-site.mjs` checks the built HTML: the noindex tag, no
   sitemap, content limited to what Markdown and Starlight produce, images
-  only from hash-named files with alt text, and the performance budget.
+  only from hash-named files with alt text, and the performance budget. It
+  also makes sure that nothing on the site gives a hidden page away, and,
+  with `--sealed`, that no sealed text is left readable.
 - [`ci.yml`](.github/workflows/ci.yml) runs the unit tests, proves the guard
   fails a bad build, and builds and tests the fixture site. It holds no
   secrets.

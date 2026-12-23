@@ -7,7 +7,7 @@
 
 import { z } from 'astro/zod';
 import { FrontmatterError, parsePage } from './frontmatter.mjs';
-import { BASE, INDEX_SLUG, expectedSlug, pageSchema } from './model.mjs';
+import { BASE, HIDDEN_FOLDER, INDEX_SLUG, expectedSlug, isHiddenSlug, pageSchema } from './model.mjs';
 import { leafDirectives } from './skill-tree.mjs';
 
 /** Aside types Starlight renders, which the compiler emits. */
@@ -213,7 +213,11 @@ export function checkCompiledPage(relPath, text) {
 	if (data) {
 		const result = pageSchema(z, { index }).safeParse(data);
 		if (!result.success) issues.push(...schemaIssues(result.error));
-		else if (!index) {
+		else if (!index && data.access !== undefined) {
+			// A hidden page lives at `hidden/` and its token, and nothing else
+			// does: no category's folder is `hidden/`.
+			if (!isHiddenSlug(slug)) issues.push(issue('schema:slug', `expected ${HIDDEN_FOLDER}/ and a token`));
+		} else if (!index) {
 			const expected = expectedSlug(data);
 			if (expected !== slug) issues.push(issue('schema:slug', `expected ${expected}`));
 		}
@@ -227,5 +231,13 @@ export function checkCompiledPage(relPath, text) {
 	if ((index || data?.category === 'session') && treeHashes.length > 0) issues.push(issue('trees:page'));
 	// Each tree's markup has its own ids, so a page shows a tree once.
 	if (new Set(treeHashes).size < treeHashes.length) issues.push(issue('trees:duplicate'));
+	// An image, a download, or a tree's icons are public files at their own
+	// addresses, so sealing the page wouldn't seal them. This code isn't
+	// revertible: the page is dropped, never kept at an older copy.
+	if (data?.access === 'sealed') {
+		if (/!\[/.test(code.prose)) issues.push(issue('sealed:media', 'image'));
+		if (code.prose.includes(`${BASE}/downloads/`)) issues.push(issue('sealed:media', 'download'));
+		if (treeHashes.length > 0) issues.push(issue('sealed:media', 'skill tree'));
+	}
 	return { issues, data, body };
 }

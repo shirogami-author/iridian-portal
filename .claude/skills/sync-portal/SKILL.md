@@ -121,6 +121,12 @@ category: "ally"
   record that's decaying. The page itself stays plain Markdown (struck
   text, `█` blanks, a warning callout). Never on session pages or the
   landing page.
+- Never write `access`. A note with an `unlisted` or `sealed` ruling gets a
+  hidden page, and the sync sets the field from the ruling. Write the page as
+  you would any other, on the same evidence: hidden isn't unpublished. Two
+  more rules for a `sealed` one: no images, downloads, or skill trees (leave
+  them out and add a held item), and nothing in its `title` or `description`
+  that gives the record away, since both show while it's sealed.
 - Never write `lastUpdated`, `tags`, or any other field.
 
 **Names, everywhere on the page.** Before you write, look up every name you
@@ -143,6 +149,10 @@ whether the name is known.
   - A **bare** link `[[Name]]` prints `Name`, so use it only when `Name` is
     registered for that note, or is a session or index title.
   - Cite sessions with bare links: `([[Session 27]])`.
+  - A link to a hidden page is a **secret door**. Add one only where a ruling
+    on the note you're writing asks for it, with the label it asks for.
+    Anywhere else, write the name of a note ruled `unlisted` or `sealed`
+    (`Portal Policy.md` lists them) as plain text, never as a link.
 - Callouts `> [!note]`, `> [!tip]`, `> [!warning]` are fine, sparingly. No
   other callout types.
 - **Images:** you may keep an image embed (`![[file.png]]`) that the
@@ -190,6 +200,11 @@ Common fixes:
 - `schema:*`: frontmatter: a missing or extra field, a bad category, or the
   wrong region.
 - `structure:*`: a forbidden marker, HTML, a path, or a stray `[[`.
+- `sealed:media`: an image, download, or skill tree on a sealed record. Leave
+  it out.
+
+A `WARN` with `access:unruled` isn't a failure: remove `access` from the
+source, and go on.
 
 Passing this check is necessary, not sufficient: it can't see hidden names
 in body text. A hidden-name check you can't run comes later, and holds any

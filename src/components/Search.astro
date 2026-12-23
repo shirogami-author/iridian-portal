@@ -1,0 +1,12 @@
+---
+// The search box (overrides Starlight's Search): Starlight's own, unchanged,
+// plus the script that listens for words of power
+// (docs/specs/hidden-records.md), bundled into `_astro/`.
+import Default from '@astrojs/starlight/components/Search.astro';
+---
+
+<Default {...Astro.props} />
+<script>
+	import { watchSearch } from '../scripts/words.js';
+	watchSearch(document);
+</script>

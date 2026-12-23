@@ -1,3 +1,7 @@
 - image Coast Overview Map.png: publish
 - file Harbor Ledger.epub: publish
 - tree Lantern Path.json: publish
+- [[The Tide Cellar]]: unlisted
+- [[The Tide Cellar]]: word below the brass lantern
+- [[Orla's Last Letter]]: sealed
+- [[Orla's Last Letter]]: word the tide keeps its own ledger

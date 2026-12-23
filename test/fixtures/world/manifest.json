@@ -18,6 +18,8 @@
   "The Tide Mother": { "status": "published", "slug": "people/the-tide-mother" },
   "The Saltglass Compact": { "status": "published", "slug": "lore/the-saltglass-compact" },
   "The Lantern Path": { "status": "published", "slug": "lore/the-lantern-path" },
+  "The Tide Cellar": { "status": "published", "slug": "hidden/k3v9q2m7x8p4t6wa" },
+  "Orla's Last Letter": { "status": "published", "slug": "hidden/x8f2c5n1r7d3h9qe" },
   "Minor NPCs": { "status": "published", "slug": "people/minor-acquaintances" },
   "Session 1": { "status": "deterministic", "slug": "sessions/act-1/session-1-salt-and-smoke" },
   "Session 2": { "status": "deterministic", "slug": "sessions/act-1/session-2-a-couriers-coat" },

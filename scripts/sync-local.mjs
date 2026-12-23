@@ -16,7 +16,8 @@
 //   and nothing else: the vault, content, and state checkouts are denied
 //   by name as well. `--generator stub` runs without Claude.
 // - The state repo gets the manifest, state, held items, and page sources;
-//   the content repo gets the compiled pages.
+//   the content repo gets the compiled pages, their images and files, and the
+//   hidden pages' keys file (`assets/hidden.json`).
 // - Both are written on a local branch (`sync/local` by default), created
 //   fresh from `main` and committed, never on `main` itself. Review the result
 //   with `git diff main..sync/local`, then merge and push by hand.

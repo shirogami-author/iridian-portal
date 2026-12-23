@@ -10,6 +10,9 @@
 // schema, structure, links, and registry checks: never the hidden-name or
 // real-name checks, which would show the generator hidden names.
 //
+// A source that sets an `access` no ruling gives it gets a warning
+// (`access:unruled`), not a failure: the sync takes it out.
+//
 // It prints the issues for the batch's own pages, which name notes. That
 // output goes to Claude, inside the private run, and nowhere else.
 
@@ -18,21 +21,27 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkSources } from './check.mjs';
 import { readSources } from './compile.mjs';
-import { partySource, slugFor } from './lib/generator.mjs';
+import { accessSource, accessUnruled, partySource, slugFor } from './lib/generator.mjs';
 import { loadRegistry } from './lib/names.mjs';
 
 export async function generatorCheck(scratch) {
 	const json = async (...p) => JSON.parse(await readFile(path.join(scratch, ...p), 'utf8'));
 	// The sync applies the Policy's party rules to every source (hero pages
-	// get their campaign), so the check does too.
+	// get their campaign), and the rulings that hide pages, so the check does too.
 	const party = await json('check', 'party.json').catch(() => ({}));
-	const withParty = ({ note, text }) => ({ note, text: partySource(text, Object.hasOwn(party, note) ? party[note] : undefined) });
-	const published = (await readSources(path.join(scratch, 'check', 'published'))).map(withParty);
+	const access = await json('check', 'access.json').catch(() => ({}));
+	const ruled = (rules, note) => (Object.hasOwn(rules, note) ? rules[note] : undefined);
+	const withRulings = ({ note, text }) => ({ note, text: partySource(accessSource(text, ruled(access, note)), ruled(party, note)) });
+	const published = (await readSources(path.join(scratch, 'check', 'published'))).map(withRulings);
 	// out/ also holds decisions.json: only the Markdown sources are pages.
 	const outDir = path.join(scratch, 'out');
 	const fresh = [];
+	const unruled = [];
 	for (const name of (await readdir(outDir)).sort()) {
-		if (name.endsWith('.md') && !name.startsWith('.')) fresh.push(withParty({ note: name.slice(0, -3), text: await readFile(path.join(outDir, name), 'utf8') }));
+		if (!name.endsWith('.md') || name.startsWith('.')) continue;
+		const source = { note: name.slice(0, -3), text: await readFile(path.join(outDir, name), 'utf8') };
+		if (accessUnruled(source.text, ruled(access, source.note))) unruled.push(source.note);
+		fresh.push(withRulings(source));
 	}
 	const manifest = await json('check', 'manifest.json');
 	const own = new Set(fresh.map((s) => s.note));
@@ -45,8 +54,9 @@ export async function generatorCheck(scratch) {
 		vaultNames: (await json('check', 'vault-names.json')).names,
 		vaultFolders: [],
 		mode: 'generator',
+		access,
 	});
-	return { results: [...results].filter(([note]) => own.has(note)), checked: own.size };
+	return { results: [...results].filter(([note]) => own.has(note)), checked: own.size, unruled };
 }
 
 async function main() {
@@ -56,12 +66,13 @@ async function main() {
 		process.exit(2);
 	}
 	try {
-		const { results, checked } = await generatorCheck(scratch);
+		const { results, checked, unruled } = await generatorCheck(scratch);
 		const failing = results.filter(([, issues]) => issues.length > 0);
 		if (checked === 0) console.log('generator-check: no sources in out/ yet.');
 		for (const [note, issues] of results) {
 			console.log(issues.length === 0 ? `PASS ${note}` : `FAIL ${note}: ${issues.map((i) => (i.detail ? `${i.code} (${i.detail})` : i.code)).join('; ')}`);
 		}
+		for (const note of unruled) console.log(`WARN ${note}: access:unruled (remove \`access\`: only a ruling sets it, and the sync takes this one out)`);
 		console.log(`generator-check: ${checked} page(s), ${failing.length} failing`);
 		if (failing.length > 0) process.exitCode = 1;
 	} catch (err) {

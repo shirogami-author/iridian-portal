@@ -6,9 +6,14 @@
 // public, so nothing here can reveal more than the pages do. It uses
 // `astro:content`, so it lives here rather than in src/lib/ (which the sync
 // scripts share, and which must not depend on Astro beyond `astro/zod`).
+//
+// A hidden page (docs/specs/hidden-records.md) is in none of it. The catalog
+// drops hidden pages before it builds anything, so a view added later can't
+// list one by accident, and a hidden page is never named as mentioning
+// another.
 
 import { getCollection } from 'astro:content';
-import { BASE, CAMPAIGNS, INDEX_SLUG, slugToHref } from '../lib/model.mjs';
+import { BASE, CAMPAIGNS, HIDDEN_FOLDER, INDEX_SLUG, slugToHref } from '../lib/model.mjs';
 
 const SMALL_WORDS = new Set(['a', 'an', 'and', 'at', 'by', 'for', 'in', 'of', 'on', 'or', 'the', 'to']);
 export const collator = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
@@ -107,11 +112,14 @@ export function groupSections(group, entries) {
 	return members.length > 0 ? [{ heading: null, entries: members }] : [];
 }
 
+/** True for a hidden page, by its field or by where it is: either is enough to keep it out. */
+export const isHidden = (entry) => entry.data.access !== undefined || inFolder(entry, HIDDEN_FOLDER);
+
 let cache;
-/** Every compiled page, and the views built from them. Built once per build. */
+/** Every listed page (hidden pages are left out), and the views built from them. Built once per build. */
 export function catalog() {
 	if (import.meta.env.DEV) cache = undefined;
-	cache ??= getCollection('docs').then(build);
+	cache ??= getCollection('docs', (entry) => !isHidden(entry)).then(build);
 	return cache;
 }
 

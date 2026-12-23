@@ -158,7 +158,9 @@ export function buildQueue({ notes, manifest, persisted = {}, pending = {}, dete
  * same raw text as the old one had, and exactly one old note matches it (or,
  * failing that, the same sanitized text, matched the same way). Otherwise
  * it's a removal. Renames keep the page, its slug, and its
- * sources, and leave a `renamed` entry so links to the old title follow.
+ * sources, and leave a `renamed` entry so links to the old title follow. A
+ * title renamed more than once leads straight to the note's last title, so a
+ * new note that takes a title in between doesn't cut the earlier ones off.
  * Removals drop the entry and its sources, so the compiler removes the page.
  *
  * Mutates the bookkeeping passed in. Returns `{ renamed: [[from, to]], removed: [note] }`.
@@ -169,6 +171,16 @@ export function buildQueue({ notes, manifest, persisted = {}, pending = {}, dete
  */
 export function applyRenames({ manifest, notes, previousRaw = {}, published, pending, queue, held }) {
 	const titles = new Set(notes.map((n) => n.title));
+	const isRenamed = (title) => Object.hasOwn(manifest, title) && manifest[title]?.status === 'renamed';
+	for (const from of Object.keys(manifest).filter(isRenamed)) {
+		const seen = new Set([from]);
+		let to = manifest[from].renamed_to;
+		while (isRenamed(to) && !seen.has(to)) {
+			seen.add(to);
+			to = manifest[to].renamed_to;
+		}
+		manifest[from].renamed_to = to;
+	}
 	// A title that was renamed away and is back as a note of its own.
 	for (const title of titles) if (manifest[title]?.status === 'renamed') delete manifest[title];
 

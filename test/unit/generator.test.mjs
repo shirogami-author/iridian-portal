@@ -72,6 +72,45 @@ test('a batch runs locked down: dontAsk, the granted folders, writes to out/ onl
 	assert.match(batchMd, /- \[\[Orla Venn\]\]: known name/);
 	assert.match(batchMd, /Session 03\.md/);
 	assert.doesNotMatch(batchMd, /private reason/);
+	assert.deepEqual(JSON.parse(await readFile(path.join(scratch, 'check', 'access.json'), 'utf8')), {});
+});
+
+test('a hidden page: the rulings reach the check, and the writer is not shown the field', async () => {
+	const s = await setup();
+	process.env.FAKE_CLAUDE = '{}';
+	const page = '---\ntitle: "Orla Venn"\ncategory: "ally"\naccess: "sealed"\n---\n\nOld.\n';
+	const context = () => ({ ...s.context(), published: { 'Orla Venn': page }, access: { 'Orla Venn': 'sealed' } });
+	await claudeGenerator({ work: s.work, sanitizedDir: s.sanitized, context, bin: s.bin }).generate(batch('Orla Venn'));
+	const read = (...p) => readFile(path.join(s.work, 'scratch-gen-1', ...p), 'utf8');
+	assert.deepEqual(JSON.parse(await read('check', 'access.json')), { 'Orla Venn': 'sealed' });
+	assert.equal(await read('previous', 'Orla Venn.md'), page.replace('access: "sealed"\n', ''));
+	assert.equal(await read('check', 'published', 'Orla Venn.md'), page);
+});
+
+test('the generator check applies the rulings that hide pages, and warns about an access they do not give', async () => {
+	const scratch = await temp('access');
+	cleanup.push(scratch);
+	for (const dir of ['check/published', 'out']) await mkdir(path.join(scratch, dir), { recursive: true });
+	const write = (rel, data) => writeFile(path.join(scratch, rel), typeof data === 'string' ? data : JSON.stringify(data));
+	const page = (title, access, body = 'Text.') => `---\ntitle: "${title}"\ncategory: "place"\n${access ? `access: "${access}"\n` : ''}---\n\n${body}\n`;
+	await write('check/manifest.json', { Quay: { status: 'published', slug: 'places/quay' } });
+	await write('check/vault-names.json', { names: [] });
+	await write('check/access.json', { Cellar: 'unlisted', Letter: 'sealed', Quay: 'sealed' });
+	await write('registry.json', { names: [], structural: [] });
+	await write('check/published/Quay.md', page('Quay'));
+	await write('out/Cellar.md', page('The Cellar', 'sealed'));
+	await write('out/Letter.md', page('A Letter', undefined, '![A Letter](../../assets/images/x.png)'));
+	await write('out/Listed.md', page('Listed', 'unlisted', '[[Cellar|below]]'));
+	await write('out/Quay.md', page('Quay', 'sealed'));
+	const { results, unruled } = await generatorCheck(scratch);
+	assert.deepEqual(unruled, ['Cellar', 'Listed']);
+	assert.deepEqual(results.filter(([, issues]) => issues.length > 0).map(([note]) => note), ['Letter']);
+	await rm(path.join(scratch, 'out', 'Letter.md'));
+	const out = execFileSync(process.execPath, [path.join(root, 'scripts', 'generator-check.mjs')], { encoding: 'utf8', env: { ...process.env, PORTAL_GENERATOR_SCRATCH: scratch } });
+	assert.match(out, /PASS Cellar[\s\S]*WARN Cellar: access:unruled[\s\S]*WARN Listed: access:unruled[\s\S]*3 page\(s\), 0 failing/);
+	// A batch folder from before the rulings had their own file still works.
+	await rm(path.join(scratch, 'check', 'access.json'));
+	assert.deepEqual((await generatorCheck(scratch)).unruled, ['Cellar', 'Listed', 'Quay']);
 });
 
 test('the raw vault is denied by name in local mode', async () => {

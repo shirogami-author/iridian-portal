@@ -434,3 +434,35 @@ test('structure: named entities other than the plain ones are refused', () => {
 	assert.deepEqual(codesOf(results, 'Ent'), ['structure:entity', 'structure:entity']);
 	assert.deepEqual(codesOf(results, 'Plain'), []);
 });
+
+// Hidden pages (docs/specs/hidden-records.md).
+test('hidden pages: the fixture world passes with its rulings, and fails without its word', async () => {
+	const { readFile } = await import('node:fs/promises');
+	const path = await import('node:path');
+	const { hiddenRulings } = await import('../../scripts/lib/hidden-pages.mjs');
+	const { parsePolicy } = await import('../../scripts/lib/policy.mjs');
+	const { fixtures } = await import('../helpers.mjs');
+	const world = await loadWorld();
+	const text = await readFile(path.join(fixtures, 'world', 'policy.md'), 'utf8');
+	const rule = (policy) => hiddenRulings(parsePolicy(policy), { resolveTitle: (t) => (Object.hasOwn(world.manifest, t) ? t : null) });
+	const { access, unsealable } = rule(text);
+	const failing = (o) => [...checkSources({ ...world, today, ...o }).results].filter(([, issues]) => issues.length > 0).map(([note, issues]) => [note, issues.map((i) => `${i.code} ${i.detail}`)]);
+	assert.deepEqual(failing({ access, unsealable }), []);
+	const wordless = rule(text.replace(/^.*Letter\]\]: word .*$/m, ''));
+	assert.deepEqual(failing(wordless), [["Orla's Last Letter", ['access:sealed-word 0']]]);
+	// A page that isn't hidden as its ruling says fails, either way round.
+	assert.deepEqual(failing({ access: { ...access, 'The Tide Cellar': 'sealed' }, unsealable }), [['The Tide Cellar', ['access:mismatch ']]]);
+	assert.deepEqual(failing({ access: { ...access, Harrowgate: 'unlisted' }, unsealable }), [['Harrowgate', ['access:mismatch ']]]);
+	assert.deepEqual(failing({ access: { "Orla's Last Letter": 'sealed' } }), [['The Tide Cellar', ['access:mismatch ']]]);
+});
+
+test('hidden pages: a link that shows a sealed record’s heading fails, and none of the hidden-page codes can be reverted', async () => {
+	const { REVERTIBLE } = await import('../../scripts/compile.mjs');
+	const token = 'hidden/k3v9q2m7x8p4t6wa';
+	const letter = (access) => compiled(token, { title: 'A Letter', category: 'item', access }, '## The End\n\nSee [above](#the-end).', 'Letter');
+	const door = ally('people/friend', 'Friend', `[a](/iridian-portal/${token}/#the-end)`);
+	assert.deepEqual(codesOf(check([letter('sealed'), door]), 'people/friend'), ['links:sealed-heading']);
+	assert.deepEqual(codesOf(check([letter('sealed'), door]), 'Letter'), []);
+	assert.deepEqual(codesOf(check([letter('unlisted'), door]), 'people/friend'), []);
+	for (const code of ['access:sealed-word', 'access:mismatch', 'sealed:media', 'links:sealed-heading']) assert.ok(!REVERTIBLE.test(code), code);
+});

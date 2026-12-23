@@ -135,3 +135,26 @@ test("party rules: a campaign's roster of linked notes; the first rule that list
 	assert.ok(isPartyLine('- party prison-break: [[Kestrel Vane]]'));
 	assert.ok(!isPartyLine('- [[Kestrel Vane]]: known name'));
 });
+
+test('hidden-page rulings in a note’s frontmatter read as the Policy’s do, and its words stay in the raw vault', async () => {
+	const { hiddenRulings } = await import('../../scripts/lib/hidden-pages.mjs');
+	const { stateLines } = await import('../../scripts/lib/policy.mjs');
+	const { sanitizeVault } = await import('../../scripts/sanitize.mjs');
+	const { fakeVault } = await import('../helpers.mjs');
+	const note = (portal) => `---\nportal:\n${portal.map((r) => `  - "${r}"\n`).join('')}tags:\n  - item\n---\n\n# Overview\n\nA thing.\n`;
+	const vault = await fakeVault({
+		'DM Notes/Portal Policy.md': '# Portal Policy\n\n- [[Grey Bell]]: word under the harbor stair\n- [[Old Chart]]: known name\n',
+		'Items/Grey Bell.md': note(['unlisted', 'word Grey sails at midnight']),
+		'Items/Old Chart.md': note(['Sealed.', 'word nine bells and a lamp', 'word: the salt remembers us']),
+		'Items/Plain Cup.md': note(['unlistd']),
+	});
+	const policy = parsePolicy(vault.notes.find((n) => n.cls === 'policy').text);
+	const titles = vault.notes.map((n) => n.title);
+	const { access, words, unsealable, warnings } = hiddenRulings(policy, { resolveTitle: (t) => titles.find((x) => x === t) ?? null });
+	assert.deepEqual(access, { 'Grey Bell': 'unlisted', 'Old Chart': 'sealed' });
+	assert.deepEqual([...words], [['Grey Bell', ['undertheharborstair', 'greysailsatmidnight']], ['Old Chart', ['ninebellsandalamp']]]);
+	assert.deepEqual([unsealable, warnings], [{}, [{ code: 'access:form', note: 'Old Chart' }]]);
+	const { notes, corpus } = sanitizeVault(vault);
+	for (const text of [...notes.map((n) => n.text), ...corpus, stateLines(policy).join('\n')]) assert.doesNotMatch(text, /grey sails|harbor stair|nine bells|salt remembers/i);
+	assert.match(notes.find((n) => n.kind === 'policy').text, /- \[\[Grey Bell\]\]: unlisted\n/);
+});

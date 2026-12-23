@@ -33,6 +33,14 @@
 //   pages; optionally run the preflight build; write and push content, then
 //   state; and write `<work>/report.md`.
 //
+// Hidden pages (docs/specs/hidden-records.md): the `unlisted` and `sealed`
+// rulings are applied to the sources in finish, without Claude, as the party
+// rules are, and the hidden pages' keys file (`assets/hidden.json`) is written
+// with the pages. Words of power are read from the raw vault, in finish, for
+// that file alone. They're in no other output: not the run, the state, the
+// report, or a log. The one exception is `<work>/corpus.json`, the text the
+// sanitizer removed: a `DM Notes/` note kept there whole may hold one.
+//
 // Modes: `pr` pushes content to the rolling `sync/pending` branch, for the
 // DM to merge, and state to main; `direct` pushes both to main (refused with
 // the Claude generator until the auditor arrives in M6); `off` writes and
@@ -47,19 +55,20 @@ import { execFileSync } from 'node:child_process';
 import { cp, lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { parsePage } from '../src/lib/frontmatter.mjs';
-import { INDEX_SLUG } from '../src/lib/model.mjs';
+import { INDEX_SLUG, isHiddenSlug } from '../src/lib/model.mjs';
 import { checkPages, countIssues } from './check.mjs';
 import { COMPILED_STATUSES, REVERTIBLE, compileSources, readCompiled, todayUtc, writeContent } from './compile.mjs';
 import { AUDITOR_MINUTES, Meter, TIME_CAP_MINUTES, estimate, parseBudget, planBudget, recordUsage } from './lib/budget.mjs';
 import { ClaudeError, SIMULATE, UsageLimitError, authSpike, stubAuditor, stubGenerator } from './lib/claude.mjs';
-import { MAX_ATTEMPTS, claudeGenerator, handoutSource, partySource, slugFor, withHandouts } from './lib/generator.mjs';
+import { MAX_ATTEMPTS, accessSource, claudeGenerator, handoutSource, partySource, slugFor, withHandouts } from './lib/generator.mjs';
 import { commitAll, deleteRemoteBranch, deletedBySync, forcePushBranch, git, hasRef, head, isAncestor, isRepo, pagesAt, push, slugsAt, treeOf } from './lib/git.mjs';
+import { KEYS_FILE, buildKeys, hiddenCounts, hiddenLine, hiddenRulings, parseKeys, readKeys, writeKeys } from './lib/hidden-pages.mjs';
 import { buildImageIndex, embedsIn, imageResolver, mediaHash, notesEmbeddingRuledTrees, writeAssets, writeFileAssets, writeTreeAssets } from './lib/images.mjs';
 import { backstorySeed, hygieneList, hygieneMarkdown, hygieneScan } from './lib/hygiene.mjs';
 import { loadRegistry } from './lib/names.mjs';
-import { isPartyLine, parsePolicy, rulingsFor } from './lib/policy.mjs';
+import { isAccessLine, isPartyLine, parsePolicy, rulingsFor, stateLines } from './lib/policy.mjs';
 import { applyRenames, batchItems, buildQueue, findHandDeletions, isEligible, linkTargets, parseRequeue, policyChanges } from './lib/queue.mjs';
 import { REPORT_COMMENT_FILE, REPORT_TRAILER, expiryWarning, markAwaitingPolicy, renderReport, reportCommentUrl } from './lib/report.mjs';
 import { PENDING_PATHS, RUN_HISTORY, loadStateRepo, writePending, writeStateRepo } from './lib/state.mjs';
@@ -75,11 +84,13 @@ export const GENERATORS = ['claude', 'stub'];
 export const RUN_VERSION = 2;
 /** PR mode's rolling content branch (SPEC §5.12). */
 export const PR_BRANCH = 'sync/pending';
-/** What the sync writes in the content repo: compiled pages and their images. */
+/** What the sync writes in the content repo: compiled pages, their images, and the hidden pages' keys file. */
 export const CONTENT_DIRS = ['docs', 'assets'];
 
 /** A hash of the published sources ({ note: text }), to notice hand edits between runs. */
 export const sourcesHash = (published) => sha256(Object.keys(published).sort().map((note) => `${note}\u0000${published[note]}`).join('\u0001'));
+
+const policyHashOf = (policy) => sha256(policy.lines.join('\n'));
 
 /** A sync failure. `code` is safe to print. */
 export class SyncError extends Error {
@@ -104,6 +115,58 @@ export { partySource, slugFor };
 function withoutDmNames(built, vault, handouts) {
 	const { registry } = finalizeRegistry({ registry: built, vault, handouts });
 	return { ...built, names: registry.names };
+}
+
+/**
+ * Finds the note a hidden-page ruling names. A ruling written before the note
+ * was renamed still counts: without this, renaming the note alone would put a
+ * sealed page in the open. Only the `renamed` entries are read, never the
+ * note's own, which may be missing: lifting an `exclude` deletes it.
+ */
+function hiddenTarget(titles, manifest) {
+	const byLower = new Map(titles.map((t) => [t.toLowerCase(), t]));
+	const renamedTo = new Map(Object.entries(manifest).filter(([, e]) => e?.status === 'renamed').map(([from, e]) => [from.toLowerCase(), String(e.renamed_to ?? '').toLowerCase()]));
+	return (target) => {
+		const seen = new Set();
+		for (let key = String(target).toLowerCase(); key !== undefined && !seen.has(key); key = renamedTo.get(key)) {
+			if (byLower.has(key)) return byLower.get(key);
+			seen.add(key);
+		}
+		return null;
+	};
+}
+
+/** What the run keeps of `hiddenRulings`: how many words each hidden note has, never the words. */
+const hiddenPlan = ({ access, unsealable, words }) => ({ access, unsealable, words: Object.fromEntries(Object.keys(access).map((note) => [note, words.get(note)?.length ?? 0])) });
+
+/**
+ * The rulings to apply in finish: the raw vault's, read again for their words.
+ * With the same Policy they must come to what prepare planned, so anything else
+ * is a fault, and the run stops before it writes. In local mode the DM may edit
+ * the vault while the run is under way: then no note gets less than was
+ * planned for it, and the next run settles it.
+ *
+ * @returns {{ hidden: object, words: Map<string, string[]> }} `hidden` for the
+ *   run, and the words, for `buildKeys` alone
+ */
+function rulingsAgain(run, policy) {
+	const hideable = new Set(run.hideable);
+	const rulings = hiddenRulings(policy, {
+		resolveTitle: hiddenTarget(Object.keys(run.noteInfo), run.manifest),
+		excluded: new Set(run.excludedByPolicy),
+		cannotHide: (note) => !hideable.has(note),
+	});
+	const { warnings: _, ...planned } = run.hidden;
+	if (policyHashOf(policy) === run.hashes.policy && !isDeepStrictEqual(hiddenPlan(rulings), planned)) throw new SyncError('hidden-rulings-differ');
+	for (const [note, access] of Object.entries(planned.access)) {
+		const now = Object.hasOwn(rulings.access, note) ? rulings.access[note] : undefined;
+		if (now === access || now === 'sealed') continue;
+		rulings.access[note] = access;
+		rulings.warnings.push({ code: 'access:changed', note });
+		const count = rulings.words.get(note)?.length ?? 0;
+		if (access === 'sealed' && count !== 1) rulings.unsealable[note] = count;
+	}
+	return { hidden: { ...hiddenPlan(rulings), warnings: rulings.warnings }, words: rulings.words };
 }
 
 const writeJson = (file, value) => writeFile(file, `${JSON.stringify(value, null, 2)}\n`);
@@ -154,9 +217,11 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 	const sanitizedHash = sha256(notes.map((n) => `${n.title}\u0000${n.hash}`).join('\n'));
 	const policyRaw = vault.notes.find((n) => n.cls === 'policy');
 	const policy = parsePolicy(policyRaw ? policyRaw.text : '');
-	const policyHash = sha256(policy.lines.join('\n'));
-	// Real names stay out of the state; everything else is diffed run to run.
-	const policyLines = policy.lines.filter((_, i) => policy.types[i] !== 'real-names');
+	const policyHash = policyHashOf(policy);
+	// Real names and words of power stay out of the state; everything else is
+	// diffed run to run. `policyHash` covers every line, so a changed word
+	// alone still opens the gate.
+	const policyLines = stateLines(policy);
 	// The generator's copy of the Policy, as the sanitized view carries it.
 	const sanitizedPolicy = parsePolicy(notes.find((n) => n.data.kind === 'policy')?.body ?? '');
 
@@ -167,6 +232,11 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 	// Renamed and removed notes, then pages deleted from content main by hand.
 	const { renamed, removed } = applyRenames({ manifest, notes, previousRaw: state.raw_hashes, published, pending, queue: persisted, held });
 	const hashOf = new Map(notes.map((n) => [n.title, n]));
+	// A page generated but not yet audited, whose note was renamed or removed
+	// before it had a manifest entry: the rulings name the new title, so the old
+	// source would go out without them. The note, if it's still there, is new.
+	for (const note of Object.keys(pending)) if (!hashOf.has(note)) delete pending[note];
+	held.splice(0, held.length, ...held.filter((h) => hashOf.has(h.note)));
 	// Pages deleted by hand since the last run's content commit. On a first
 	// run there is nothing to compare with. If that commit is gone (content
 	// main was force-pushed), every missing page counts, to fail closed.
@@ -206,9 +276,13 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 	// page and never reaches the generator; when its ruling goes, it's
 	// decided again from scratch.
 	// Party rules are applied to the sources without Claude (`partySource`),
-	// so they re-queue nothing.
-	const notParty = (line) => !isPartyLine(line);
-	const policyDiff = policyChanges((state.policy_lines ?? []).filter(notParty), policyLines.filter(notParty));
+	// so they re-queue nothing. Nor do the rulings that hide pages
+	// (`accessSource`), or a line that turned private because one was added.
+	// (When the page is listed again, such a line is new to the generator, so
+	// it does re-queue its note.)
+	const wordLines = new Set(policy.lines.filter((_, i) => policy.types[i] === 'word'));
+	const forClaude = (line) => !isPartyLine(line) && !isAccessLine(line) && !wordLines.has(line);
+	const policyDiff = policyChanges((state.policy_lines ?? []).filter(forClaude), policyLines.filter(forClaude));
 	const policyNotes = new Set([...policyDiff.targets].map(resolveTitle).filter(Boolean));
 	// A changed `known-folder` rule re-queues the notes in the folder.
 	const inFolder = (folder) => {
@@ -234,6 +308,14 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 	if (unlisted.length > 0) prepWarnings.push(`The Portal Policy's party rules name ${unlisted.length} note(s) that aren't in the vault (a typo, or a DM note?): ${unlisted.map((p) => `[[${p.target}]]`).join(', ')}.`);
 	// The landing page always exists (SPEC §5.12): a ruling can't exclude it.
 	if (excluded.delete(HOME)) prepWarnings.push('The Portal Policy excludes the landing page, which always exists; the ruling was ignored.');
+	// The pages the DM's rulings hide. The words stay here: finish reads them
+	// again from the raw vault. Only ordinary pages can be hidden, so a ruling
+	// on any other is ignored, with a warning.
+	const cannotHide = (title) => {
+		const note = hashOf.get(title);
+		return title === HOME || note.data.kind === 'session' || !isEligible(note, new Set()) || Object.hasOwn(party, title);
+	};
+	const rulings = hiddenRulings(policy, { resolveTitle: hiddenTarget(notes.map((n) => n.title), manifest), excluded, cannotHide });
 	for (const [note, entry] of Object.entries(manifest)) {
 		if (entry?.policy_excluded && !excluded.has(note)) delete manifest[note];
 	}
@@ -360,6 +442,8 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
 		handoutSources,
 		handouts: Object.keys(handoutSources),
 		party,
+		hidden: { ...hiddenPlan(rulings), warnings: rulings.warnings },
+		hideable: notes.map((n) => n.title).filter((title) => !cannotHide(title)),
 		sanitizedNames: notes.flatMap((n) => [...new Set([n.title, ...stringList(n.data.aliases)])].map((name) => ({ name, note: n.title }))),
 		noteInfo: Object.fromEntries(notes.map((n) => [n.title, { hash: n.hash, rawHash: n.rawHash }])),
 		// `DM Notes/` names are dropped here as well as at finalize, so the
@@ -393,8 +477,9 @@ export async function prepare({ raw, state: stateDir, content, work, sanitized: 
  * The DM's question for a page the checks held, with a proposed ruling
  * where one would settle it (SPEC §5.11: held items with usable questions).
  * Issue details reach only the private report; real names never have one.
+ * `update`: this is a new version of a page whose last one stays up.
  */
-export function checkQuestion(note, issues, outcome) {
+export function checkQuestion(note, issues, outcome, { update = false } = {}) {
 	const dmNames = new Set(issues.filter((i) => i.code === 'names:hidden' && i.dm).map((i) => i.detail));
 	const hidden = [...new Map(issues.filter((i) => i.code === 'names:hidden' && i.detail && !dmNames.has(i.detail)).map((i) => [i.detail, i.note ?? null])).entries()];
 	const parts = [];
@@ -418,7 +503,16 @@ export function checkQuestion(note, issues, outcome) {
 	if (treeText.length > 0) parts.push(`Its skill tree has text the portal won't show (a link, a URL, markup, or a DM-only marker) in ${treeText.map((i) => `“${i.skill}” (${i.detail})`).join(', ')}.`);
 	const titles = issues.filter((i) => i.code === 'registry:title' || i.code === 'registry:alias').map((i) => `“${i.detail}”`);
 	if (titles.length > 0) parts.push(`Its title or aliases (${titles.join(', ')}) aren't names the party knows for this note.`);
-	const other = [...new Set(issues.map((i) => i.code).filter((c) => !/^names:|^registry:(?:title|alias)$|^trees:(?:hidden-name|real-name|text)$/.test(c)))];
+	// Hidden pages (docs/specs/hidden-records.md). Never quote a word: this
+	// text goes in the state and the report.
+	const wordCount = issues.find((i) => i.code === 'access:sealed-word')?.detail;
+	if (wordCount === '0') parts.push(`It's a sealed record, so it needs one word of power, and it has none that works. Add a ruling for [[${note}]] that says “word”, then a phrase of three or four words. A word that's too short, too long, or already another note's doesn't count.`);
+	else if (wordCount !== undefined) parts.push(`It's a sealed record, so it needs exactly one word of power, and it has ${wordCount}. Remove all but one of its “word” rulings.`);
+	const sealedMedia = [...new Set(issues.filter((i) => i.code === 'sealed:media').map((i) => i.detail))];
+	if (sealedMedia.length > 0) parts.push(`It's a sealed record, and it shows ${sealedMedia.map((m) => (/^[aeiou]/.test(m) ? `an ${m}` : `a ${m}`)).join(' and ')}. That's a public file of its own, so sealing the page wouldn't hide it. Take it out of [[${note}]], or change its “sealed” ruling to “unlisted”.${update ? ` Its last good version stays up until then. Changing the ruling won't bring this update in by itself: also change the note, or add any other ruling that names it.` : ''}`);
+	if (issues.some((i) => i.code === 'links:sealed-heading')) parts.push('Its last version links to a heading inside a record that is now sealed, so it can’t be kept. Fix its other problems and it comes back.');
+	if (issues.some((i) => i.code === 'access:mismatch')) parts.push('It isn’t hidden the way its ruling says. That’s a fault in the sync, not in the note, and the page stays down until it’s fixed.');
+	const other = [...new Set(issues.map((i) => i.code).filter((c) => !/^names:|^registry:(?:title|alias)$|^trees:(?:hidden-name|real-name|text)$|^access:|^sealed:|^links:sealed-heading$/.test(c)))];
 	if (other.length > 0) parts.push(`Other check failures: ${other.join(', ')}.`);
 	return { question: `The page failed the deterministic checks and ${outcome}. ${parts.join(' ')}`.trim(), proposed_ruling: proposed };
 }
@@ -520,6 +614,7 @@ export function generatorFor(run, { work, bin, deny = [] } = {}) {
 				rulings: new Map(Object.entries(run.rulings ?? {})),
 				links: new Map(Object.entries(run.linkNotes ?? {})),
 				party: run.party ?? {},
+				access: run.hidden?.access ?? {},
 			}),
 		});
 		if (run.simulate === 'usage-limit-generator') {
@@ -595,7 +690,7 @@ export async function generate(run, { generator, work, bin, deny, persist = asyn
  * anything else, or a reverted page that fails again, is dropped and stops
  * being a link target.
  */
-export function compileAndCheck({ published, manifest, registry, previous, today, vaultNames, vaultFolders, hidden, realNames, noteTitles = [], datesFrom = new Map(), images = null, noteEmbeds = null }) {
+export function compileAndCheck({ published, manifest, registry, previous, today, vaultNames, vaultFolders, hidden, realNames, noteTitles = [], datesFrom = new Map(), images = null, noteEmbeds = null, access = null, unsealable = null }) {
 	const exclude = new Set();
 	const drop = new Set();
 	const heldIssues = new Map();
@@ -604,10 +699,10 @@ export function compileAndCheck({ published, manifest, registry, previous, today
 	for (let round = 0; round < 50; round += 1) {
 		const view = { ...manifest };
 		for (const note of drop) view[note] = { ...view[note], status: 'held' };
-		const compiled = compileSources({ sources: sources.filter((s) => !drop.has(s.note)), manifest: view, registry, previous, today, exclude, noteTitles, datesFrom, images, noteEmbeds });
+		const compiled = compileSources({ sources: sources.filter((s) => !drop.has(s.note)), manifest: view, registry, previous, today, exclude, noteTitles, datesFrom, images, noteEmbeds, access });
 		for (const failure of compiled.failures) heldIssues.set(failure.note, failure.issues);
 		warnings = new Map();
-		const results = checkPages({ pages: compiled.pages, manifest: view, registry, vaultNames, vaultFolders, mode: 'full', hidden, realNames, warnings, images });
+		const results = checkPages({ pages: compiled.pages, manifest: view, registry, vaultNames, vaultFolders, mode: 'full', hidden, realNames, warnings, images, access, unsealable });
 		let changed = false;
 		for (const page of compiled.pages) {
 			const issues = results.get(page.note);
@@ -642,15 +737,50 @@ export function applyParty(run) {
 	for (const [note, p] of Object.entries(run.pending)) p.text = partySource(p.text, Object.hasOwn(party, note) ? party[note] : undefined);
 }
 
-/** Run the private preflight build on a content tree. Output goes to a log file. */
-export function preflightBuild({ portal = portalRoot, content }) {
-	const steps = [
+/**
+ * Apply the `unlisted` and `sealed` rulings to every published and pending
+ * source, and move a published page that's hidden, or listed again, to its new
+ * address. A hidden page's token is made here once and kept in its manifest
+ * entry until the page is listed (docs/specs/hidden-records.md).
+ */
+export function applyAccess(run) {
+	const access = run.hidden?.access ?? {};
+	const ruled = (note) => (Object.hasOwn(access, note) ? access[note] : undefined);
+	for (const [note, text] of Object.entries(run.published)) {
+		const next = accessSource(text, ruled(note));
+		run.published[note] = next;
+		const entry = run.manifest[note];
+		if (entry?.status !== 'published') continue;
+		// The slug is looked at even when the source already had the field: a
+		// source edited by hand in the state repo may not have moved.
+		if (next !== text || isHiddenSlug(entry.slug) !== (ruled(note) !== undefined)) entry.slug = slugFor(note, next, entry) ?? entry.slug;
+	}
+	for (const [note, p] of Object.entries(run.pending)) p.text = accessSource(p.text, ruled(note));
+}
+
+/**
+ * Problems that a hidden-page ruling can settle. Those rulings re-queue
+ * nothing, so a page isn't thrown away for them when none is up: it's recorded,
+ * and the final check keeps it down, with its question, until the ruling
+ * changes. When a good version is up, the new one is held, as for any problem.
+ */
+const SETTLED_BY_RULING = new Set(['access:sealed-word', 'sealed:media']);
+
+/** The preflight's steps: stage, build, check, seal, and check again, as the deploy does. */
+export function preflightSteps({ portal = portalRoot, content }) {
+	return [
 		['stage', process.execPath, [path.join(portal, 'scripts', 'stage-content.mjs'), content]],
 		['build', process.execPath, [path.join(portal, 'node_modules', 'astro', 'bin', 'astro.mjs'), 'build', '--silent']],
 		['check-site', process.execPath, [path.join(portal, 'scripts', 'check-site.mjs'), 'dist']],
+		['seal', process.execPath, [path.join(portal, 'scripts', 'seal.mjs'), 'dist']],
+		['check-site --sealed', process.execPath, [path.join(portal, 'scripts', 'check-site.mjs'), 'dist', '--sealed']],
 	];
+}
+
+/** Run the private preflight build on a content tree. Output goes to a log file. */
+export function preflightBuild({ portal = portalRoot, content }) {
 	const output = [];
-	for (const [name, bin, args] of steps) {
+	for (const [name, bin, args] of preflightSteps({ portal, content })) {
 		try {
 			output.push(execFileSync(bin, args, { cwd: portal, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, ASTRO_TELEMETRY_DISABLED: '1' } }));
 		} catch (err) {
@@ -688,12 +818,22 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 	// PR mode: pages already waiting in the open PR keep their dates there.
 	const datesFrom = run.mode === 'pr' && isRepo(content) && hasRef(content, `refs/remotes/origin/${PR_BRANCH}`) ? pagesAt(content, `refs/remotes/origin/${PR_BRANCH}`) : new Map();
 	const noteTitles = Object.keys(run.noteInfo);
+	// Which pages are hidden, and their words, from the raw vault again. The
+	// words go to `buildKeys` below, and nowhere else.
+	const { hidden, words } = rulingsAgain(run, mediaPolicy);
+	run.hidden = hidden;
+	const { access, unsealable } = hidden;
+	const wasHidden = Object.keys(run.manifest).filter((note) => isHiddenSlug(run.manifest[note]?.slug));
+	applyAccess(run);
 	applyParty(run);
-	const common = { registry, previous, today: run.date, vaultNames: done.vaultEntries, vaultFolders: done.vaultFolders, hidden: done.hidden, realNames: done.realNames, noteTitles, images, noteEmbeds };
+	const common = { registry, previous, today: run.date, vaultNames: done.vaultEntries, vaultFolders: done.vaultFolders, hidden: done.hidden, realNames: done.realNames, noteTitles, images, noteEmbeds, access, unsealable };
 
 	// 6–7 for pending sources: a pending page that fails the checks is held,
 	// and never reaches the auditor.
 	const pendingNotes = Object.keys(run.pending);
+	// The address each was checked at: a new hidden page's is random, so it's
+	// made once here and recorded below.
+	const pendingSlugs = new Map();
 	if (pendingNotes.length > 0) {
 		const view = { ...run.manifest };
 		const candidates = { ...run.published };
@@ -703,16 +843,24 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 				hold(run, note, 'generator', { question: 'The generated page has no valid category or title, so it has no slug.', codes: ['schema:slug'] });
 				continue;
 			}
+			pendingSlugs.set(note, slug);
 			view[note] = { ...(view[note] ?? {}), status: 'published', slug };
 			candidates[note] = run.pending[note].text;
 		}
 		const sources = Object.entries(candidates).map(([note, text]) => ({ note, text }));
-		const compiled = compileSources({ sources, manifest: view, registry, previous, today: run.date, noteTitles, images, noteEmbeds });
-		const results = checkPages({ pages: compiled.pages, manifest: view, registry, vaultNames: done.vaultEntries, vaultFolders: done.vaultFolders, mode: 'full', hidden: done.hidden, realNames: done.realNames, images });
+		const compiled = compileSources({ sources, manifest: view, registry, previous, today: run.date, noteTitles, images, noteEmbeds, access });
+		const results = checkPages({ pages: compiled.pages, manifest: view, registry, vaultNames: done.vaultEntries, vaultFolders: done.vaultFolders, mode: 'full', hidden: done.hidden, realNames: done.realNames, images, access, unsealable });
 		for (const failure of compiled.failures) results.set(failure.note, [...(results.get(failure.note) ?? []), ...failure.issues]);
+		let up = null;
+		const isUp = (note) => {
+			up ??= new Set(compileAndCheck({ published: run.published, manifest: run.manifest, ...common }).pages.map((p) => p.note));
+			return up.has(note);
+		};
 		for (const note of Object.keys(run.pending)) {
 			const issues = results.get(note) ?? [];
-			if (issues.length > 0) hold(run, note, 'generator', { ...checkQuestion(note, issues, 'was not published'), codes: [...new Set(issues.map((i) => i.code))] });
+			if (issues.length === 0) continue;
+			const update = isUp(note);
+			if (update || issues.some((i) => !SETTLED_BY_RULING.has(i.code))) hold(run, note, 'generator', { ...checkQuestion(note, issues, 'was not published', { update }), codes: [...new Set(issues.map((i) => i.code))] });
 		}
 	}
 
@@ -755,7 +903,7 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 						sanitized_hash: p.sanitized_hash,
 						raw_hash: p.raw_hash,
 						status: 'published',
-						slug: slugFor(verdict.note, p.text, entry),
+						slug: pendingSlugs.get(verdict.note),
 						...(run.vaultSha ? { decided_at: run.vaultSha } : {}),
 						...(entry?.reason || p.reason ? { reason: entry?.reason || p.reason } : {}),
 					};
@@ -770,6 +918,13 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 	}
 	run.usage.auditor = meter.spent;
 	run.usageMeter = { ...run.usageMeter, auditor: { items: meter.items, spent: meter.spent, measured: meter.measured } };
+
+	// A page no ruling hides any more has moved to a listed address. The DM is
+	// told, in case the ruling was mistyped or now names another note.
+	for (const note of wasHidden) {
+		const { slug } = run.manifest[note];
+		if (slug && !isHiddenSlug(slug)) run.hidden.warnings.push({ code: 'access:listed-again', note });
+	}
 
 	// 6–7. Compile every published source and check it.
 	const final = compileAndCheck({ published: run.published, manifest: run.manifest, ...common, datesFrom });
@@ -791,6 +946,16 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 	const changedNotes = new Set(final.pages.filter((p) => run.content.added.includes(p.slug) || run.content.updated.includes(p.slug)).map((p) => p.note));
 	run.checkWarnings = [...final.warnings].filter(([note, list]) => changedNotes.has(note) && list.length > 0).map(([note, list]) => ({ note, warnings: list })).sort((a, b) => (a.note < b.note ? -1 : 1));
 
+	// The hidden pages' keys file. Its salt is content main's. In PR mode main
+	// may have no file yet, and then the open PR's salt is used: a new one every
+	// night would change every key in the PR. Made before anything is written, so a
+	// failure here leaves the content as it was.
+	const hasKeysFile = await exists(path.join(content, KEYS_FILE));
+	const mainKeys = await readKeys(content);
+	const prKeys = run.mode === 'pr' && isRepo(content) ? parseKeys(git(content, ['show', `refs/remotes/origin/${PR_BRANCH}:${KEYS_FILE.split(path.sep).join('/')}`], { allowFail: true })) : null;
+	const anyHidden = final.pages.some((p) => p.data.access !== undefined);
+	const keys = await buildKeys({ pages: final.pages, words, previous: anyHidden || hasKeysFile ? (mainKeys ?? prKeys) : null });
+
 	// Write the compiled tree: into the content checkout, or a private preview in off mode.
 	let tree = content;
 	if (run.mode === 'off') {
@@ -799,6 +964,7 @@ export async function finish(run, { raw, state: stateDir, content, work, auditor
 		for (const dir of CONTENT_DIRS) if (await exists(path.join(content, dir))) await cp(path.join(content, dir), path.join(tree, dir), { recursive: true });
 	}
 	await writeContent(tree, final.pages, previous);
+	run.hiddenPages = { ...hiddenCounts(keys), keysChanged: await writeKeys(tree, keys) };
 	const assets = await writeAssets(tree, final.pages, { images, root: raw });
 	const fileAssets = await writeFileAssets(tree, final.pages, { images, root: raw });
 	const treeAssets = await writeTreeAssets(tree, final.pages, { images, root: raw });
@@ -1010,6 +1176,8 @@ export function reportData(run) {
 		warnings,
 		content: run.content,
 		images: run.images ?? null,
+		hiddenPages: run.hiddenPages ?? null,
+		hiddenWarnings: run.hidden?.warnings ?? [],
 		pushed: run.pushed,
 		notes: run.notes,
 		held: markAwaitingPolicy(run.held, run.queue),
@@ -1032,6 +1200,9 @@ export function reportData(run) {
 	};
 }
 
+/** Warnings counted by code: `words:short: 1, access:form: 2`. */
+const countCodes = (warnings) => Object.entries(countIssues(new Map([['', warnings]]))).map(([code, n]) => `${code}: ${n}`).join(', ');
+
 /** Counts for the log: never names. */
 export function countsLine(run) {
 	const c = run.content ?? { added: [], updated: [], removed: [] };
@@ -1040,6 +1211,7 @@ export function countsLine(run) {
 		run.images ? `images: ${run.images.used} on pages, ${run.images.written} written, ${run.images.removed} removed${run.images.unmatchedRulings ? `; ${run.images.unmatchedRulings} image or file ruling(s) name no file` : ''}` : null,
 		run.images?.files ? `files: ${run.images.files.used} linked, ${run.images.files.written} written, ${run.images.files.removed} removed` : null,
 		run.images?.trees ? `trees: ${run.images.trees.used} shown, ${run.images.trees.written} written, ${run.images.trees.removed} removed` : null,
+		run.hiddenPages ? `hidden: ${hiddenLine(run.hiddenPages)}${run.hidden.warnings.length > 0 ? `; ${run.hidden.warnings.length} ruling warning(s) (${countCodes(run.hidden.warnings)})` : ''}` : null,
 		`held: ${run.held.length} open (${run.checkFailures?.length ?? 0} from checks)`,
 		`queue: ${Object.keys(run.queue).length} (${run.actionable.filter((n) => Object.hasOwn(run.queue, n)).length} for the generator)`,
 		`generated ${run.generated.length}, audited ${run.audited.length} (${run.auditedCarried} carried over), pending ${Object.keys(run.pending).length}`,

@@ -3,6 +3,7 @@
 // which is fine because the issue is private. It is never printed to a log.
 
 import { INDEX_SLUG } from '../../src/lib/model.mjs';
+import { hiddenLine } from './hidden-pages.mjs';
 import { hygieneMarkdown } from './hygiene.mjs';
 
 export const SITE_URL = 'https://shirogami-author.github.io/iridian-portal';
@@ -61,6 +62,24 @@ const list = (items, render, empty = 'None.') => (items.length === 0 ? [empty] :
 const codes = (issues) => [...new Set(issues.map((i) => i.code))].join(', ');
 
 /**
+ * What to do about each hidden-page warning. `hiddenRulings` in
+ * ./hidden-pages.mjs gives most of the codes, and finish in ../sync.mjs gives
+ * `access:changed` and `access:listed-again`. They say which note, never the word.
+ */
+const HIDDEN_ADVICE = {
+	'access:form': "a ruling seems to be about hiding this page, but it isn't in a form the sync reads, so it does nothing. Give each its own line: “unlisted”, “sealed”, or “word” and then the phrase, with nothing after it. If it's an ordinary ruling, the writer isn't shown it either, in case it holds a word of power: say it again without “word”, “password”, or “phrase”.",
+	'words:repeated': "a ruling on this note repeats a word of power, so the writer isn't shown it, and it does nothing. Say it again without the word.",
+	'access:changed': 'its ruling changed while the run was under way. This run kept the page as hidden as it was before. The next run applies the change.',
+	'access:listed-again': "this page was hidden, and no ruling hides it now, so it's listed at an ordinary address where every reader can find it. That's expected if you removed its ruling. If you didn't, check that the ruling is spelled right and still names this note: a new note may have taken the title it used.",
+	'access:unknown-note': "a ruling hides this page or gives it a word, but no such note can have a page (a typo, or a DM note?). It does nothing. If the note was renamed, its page may now be listed. Fix the name in the ruling.",
+	'access:ineligible': "this page can't be hidden: sessions, heroes, the party, the landing page, and index notes never are. Remove the ruling.",
+	'words:listed': "it has a word of power, but the page isn't hidden, so the word does nothing. Add an “unlisted” or “sealed” ruling, or remove the word.",
+	'words:short': 'a word of power has fewer than 5 letters and digits, so it was dropped. Use a phrase of three or four words.',
+	'words:long': 'a word of power has more than 80 letters and digits, so it was dropped. Use a phrase of three or four words.',
+	'words:duplicate': 'a word of power is already another note’s, so it was dropped here. Give this page a different one.',
+};
+
+/**
  * Render a run's report as Markdown.
  *
  * @param {object} r  the run summary built by scripts/sync.mjs
@@ -97,6 +116,13 @@ export function renderReport(r) {
 			out.push(`- Skill trees shown: ${r.images.trees.used} (${r.images.trees.written} written, ${r.images.trees.removed} removed). In the vault: ${idx.publish ?? 0} published by a \`tree\` ruling, ${idx.held ?? 0} held (no ruling yet), ${cant} that can't be drawn (not a tree, unsupported, or a bad icon).`);
 		}
 		if (r.images.unmatchedRulings) out.push(`- **${r.images.unmatchedRulings} \`image\`, \`file\`, or \`tree\` ruling(s) name no file in the vault, or name several by a shared file name** (a typo, a removed file, or a publish that needs more of the file's path). A hold that names nothing holds nothing.`);
+	}
+
+	if (r.hiddenPages) out.push(`- Hidden pages: ${hiddenLine(r.hiddenPages)}.${r.hiddenPages.keysChanged ? ' Their keys file changed.' : ''}`);
+	if ((r.hiddenWarnings ?? []).length) {
+		out.push('', '### Hidden-page rulings', '');
+		out.push('Rulings that did nothing, or not all they say, and pages that are no longer hidden.', '');
+		out.push(...r.hiddenWarnings.map((w) => `- **${esc(w.note)}** (${w.code}): ${HIDDEN_ADVICE[w.code] ?? 'this ruling did nothing.'}`));
 	}
 
 	const notes = r.notes ?? {};

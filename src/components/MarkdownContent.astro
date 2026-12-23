@@ -18,13 +18,21 @@
 //   the script that decays its tab's title while the reader is on another
 //   tab, bundled the same way.
 //
+// - on a sealed record (docs/specs/hidden-records.md), the seal, before the
+//   content and outside it, and the script that opens it, bundled the same
+//   way. scripts/seal.mjs finds the record by the seal's `data-seal`, and
+//   empties the content area. Without JavaScript the seal is all there is.
+//
+// A hidden page has no "Mentioned in": it would list the page's doors.
+//
 // The extra sections and the wrapper sit outside `.sl-markdown-content`, so
 // check-site's content allowlist still covers exactly the compiled Markdown.
 // No scoped styles here: they would put attributes on that element. Styles
 // are in src/styles/portal.css.
 import Default from '@astrojs/starlight/components/MarkdownContent.astro';
-import { EFFECTS, INDEX_SLUG } from '../lib/model.mjs';
-import { catalog } from '../site/catalog.mjs';
+import { EFFECTS, INDEX_SLUG, tokenOf } from '../lib/model.mjs';
+import { catalog, isHidden } from '../site/catalog.mjs';
+import { HIDDEN_TEXT } from '../site/hidden-text.mjs';
 import Backlinks from './Backlinks.astro';
 import Landing from './Landing.astro';
 
@@ -33,12 +41,23 @@ const { entry } = Astro.locals.starlightRoute;
 const isLanding = entry.id === '' || entry.id === INDEX_SLUG;
 // The schema allows only known effects; check again, since the value becomes a class.
 const effect = EFFECTS.includes(entry.data.effect) ? entry.data.effect : null;
-const previews = !isLanding && (await catalog()).byId.has(entry.id);
+const hidden = isHidden(entry);
+const seal = entry.data.access === 'sealed' ? tokenOf(entry.id) : null;
+// The catalog has no hidden pages, but they're compiled pages too.
+const previews = !isLanding && (hidden || (await catalog()).byId.has(entry.id));
 // The compiler writes a tree's directive alone on its line (docs/specs/skill-trees.md).
 const hasTree = !isLanding && /^::skill-tree\{tree="[0-9a-f]{32}"\}$/m.test(entry.body ?? '');
 ---
 
 {isLanding && <Landing part="top" />}
+{
+	seal && (
+		<div class="portal-seal" data-seal={seal}>
+			<span class="portal-seal__wax" aria-hidden="true" />
+			<p class="portal-seal__line">{HIDDEN_TEXT.sealed}</p>
+		</div>
+	)
+}
 {
 	effect ? (
 		<div class={`portal-effect portal-effect--${effect}`}>
@@ -52,11 +71,20 @@ const hasTree = !isLanding && /^::skill-tree\{tree="[0-9a-f]{32}"\}$/m.test(entr
 		</Default>
 	)
 }
-{isLanding ? <Landing part="bottom" /> : <Backlinks id={entry.id} />}
+{isLanding && <Landing part="bottom" />}
+{!isLanding && !hidden && <Backlinks id={entry.id} />}
 {
 	previews && (
 		<script>
 			import '../scripts/link-previews.js';
+		</script>
+	)
+}
+{
+	seal && (
+		<script>
+			import { watchSeal } from '../scripts/sealed.js';
+			watchSeal(document);
 		</script>
 	)
 }

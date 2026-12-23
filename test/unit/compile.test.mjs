@@ -266,3 +266,62 @@ test('bare links are note-aware: a name known for one note is not known for anot
 	// Without knowing that "Mara" is a note title, the name alone decides (it's registered).
 	assert.deepEqual(compile('Met [[Mara]].', []).failures, []);
 });
+
+// Hidden pages (docs/specs/hidden-records.md).
+const TOKEN = 'hidden/k3v9q2m7x8p4t6wa';
+/** Compile a hidden page and a page at `slug` that links to it. */
+function withDoor(body, { access = 'unlisted', slug = 'people/test-page', fields = { category: 'ally' }, status = 'published', ...options } = {}) {
+	return compileSources({
+		sources: [
+			{ note: 'Cellar', text: source({ title: 'The Cellar', category: 'place', access }, 'Text.\n\n## Below\n\nSee [[#Below|below]].') },
+			{ note: 'Test', text: source({ title: 'Test Page', ...fields }, body) },
+		],
+		manifest: { Cellar: { status: 'published', slug: TOKEN }, Test: { status, slug } },
+		registry: registryOf([{ name: 'Cellar', note: 'Cellar' }]),
+		today,
+		...options,
+	});
+}
+const bodyOf = (result, note = 'Test') => result.pages.find((p) => p.note === note)?.body;
+
+test('a link to a hidden page compiles to its address, and a door can be a blank', () => {
+	const result = withDoor('[[Cellar]], [[Cellar|the stairs]], [[Cellar#Below|██████]].');
+	assert.equal(bodyOf(result), `[Cellar](/iridian-portal/${TOKEN}/), [the stairs](/iridian-portal/${TOKEN}/), [██████](/iridian-portal/${TOKEN}/#below).\n`);
+	assert.match(result.pages.find((p) => p.note === 'Cellar').text, /^access: "unlisted"$/m);
+	// A recap is published as written, so it can have a door too.
+	assert.match(bodyOf(withDoor('[[Cellar]].', { status: 'deterministic' })), /hidden\//);
+});
+
+test('a link into a sealed record loses its heading; its own links keep theirs', () => {
+	const result = withDoor('[[Cellar#Below]] and [[Cellar#Below|the stairs]].', { access: 'sealed' });
+	assert.equal(bodyOf(result), `[Cellar](/iridian-portal/${TOKEN}/) and [the stairs](/iridian-portal/${TOKEN}/).\n`);
+	assert.match(bodyOf(result, 'Cellar'), /\[below\]\(#below\)/);
+	// The same when the record is kept at its last version.
+	const previous = new Map([[TOKEN, result.pages.find((p) => p.note === 'Cellar').text]]);
+	const kept = withDoor('[[Cellar#Below]].', { access: 'sealed', previous, exclude: new Set(['Cellar']) });
+	assert.equal(bodyOf(kept), `[Cellar](/iridian-portal/${TOKEN}/).\n`);
+});
+
+test('the landing page never has a door: the link is plain text', () => {
+	for (const access of ['unlisted', 'sealed']) {
+		assert.equal(bodyOf(withDoor('Below [[Cellar|the inn]], and [[Cellar]].', { access, slug: 'index', fields: { description: 'Home.' } })), 'Below the inn, and Cellar.\n');
+	}
+});
+
+test('a held page never reverts to a copy made under another access ruling', () => {
+	const copy = (access) => new Map([[TOKEN, `---\ntitle: "The Cellar"\ncategory: "place"\n${access ? `access: "${access}"\n` : ''}lastUpdated: 2026-01-01\n---\n\nOld.\n`]]);
+	const run = (was, rulings) => compileSources({
+		sources: [{ note: 'Cellar', text: 'unreadable' }],
+		manifest: { Cellar: { status: 'published', slug: TOKEN } },
+		registry: registryOf([]),
+		previous: copy(was),
+		today,
+		...(rulings === undefined ? {} : { access: rulings }),
+	}).pages.length;
+	for (const was of ['unlisted', 'sealed', undefined]) {
+		for (const now of ['unlisted', 'sealed', undefined]) assert.equal(run(was, now ? { Cellar: now } : {}), was === now ? 1 : 0, `${was} to ${now}`);
+		// Without the rulings, as before.
+		assert.equal(run(was), 1);
+	}
+	assert.equal(run('unlisted', JSON.parse('{"constructor":"unlisted"}')), 0);
+});

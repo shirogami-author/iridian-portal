@@ -33,8 +33,8 @@
 //   exists; every address in it is a built page that shows the effect its
 //   block is for; every built page with an effect that spreads is in that
 //   effect's block, in every form a link takes, and no other form (a bare
-//   prefix could reach another page's links); it loads nothing; and it
-//   counts toward the CSS budget;
+//   prefix could reach another page's links), except a hidden page, which is
+//   never in it; it loads nothing; and it counts toward the CSS budget;
 // - skill trees (docs/specs/skill-trees.md): inside a `figure.portal-tree`,
 //   only the markup src/integrations/skill-trees.mjs writes (its elements,
 //   `portal-tree*` classes, its attributes with well-formed values, ids of
@@ -42,12 +42,30 @@
 //   `--portal-tree-min:<n>px`, on the tree's `svg`); each icon is
 //   `<base>/trees/<hash>/<n>.webp`, exists, and is within the icon budget,
 //   with each tree's icons within their own; every skill names an item in
-//   its tree's list; and no tree folder is left that no page shows.
+//   its tree's list; and no tree folder is left that no page shows;
+// - hidden pages (docs/specs/hidden-records.md): nothing gives one's address
+//   but a link in a compiled page's Markdown content (a door), and never on
+//   the landing page. Every file but images and downloads is read for that:
+//   pages, the search index (decompressed), the link preview index, scripts,
+//   and styles. No hidden page is in the search index or shows "Mentioned
+//   in"; the word index (`words.json`) exists, is well-formed, is within its
+//   limit, and holds exactly the words of the built pages; and a sealed
+//   record shows its seal and no "On this page", nothing left on it links to
+//   a heading in it, and no run of 30 letters from it is anywhere else on its
+//   page or in a file that isn't a page. See "Hidden pages" below for why no
+//   record can be deployed in plain text.
 //
 // This backs up the build-time guard, which reads Markdown source and can
 // only guess what the parser will treat as code or raw HTML (SPEC §5.2).
 //
-//   node scripts/check-site.mjs [dist-dir]
+//   node scripts/check-site.mjs [dist-dir] [--sealed] [--keys <file>] [--verbose]
+//
+// It runs twice before a deploy: once on what Astro built, and once with
+// `--sealed`, after scripts/seal.mjs. That final run also makes sure that
+// every sealed record's content area is empty, and that its encrypted file
+// exists, is well-formed, is within the HTML budget, and opens with the
+// record's key to HTML that passes the content rules. `--keys` is the staged
+// keys file, src/content/hidden.json unless given.
 //
 // Prints counts only. Failing file paths are printed only with --verbose, for
 // local debugging.
@@ -55,22 +73,33 @@
 import { readdir, readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseArgs } from 'node:util';
+import { gunzipSync } from 'node:zlib';
 import { linkSelectors } from '../src/lib/effect-links.mjs';
-import { BASE, LINK_EFFECTS } from '../src/lib/model.mjs';
-
-const args = process.argv.slice(2);
-const verbose = args.includes('--verbose');
-const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const dist = path.resolve(args.find((a) => !a.startsWith('--')) ?? path.join(repoRoot, 'dist'));
+import { NO_KEYS, isSealedRecord, isWordIndex, openRecord, wordIndex } from '../src/lib/hidden.mjs';
+import { ACTS, BASE, CAMPAIGNS, CATEGORY_FOLDER, HIDDEN_FOLDER, LINK_EFFECTS, isHiddenSlug, tokenOf } from '../src/lib/model.mjs';
+import { contentArea } from './lib/content-area.mjs';
+import { parseKeys } from './lib/hidden-pages.mjs';
 
 // Errors from the file system carry absolute paths, which contain page names.
 // Report only the error code, so nothing but counts reaches public logs.
 for (const event of ['uncaughtException', 'unhandledRejection']) {
 	process.on(event, (err) => {
-		console.error(`check-site: file system error (${err?.code ?? 'unknown'})`);
+		const usage = err?.code?.startsWith('ERR_PARSE_ARGS');
+		console.error(`check-site: ${usage ? 'usage' : 'file system'} error (${err?.code ?? 'unknown'})`);
 		process.exit(1);
 	});
 }
+
+// An unknown flag fails: a mistyped `--sealed` must not pass as the first run.
+const { values: options, positionals } = parseArgs({
+	allowPositionals: true,
+	options: { sealed: { type: 'boolean' }, verbose: { type: 'boolean' }, keys: { type: 'string' } },
+});
+const { verbose, sealed: finalRun } = options;
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const dist = path.resolve(positionals[0] ?? path.join(repoRoot, 'dist'));
+const keysFile = path.resolve(options.keys ?? path.join(repoRoot, 'src', 'content', 'hidden.json'));
 
 async function walk(dir) {
 	const files = [];
@@ -328,9 +357,10 @@ function contentProblems(html) {
 // real site's largest page was 90 KB, with 100 KB of CSS and 120 KB of
 // JavaScript (most of it Pagefind's search UI, loaded on demand). The
 // sidebar grows with every page, so the HTML limit leaves room for it.
-// The link preview index holds one short entry per page.
+// The link preview index holds one short entry per page. The word index holds
+// about 110 bytes per word, and the search box tries every entry.
 // A skill tree's icons are small (twice their drawn size, at most 220 px).
-const BUDGET = { html: 250_000, image: 300_000, css: 150_000, js: 200_000, preview: 150_000, download: 10 * 1024 * 1024, treeIcon: 40_000, tree: 1_000_000 };
+const BUDGET = { html: 250_000, image: 300_000, css: 150_000, js: 200_000, preview: 150_000, words: 50_000, download: 10 * 1024 * 1024, treeIcon: 40_000, tree: 1_000_000 };
 const TREE_FILE = /^trees\/([0-9a-f]{32})\/[1-9]\d{0,2}\.webp$/;
 const treeSizes = new Map(); // tree hash → its icons' total size
 const DOWNLOAD_FILE = /^[0-9a-f]{32}\/[a-z0-9]+(?:-[a-z0-9]+)*\.(?:pdf|epub)$/;
@@ -353,8 +383,135 @@ const EFFECTS_FILE = 'effects.css';
 const pageEffects = new Map(); // page slug → its effect, or null
 let effectsCss = null; // the stylesheet's text, if there is one
 
+// Hidden pages. Can a sealed record be deployed in plain text? Its page
+// says it's sealed in three places: `access` in its frontmatter, `sealed` in
+// the staged keys file, and the seal in its built HTML (`data-seal`).
+//
+// - The build guard fails unless `access` and the keys file agree, for every
+//   page in docs/hidden/, and a page with `access` can't be anywhere else. So
+//   from here on, the keys file says which records are sealed.
+// - This check reads the same keys file, and fails unless it and the seals
+//   agree, for every built page in hidden/, and on a seal anywhere else. So a
+//   record whose seal didn't render fails, before the seal step and after it,
+//   as does a hidden page with no entry.
+// - With `--sealed`, a record that either of them calls sealed must have an
+//   empty content area, and an encrypted file that its key opens. So a seal
+//   step that was left out, or stopped, or missed a record, fails here.
+//   (The seal step stops on the same disagreements, but nothing relies on it.)
+// - A record's text outside its content area would survive the seal step. As a
+//   backstop, a run of 30 letters from it, whatever markup is in between,
+//   fails anywhere else on its page, or in a script, a style, or a data file.
+//   What the site already shows is no leak, and must not stop a deploy: the
+//   record's own title, badges, and description, and what an open page shows
+//   as text (a title in the sidebar, a recap that quotes a letter), but not
+//   what's in its scripts, its attributes, or the rest of its frame, or a leak
+//   on every page would excuse itself. Other pages, open or hidden, aren't
+//   searched at all, nor the search and link preview files made from them, and
+//   a record with fewer than 30 letters can't be.
+//
+// What's left is a workflow without the final run, which
+// test/unit/check-site.test.mjs checks for, and a ruling that never reached
+// `access`, which is the sync's to catch.
+const DOOR_FOLDERS = [HIDDEN_FOLDER, ...[...ACTS, ...CAMPAIGNS].map((c) => c.folder).filter(Boolean), ...Object.values(CATEGORY_FOLDER).filter((folder) => folder !== CATEGORY_FOLDER.session)];
+/** True for a page whose content is compiled Markdown, where a door may be: not the landing page, a browse page, a session index, or the 404 page. */
+const mayHaveDoor = (slug) => slug !== null && DOOR_FOLDERS.some((folder) => slug.startsWith(`${folder}/`));
+// The seal, as scripts/seal.mjs finds it.
+const SEAL = /<div\b[^>]*\bdata-seal="([^"]*)"/g;
+const ON_THIS_PAGE = /<(?:mobile-)?starlight-toc\b|\bid="starlight__(?:on-this-page|mobile-toc)/;
+const SCRIPTS = /<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi;
+const HIDDEN_HREF = `${BASE}/${HIDDEN_FOLDER}/`;
+const BINARY = /\.(?:webp|avif|png|jpe?g|gif|pdf|epub)$/i;
+const WORDS_FILE = 'words.json';
+const posixPath = (file) => path.relative(dist, file).split(path.sep).join('/');
+/** The token in a built hidden page's path, or null. */
+const builtToken = (posix) => (posix.endsWith('/index.html') ? tokenOf(posix.slice(0, -'/index.html'.length)) : null);
+const hiddenTokens = new Set(files.map((file) => builtToken(posixPath(file))).filter(Boolean));
+// A hidden address: any token after `hidden/`, or a built page's token alone.
+const hiddenName = new RegExp([`${HIDDEN_FOLDER}/[a-z0-9]{16}(?![a-z0-9])`, ...hiddenTokens].join('|'));
+const sealedPages = new Map(); // token → { rel, record: its HTML, or '' once sealed; around: the rest of its page's HTML }
+const sealedFiles = new Map(); // token → { rel, text }
+const headingDoors = []; // links to a heading on a hidden page: [token, rel]
+const otherTexts = []; // the site's other text files, to look for a record's text in: [text, rel]
+const openPages = []; // the pages that aren't hidden, without the 404 page or a stray file: [file, slug]
+let wordsText = null; // the word index's text, if there is one
+
+const keysText = await readFile(keysFile, 'utf8').catch((err) => {
+	if (err.code === 'ENOENT') return null; // nothing is hidden yet
+	throw err;
+});
+const parsedKeys = keysText === null ? NO_KEYS : parseKeys(keysText);
+const keys = parsedKeys ?? NO_KEYS;
+const keyed = new Map(keys.pages.map((p) => [tokenOf(p.page), p]));
+
 /** The visible text of an HTML fragment, decoded, with whitespace collapsed. */
 const visibleText = (fragment) => decodeEntities(fragment.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+
+/** The kinds of problem a page has with hidden pages. Collects what the checks after the loop need. */
+function hiddenProblems(html, slug, rel) {
+	const found = [];
+	const token = tokenOf(slug);
+	const area = contentArea(html);
+	const outside = area ? html.slice(0, area.start) + html.slice(area.end) : html;
+
+	// Links to hidden pages. A page's own address is in its <head>, and its token in its seal.
+	let rest = mayHaveDoor(slug) ? outside : html;
+	if (token) {
+		const headEnd = Math.max(0, rest.indexOf('</head>'));
+		const own = `"https://[^/"]+${HIDDEN_HREF}${token}/"`;
+		const head = rest.slice(0, headEnd).replace(new RegExp(`<link rel="canonical" href=${own}|<meta property="og:url" content=${own}`, 'g'), '');
+		rest = head + rest.slice(headEnd).replace(`data-seal="${token}"`, '');
+	}
+	// The site's own scripts and styles may name the folder, but never a page.
+	const markup = rest.replace(SCRIPTS, '');
+	if (hiddenName.test(decodeEntities(rest)) || decodeEntities(markup).includes(HIDDEN_HREF)) found.push('hidden link');
+	for (const [, to] of html.matchAll(new RegExp(`${HIDDEN_HREF}([a-z0-9]{16})/?#[^"'\\s]`, 'g'))) headingDoors.push([to, rel]);
+
+	const seals = [...html.matchAll(SEAL)].map((m) => m[1]);
+	if (!token) {
+		if (seals.length > 0) found.push('seal on an open page');
+		return found;
+	}
+	if (html.includes('data-pagefind-body')) found.push('hidden page: in search');
+	if (/class="[^"]*\bportal-backlinks\b/.test(html)) found.push('hidden page: mentioned in');
+	const entry = keyed.get(token);
+	if (!entry) found.push('hidden page: no key entry');
+	else if (!entry.sealed && seals.length > 0) found.push('sealed page: no key');
+	if (!entry?.sealed && seals.length === 0) return found;
+
+	// A sealed record.
+	if (seals.length !== 1 || seals[0] !== token) found.push('sealed page: no seal');
+	if (!area) found.push('sealed page: no content area');
+	if (ON_THIS_PAGE.test(html)) found.push('sealed page: on this page');
+	// A link outside the content area to an id that isn't there names a heading in the record.
+	const ids = new Set([...outside.matchAll(/\sid="([^"]*)"/g)].map((m) => decodeEntities(m[1])));
+	if (![...outside.matchAll(/\shref="#([^"]+)"/g)].every(([, id]) => ids.has(decodeEntities(id)))) found.push('sealed page: heading link');
+	const record = area ? html.slice(area.start, area.end) : '';
+	if (finalRun && record.trim() !== '') found.push('sealed page: not sealed');
+	// Its badges are shown anyway: a place's region may be on no open page.
+	sealedPages.set(token, { rel, record: record.trim(), around: outside.replace(/<ul class="portal-badges"[^>]*>[\s\S]*?<\/ul>/, '') });
+	return found;
+}
+
+/**
+ * Problems with a file that isn't a page, an image, or a download. Pagefind's
+ * files are gzip: its fragments hold each page's address and text.
+ */
+async function otherFileProblems(file, posix) {
+	const data = await readFile(file);
+	const inSearch = posix.startsWith('pagefind/');
+	let text;
+	if (data[0] === 0x1f && data[1] === 0x8b) {
+		try {
+			text = gunzipSync(data).toString('latin1');
+		} catch {
+			return ['unreadable file'];
+		}
+	} else text = data.toString('utf8');
+	// If a new Pagefind writes fragments another way, this check would see nothing.
+	if (posix.endsWith('.pf_fragment') && !/^pagefind_dcd\{"url":"[^"]+"/.test(text)) return ['unreadable file'];
+	if (!inSearch) otherTexts.push([text, posix]);
+	return hiddenName.test(text) ? [inSearch ? 'search: hidden page' : 'hidden address'] : [];
+}
 
 const problems = [];
 let pages = 0;
@@ -368,6 +525,21 @@ for (const file of files) {
 	const size = (await stat(file)).size;
 	const posix = rel.split(path.sep).join('/');
 	builtFiles.add(`${BASE}/${posix}`);
+	if (posix.startsWith(`${HIDDEN_FOLDER}/`) && !base.startsWith('.') && !builtToken(posix)) problems.push(['hidden page: stray file', rel]);
+	// A download is named after its page, whose token it may be.
+	if (hiddenName.test(posix) && !/^(?:hidden|sealed|downloads)\//.test(posix)) problems.push(['hidden address', rel]);
+	if (posix.startsWith('sealed/') && !base.startsWith('.')) {
+		const token = /^sealed\/([^/]+)\.json$/.exec(posix)?.[1];
+		if (size > BUDGET.html) problems.push(['budget: sealed record', rel]);
+		if (token) sealedFiles.set(token, { rel, text: await readFile(file, 'utf8') });
+		else problems.push(['sealed file: stray', rel]);
+		continue;
+	}
+	if (posix === WORDS_FILE) {
+		if (size > BUDGET.words) problems.push(['budget: words', rel]);
+		wordsText = await readFile(file, 'utf8');
+		continue;
+	}
 	if (posix === PREVIEW_FILE) {
 		if (size > BUDGET.preview) problems.push(['budget: link previews', rel]);
 		previewIndex = await readFile(file, 'utf8');
@@ -376,6 +548,7 @@ for (const file of files) {
 	if (posix === EFFECTS_FILE) {
 		totals.css += size;
 		effectsCss = await readFile(file, 'utf8');
+		otherTexts.push([effectsCss, rel]);
 		continue;
 	}
 	if (posix.startsWith('trees/')) {
@@ -396,7 +569,10 @@ for (const file of files) {
 	if (/\.(?:webp|avif|png|jpe?g|gif)$/i.test(base) && size > BUDGET.image) problems.push(['budget: image', rel]);
 	if (rel.startsWith(`_astro${path.sep}`) && base.endsWith('.css')) totals.css += size;
 	if (rel.startsWith(`_astro${path.sep}`) && base.endsWith('.js')) totals.js += size;
-	if (!file.endsWith('.html')) continue;
+	if (!file.endsWith('.html')) {
+		if (!BINARY.test(base)) for (const kind of await otherFileProblems(file, posix)) problems.push([kind, rel]);
+		continue;
+	}
 	if (size > BUDGET.html) problems.push(['budget: html', rel]);
 	pages += 1;
 	const html = await readFile(file, 'utf8');
@@ -414,6 +590,8 @@ for (const file of files) {
 		const description = html.match(/<meta\s+name="description"\s+content="([^"]*)"/)?.[1];
 		if (description !== undefined) pageDescriptions.set(slug, decodeEntities(description));
 	}
+	for (const kind of hiddenProblems(html, slug, rel)) problems.push([kind, rel]);
+	if (slug !== null && !isHiddenSlug(slug)) openPages.push([file, slug]);
 	if (slug !== null) pageEffects.set(slug, html.match(/<div class="portal-effect portal-effect--([a-z]+)"/)?.[1] ?? null);
 	if (slug !== null) {
 		const badge = html.match(/<ul class="portal-badges"[^>]*>\s*<li class="portal-badge portal-badge--([a-z]+)"[^>]*>([\s\S]*?)<\/li>/);
@@ -446,6 +624,10 @@ function previewProblems(text) {
 	const found = [];
 	const singleLine = (value) => typeof value === 'string' && value.trim() !== '' && !/[\r\n\u0085\u2028\u2029]/.test(value);
 	for (const [slug, entry] of Object.entries(index)) {
+		if (isHiddenSlug(slug) || hiddenName.test(JSON.stringify(entry))) {
+			found.push(['link previews: hidden page', slug]);
+			continue;
+		}
 		if (slug === '' || !pageTitles.has(slug)) {
 			found.push(['link previews: unknown page', slug]);
 			continue;
@@ -497,14 +679,129 @@ function effectLinkProblems(css) {
 		if (![...block.matchAll(/[^\s(,]*\[[^\]]*\]/g)].every(([selector]) => known.has(selector))) found.push(['effect links: selector', effect]);
 	}
 	for (const [slug, effect] of pageEffects) {
+		// A hidden page's address must not be in the file at all.
+		if (isHiddenSlug(slug)) {
+			if (css.includes(slug)) found.push(['effect links: hidden page', slug]);
+			continue;
+		}
 		if (LINK_EFFECTS.includes(effect) && !linkSelectors(slug).every((selector) => blocks.get(effect)?.includes(selector))) found.push(['effect links: page not listed', slug]);
 	}
+	return found;
+}
+
+/**
+ * Problems with the word index: `[kind, file]`. Encrypting gives the same
+ * bytes every time, so the right index can be built again from the keys file:
+ * one entry per word of a built page, in order, and none for a page taken down.
+ */
+async function wordProblems(text) {
+	if (text === null) return [['words: missing', WORDS_FILE]];
+	let index = null;
+	try {
+		index = JSON.parse(text);
+	} catch {
+		// Not a word index, below.
+	}
+	if (!isWordIndex(index)) return [['words: unreadable', WORDS_FILE]];
+	const expected = await wordIndex({ ...keys, pages: keys.pages.filter((p) => hiddenTokens.has(tokenOf(p.page))) });
+	const same = index.entries.join() === expected.entries.join() && (index.entries.length === 0 || (index.salt === expected.salt && index.iterations === expected.iterations));
+	return same ? [] : [["words: not the keys file's", WORDS_FILE]];
+}
+
+const RUN = 30;
+const SITE_ADDRESS = new RegExp(`${BASE}/[^"'\`\\s<>)]*`, 'g');
+const withoutTags = (text) => text.replace(/<[^>]*>/g, '');
+/** Text as its letters and digits alone, so spacing and punctuation don't matter. */
+const squash = (text) => decodeEntities(text).replace(/[^\p{L}\p{N}]/gu, '');
+/** Text with a script's or a data file's escapes read: `\u00e9` and `\xe9` as é, `\n` as a space, `\"` as a quote. */
+const unescaped = (text) =>
+	text.replace(/\\(?:u([0-9a-f]{4})|u\{([0-9a-f]{1,6})\}|x([0-9a-f]{2})|(.))/gi, (_, u, braced, x, other) =>
+		other === undefined ? String.fromCodePoint(Math.min(parseInt(u ?? braced ?? x, 16), 0x10ffff)) : /[a-z0-9]/i.test(other) ? ' ' : other,
+	);
+/** The letters of a page's text. Its parts are kept apart, so no run crosses from the sidebar into what's after it. */
+const textLetters = (html) =>
+	html
+		.split(/<\/?(?:nav|header|main|footer|script|style)\b[^>]*>/i)
+		.map((part) => squash(withoutTags(part)))
+		.join('|');
+/** All the letters in a file: its text, then each piece of its markup, for attributes. A page's address can read like its title, so addresses are left out. */
+function lettersIn(text) {
+	const plain = unescaped(text).replace(SITE_ADDRESS, ' ');
+	return `${textLetters(plain)}|${plain.split(/[<>"]/).map(squash).join('|')}`;
+}
+/** The letters an open page shows as text: its title, badges, description, content area, and sidebar. */
+function shownLetters(html, slug) {
+	const area = contentArea(html);
+	const badges = /<ul class="portal-badges"[^>]*>([\s\S]*?)<\/ul>/.exec(html)?.[1] ?? '';
+	const sidebar = /<nav class="sidebar\b[^>]*>([\s\S]*?)<\/nav>/.exec(html)?.[1] ?? '';
+	const content = area ? html.slice(area.start, area.end) : '';
+	return [squash(pageTitles.get(slug) ?? ''), squash(pageDescriptions.get(slug) ?? ''), ...[badges, content, sidebar].map((part) => textLetters(part.replace(SCRIPTS, '<$1>')))].join('|');
+}
+/** Every run of `RUN` letters in `letters`, or only those also in `among`. */
+function runsIn(letters, among = null) {
+	const runs = new Set();
+	for (let i = 0; i + RUN <= letters.length; i += 1) {
+		const run = letters.slice(i, i + RUN);
+		if (!among || among.has(run)) runs.add(run);
+	}
+	return runs;
+}
+
+/**
+ * Where a sealed record's text is outside its content area: the rest of its
+ * page (`around`), and the site's other files. `others` is `[letters, file]`.
+ */
+async function leaksOf(token, { rel, record, around }, others) {
+	const slug = `${HIDDEN_FOLDER}/${token}`;
+	// Cut out of both sides, so that no run crosses from one into what's next to it.
+	const shown = [pageTitles.get(slug), pageDescriptions.get(slug)].map((text) => squash(text ?? '')).filter(Boolean).sort((a, b) => b.length - a.length);
+	const cut = (letters) => shown.reduce((rest, text) => rest.replaceAll(text, ''), letters);
+	const runs = runsIn(cut(squash(withoutTags(record))));
+	const found = [[lettersIn(around), rel], ...others].map(([letters, where]) => ({ where, shared: runsIn(cut(letters), runs) })).filter(({ shared }) => shared.size > 0);
+	// Rarely needed: is it only what an open page shows too?
+	for (const [file, openSlug] of found.length > 0 ? openPages : []) {
+		const open = runsIn(cut(shownLetters(await readFile(file, 'utf8'), openSlug)), runs);
+		for (const { shared } of found) for (const run of open) shared.delete(run);
+	}
+	return found.filter(({ shared }) => shared.size > 0).map(({ where }) => where);
+}
+
+/** Problems with the sealed records and their files: `[kind, file]`. */
+async function sealedProblems() {
+	const found = [];
+	for (const [token, { rel, text }] of sealedFiles) {
+		if (!sealedPages.has(token)) found.push(['sealed file: stray', rel]);
+		let data = null;
+		try {
+			data = JSON.parse(text);
+		} catch {
+			// Not a sealed file, below.
+		}
+		if (!isSealedRecord(data)) found.push(['sealed file: unreadable', rel]);
+		else if (keyed.get(token)?.sealed && sealedPages.has(token)) {
+			const record = await openRecord(data, keyed.get(token).keys[0]);
+			if (record === null) found.push(['sealed file: wrong key', rel]);
+			else {
+				sealedPages.get(token).record ||= record;
+				for (const kind of contentProblems(`<main><div class="sl-markdown-content">${record}</div></main>`)) found.push([kind, rel]);
+			}
+		}
+	}
+	const others = sealedPages.size > 0 ? otherTexts.map(([text, rel]) => [lettersIn(text), rel]) : [];
+	for (const [token, page] of sealedPages) {
+		if (!sealedFiles.has(token) && (finalRun || page.record === '')) found.push(['sealed page: no file', page.rel]);
+		for (const where of await leaksOf(token, page, others)) found.push(['sealed text outside its record', where]);
+	}
+	for (const [token, rel] of headingDoors) if (sealedPages.has(token)) found.push(['sealed page: heading link', rel]);
 	return found;
 }
 
 if (pages === 0) problems.push(['no HTML pages', '.']);
 problems.push(...previewProblems(previewIndex));
 problems.push(...effectLinkProblems(effectsCss));
+if (!parsedKeys) problems.push(['keys file: not sound', path.basename(keysFile)]);
+problems.push(...(await wordProblems(wordsText)));
+problems.push(...(await sealedProblems()));
 for (const href of downloadLinks) if (!downloadFiles.has(href)) problems.push(['broken download link', href]);
 // Skill trees: every icon a page shows exists, every tree folder is shown, and each tree's icons fit its budget.
 const treesShown = new Set();
@@ -531,4 +828,4 @@ if (problems.length > 0) {
 	process.exit(1);
 }
 
-console.log(`check-site: pass (${pages} page(s), all noindex, no sitemap, content clean, link previews and effect links checked, within the performance budget)`);
+console.log(`check-site: pass (${pages} page(s), all noindex, no sitemap, content clean, link previews and effect links checked, ${hiddenTokens.size} hidden page(s) out of view, ${sealedPages.size} sealed record(s)${finalRun ? ' sealed' : ''}, within the performance budget)`);

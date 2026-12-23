@@ -2,12 +2,17 @@
 // The page title (overrides Starlight's PageTitle): the title, then badges
 // for the page's category, region, campaign, or act, and the names it's also
 // known by. All of it is frontmatter the compiled page already carries.
+//
+// On a sealed record (docs/specs/hidden-records.md), this is what its seal
+// shows: the title, the badges, and the description. Not its other names,
+// which may be what the record is keeping.
 import Default from '@astrojs/starlight/components/PageTitle.astro';
 import { badgesFor } from '../site/catalog.mjs';
 
 const { data } = Astro.locals.starlightRoute.entry;
 const badges = badgesFor(data);
-const aliases = Array.isArray(data.aliases) ? data.aliases : [];
+const sealed = data.access === 'sealed';
+const aliases = !sealed && Array.isArray(data.aliases) ? data.aliases : [];
 ---
 
 <Default />
@@ -34,3 +39,4 @@ const aliases = Array.isArray(data.aliases) ? data.aliases : [];
 		</div>
 	)
 }
+{sealed && data.description && <p class="portal-sealed-description">{data.description}</p>}

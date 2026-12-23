@@ -20,6 +20,7 @@
 // | images       | an image is held, missing, or ambiguous, or a page refers to an asset the image index doesn't publish |
 // | files        | a download link isn't to a file the index publishes, or isn't named after its page; (full mode) a linked file's readable text has a hidden or real name |
 // | trees        | a skill tree isn't one the index publishes; a skill's text has a wikilink, a URL, HTML, or a DM-only marker; (full mode) a hidden or real name |
+// | hidden pages | a sealed record has an image, download, or tree, or doesn't have exactly one word; a page isn't hidden as its ruling says; a link shows a sealed record's heading |
 //
 // Warnings don't hold a page. They go to the report (and, from M6, the
 // auditor's evidence): capitalized proper-noun phrases on generated pages
@@ -279,9 +280,16 @@ const headingIds = (body) => new Set(collectHeadings(body.split('\n')).values())
  * @param {Map<string, object[]>} [options.warnings]  filled with warnings per note
  * @param {ReturnType<typeof imageResolver>} [options.images]  the image index;
  *   without it, any image on a page fails (`images:unverified`)
+ * @param {Record<string, 'unlisted' | 'sealed'> | null} [options.access]  the
+ *   rulings that hide pages, by note (`run.hidden.access`). When given, a page
+ *   whose `access` isn't its ruling's fails (`access:mismatch`), so apply
+ *   `accessSource` to the sources first
+ * @param {Record<string, number> | null} [options.unsealable]  the sealed notes
+ *   without exactly one word, and how many each has (`run.hidden.unsealable`):
+ *   their pages fail (`access:sealed-word`)
  * @returns {Map<string, { code: string, detail: string }[]>} note → issues (every page has an entry)
  */
-export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders, mode = 'generator', hidden, realNames, warnings = new Map(), images = null }) {
+export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders, mode = 'generator', hidden, realNames, warnings = new Map(), images = null, access = null, unsealable = null }) {
 	if (!MODES.includes(mode)) throw new Error(`unknown mode: ${mode}`);
 	if (!Array.isArray(vaultNames) || !Array.isArray(vaultFolders)) throw new Error('vaultNames and vaultFolders are required');
 	if (mode === 'full' && (!Array.isArray(hidden) || !Array.isArray(realNames))) throw new Error('full mode needs the hidden-name and real-name lists');
@@ -296,6 +304,15 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
 		const { issues, data, body } = checkCompiledPage(`${page.slug}.md`, page.text);
 		results.get(page.note).push(...issues);
 		parsed.set(page.note, { data, body, ids: headingIds(body) });
+	}
+
+	// Hidden pages (docs/specs/hidden-records.md). None of these codes is
+	// revertible: a page that should be hidden or sealed is never kept at an
+	// older copy that isn't.
+	for (const page of pages) {
+		const { data } = parsed.get(page.note);
+		if (access && data && data.access !== (Object.hasOwn(access, page.note) ? access[page.note] : undefined)) results.get(page.note).push({ code: 'access:mismatch', detail: '' });
+		if (unsealable && Object.hasOwn(unsealable, page.note)) results.get(page.note).push({ code: 'access:sealed-word', detail: String(unsealable[page.note]) });
 	}
 
 	// Schema: two pages may not share a title or alias.
@@ -369,7 +386,10 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
 					continue;
 				}
 			} else continue; // external links are a structure failure already
-			if (anchor && !parsed.get(targetNote).ids.has(anchor)) results.get(page.note).push({ code: 'links:anchor', detail: href });
+			// The compiler never writes this one. A page kept at its last version
+			// may have it, from before the other page was sealed.
+			if (anchor && targetNote !== page.note && parsed.get(targetNote).data?.access === 'sealed') results.get(page.note).push({ code: 'links:sealed-heading', detail: '' });
+			else if (anchor && !parsed.get(targetNote).ids.has(anchor)) results.get(page.note).push({ code: 'links:anchor', detail: href });
 		}
 	}
 
@@ -489,10 +509,10 @@ export function checkPages({ pages, manifest, registry, vaultNames, vaultFolders
  * Compile sources in memory and check them. Returns every source's issues,
  * compile failures included: `{ results: Map(note → issues), pages }`.
  */
-export function checkSources({ sources, manifest, registry, vaultNames, vaultFolders, mode = 'generator', hidden, realNames, warnings, today = todayUtc(), images = null, noteEmbeds = null }) {
+export function checkSources({ sources, manifest, registry, vaultNames, vaultFolders, mode = 'generator', hidden, realNames, warnings, today = todayUtc(), images = null, noteEmbeds = null, access = null, unsealable = null }) {
 	const noteTitles = vaultNames.filter((v) => v && typeof v === 'object' && v.name === v.note).map((v) => v.note);
-	const { pages, failures } = compileSources({ sources, manifest, registry, today, noteTitles, images, noteEmbeds });
-	const results = checkPages({ pages, manifest, registry, vaultNames, vaultFolders, mode, hidden, realNames, warnings, images });
+	const { pages, failures } = compileSources({ sources, manifest, registry, today, noteTitles, images, noteEmbeds, access });
+	const results = checkPages({ pages, manifest, registry, vaultNames, vaultFolders, mode, hidden, realNames, warnings, images, access, unsealable });
 	for (const failure of failures) results.set(failure.note, [...(results.get(failure.note) ?? []), ...failure.issues]);
 	return { results, pages };
 }

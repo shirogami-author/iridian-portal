@@ -21,6 +21,8 @@ an entry for a ship called the ██████, but the ink ran before she co
 - A ship from the north paid its h█rbor dues in amb█r ([[Session 3]]).
 - ~~The harbor master signed every page~~ Someone has signed every page, in a
   hand nobody recognizes ([[Session 4]]).
+- A slip of grey wax marks the page for the last night of the season. Under it,
+  one word: [[Orla's Last Letter|██████]] ([[Session 4]]).
 - The last entry before [[The Siege of Harrowgate|the siege]] reads "███ ships,
   ███ crews, and ~~one passenger~~" ([[Session 4]]).
 

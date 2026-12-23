@@ -145,6 +145,21 @@ test('renames use last run’s raw hashes when the manifest’s are older, then 
 	assert.deepEqual(r2.renamed, [['A', 'B']]);
 });
 
+test('a note renamed twice: a new note that takes the title in between leaves the first one’s pointer alone', () => {
+	const manifest = {
+		First: { status: 'renamed', renamed_to: 'Second' },
+		Second: { status: 'renamed', renamed_to: 'Third' },
+		Third: { status: 'published', slug: 'items/x', raw_hash: 'r3' },
+		// A loop, which nothing should make, ends.
+		Loop: { status: 'renamed', renamed_to: 'Pool' },
+		Pool: { status: 'renamed', renamed_to: 'Loop' },
+	};
+	const notes = [{ title: 'Third', rawHash: 'r3' }, { title: 'Second', rawHash: 'new' }];
+	applyRenames({ manifest, notes, published: {}, pending: {}, queue: {}, held: [] });
+	assert.deepEqual(manifest.First, { status: 'renamed', renamed_to: 'Third' });
+	assert.equal(manifest.Second, undefined);
+});
+
 test('hand deletions: pages that were live at the last run, deleted outside the sync', () => {
 	const manifest = {
 		A: { status: 'published', slug: 'people/a' },
@@ -279,4 +294,19 @@ test('the report: expiry warnings, rendering, and splitting', () => {
 	const parts = splitReport(`${'line\n'.repeat(50)}`, 60);
 	assert.ok(parts.length > 1 && parts.every((p) => p.length < 120));
 	assert.match(parts.at(-1), /Part \d+ of \d+/);
+});
+
+test('the report counts the hidden pages, and says what to do about each ruling that did nothing', () => {
+	const codes = ['access:form', 'access:unknown-note', 'access:ineligible', 'words:listed', 'words:short', 'words:long', 'words:duplicate', 'words:repeated', 'access:changed', 'access:listed-again'];
+	const base = { date: '2026-12-01', mode: 'direct', runId: 'r1', outcome: 'finished' };
+	const text = renderReport({ ...base, hiddenPages: { pages: 2, sealed: 1, words: 3, keysChanged: true }, hiddenWarnings: codes.map((code) => ({ code, note: 'Grey [Bell]' })) });
+	assert.match(text, /- Hidden pages: 2 hidden pages \(1 sealed\), 3 words\. Their keys file changed\./);
+	for (const code of codes) assert.match(text, new RegExp(`^- \\*\\*Grey \\\\\\[Bell\\\\\\]\\*\\* \\(${code}\\): \\S.{40,}\\.$`, 'm'));
+	assert.doesNotMatch(text, /this ruling did nothing/);
+	assert.match(text, /access:form.*the writer isn't shown it either.*say it again without “word”/);
+	assert.match(text, /access:unknown-note.*its page may now be listed/);
+	const none = renderReport({ ...base, hiddenPages: { pages: 0, sealed: 0, words: 0, keysChanged: false } });
+	assert.match(none, /- Hidden pages: 0 hidden pages \(0 sealed\), 0 words\.$/m);
+	assert.doesNotMatch(none, /Hidden-page rulings/);
+	assert.doesNotMatch(renderReport(base), /Hidden/);
 });

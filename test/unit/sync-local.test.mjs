@@ -132,3 +132,40 @@ test('isolation: no checkout or output may sit inside another', () => {
 	assert.throws(() => checkIsolation({ ...base, out: '/w/state/out' }), /out is inside state/);
 	assert.throws(() => checkIsolation({ ...base, content: '/w/vault' }), /isolation/);
 });
+
+test('hidden pages: local mode writes the keys file as CI does, keeps its salt, and prints counts only', async () => {
+	const { cp } = await import('node:fs/promises');
+	const { execFileSync } = await import('node:child_process');
+	const s = await setup();
+	const vault = path.join(s.dir, 'vault');
+	await cp(await fixtureVault(), vault, { recursive: true });
+	const policy = path.join(vault, 'DM Notes', 'Portal Policy.md');
+	const rule = async (from, to) => writeFile(policy, (await readFile(policy, 'utf8')).replace(from, to));
+	await rule('## Handouts', '- [[Harbor Letter]]: sealed\n- [[Harbor Letter]]: word Grey sails at midnight\n\n## Handouts');
+	// The vault's helper runs it this way: `--no-git`, on its own checkouts.
+	const sync = (out) => execFileSync(process.execPath, [path.join(root, 'scripts', 'sync-local.mjs'), '--vault', vault, '--content', s.content, '--state', s.state, '--out', s.out(out), '--no-git', '--generator', 'stub', '--date', '2026-12-01'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+	const keysFile = path.join(s.content, 'assets', 'hidden.json');
+
+	const printed = sync('out1');
+	assert.match(printed, /^hidden: 1 hidden page \(1 sealed\), 1 word$/m);
+	assert.doesNotMatch(printed, /grey sails|Harbor Letter|hidden\//i);
+	const first = await readFile(keysFile, 'utf8');
+	const [slug] = [...(await readCompiled(s.content)).keys()].filter((k) => k.startsWith('hidden/'));
+	assert.deepEqual(JSON.parse(first).pages.map((p) => [p.page, p.sealed, p.keys.length]), [[slug, true, 1]]);
+	sync('out2');
+	assert.equal(await readFile(keysFile, 'utf8'), first);
+	for (const dir of [s.content, s.state, s.out('out1'), s.out('out2')]) {
+		for (const e of await readdir(dir, { recursive: true, withFileTypes: true })) {
+			if (e.isFile()) assert.doesNotMatch(await readFile(path.join(e.parentPath, e.name), 'utf8'), /grey ?sails ?at ?midnight/i, e.name);
+		}
+	}
+
+	await rule('Grey sails at midnight', 'Grey sails at noon');
+	sync('out3');
+	const [before, after] = [JSON.parse(first), JSON.parse(await readFile(keysFile, 'utf8'))];
+	assert.deepEqual([after.salt, after.pages[0].page], [before.salt, slug]);
+	assert.notEqual(after.pages[0].keys[0], before.pages[0].keys[0]);
+	// The word leads to the page, from the file alone.
+	const { deriveKey, findPage, wordIndex } = await import('../../src/lib/hidden.mjs');
+	assert.equal(`hidden/${await findPage(await wordIndex(after), await deriveKey('grey sails at NOON!', after))}`, slug);
+});

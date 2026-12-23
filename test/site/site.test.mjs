@@ -1,6 +1,7 @@
 // Checks on the site built from the fixture world (SPEC §6, M2 "Done when").
-// Run `node scripts/build-fixture-site.mjs` first; without a fixture build in
-// dist/, these tests are skipped.
+// Run `node scripts/build-fixture-site.mjs` first, then
+// `node scripts/seal.mjs dist`, so these test what deploys. Without a fixture
+// build in dist/, they're skipped.
 
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -8,6 +9,7 @@ import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { test } from 'node:test';
 import { gunzipSync } from 'node:zlib';
+import { deriveKey, findPage, isWordIndex, openRecord } from '../../src/lib/hidden.mjs';
 import { root, loadWorld } from '../helpers.mjs';
 
 const dist = path.join(root, 'dist');
@@ -156,8 +158,8 @@ test('the sidebar lists sessions in order and drops empty groups', { skip }, asy
 
 test('search is indexed', { skip }, async () => {
 	const entry = JSON.parse(await readFile(path.join(dist, 'pagefind', 'pagefind-entry.json'), 'utf8'));
-	const pages = (await walk(dist)).filter((f) => f.endsWith('.html') && !f.endsWith('404.html')).length;
-	assert.equal(entry.languages.en.page_count, pages);
+	const pages = (await walk(dist)).filter((f) => f.endsWith('.html') && !f.endsWith('404.html') && !f.startsWith(path.join(dist, 'hidden'))).length;
+	assert.equal(entry.languages.en.page_count, pages, 'every page but the hidden ones');
 	const fragments = await readdir(path.join(dist, 'pagefind', 'fragment'));
 	const all = fragments.map((f) => gunzipSync(readFileSync(path.join(dist, 'pagefind', 'fragment', f))).toString()).join('\n');
 	assert.match(all, /Sunstone Amulet/);
@@ -299,7 +301,7 @@ test('a page with an effect: the wrapper outside the content, blanks marked, tex
 	assert.ok(end > start && end < page.indexOf('portal-mentioned-in'), '"Mentioned in" is outside the wrapper');
 	assert.match(text(page.slice(page.indexOf('portal-mentioned-in'))), /Sunstone Amulet/);
 	// Each run of █ is one span, except in code; the struck phrases are still <del>.
-	assert.equal([...page.matchAll(/<span class="portal-redacted">█+<\/span>/g)].length, 5);
+	assert.equal([...page.matchAll(/<span class="portal-redacted">█+<\/span>/g)].length, 6);
 	assert.match(page, /<code dir="auto">██ ███<\/code>/);
 	// Struck text is split into letters, for the melt; the words are unchanged.
 	assert.equal([...page.matchAll(/<del>/g)].length, 2);
@@ -353,18 +355,18 @@ test('the tab script is a bundled module, only on a page with the corrupted effe
 			if (readFileSync(path.join(dist, src.slice(BASE.length)), 'utf8').includes('visibilitychange')) decays.push(path.relative(dist, file).split(path.sep).join('/'));
 		}
 	}
-	assert.deepEqual(decays, ['items/the-harbor-ledger/index.html']);
+	assert.deepEqual(decays, ['hidden/k3v9q2m7x8p4t6wa/index.html', 'items/the-harbor-ledger/index.html']);
 });
 
 // Link previews (docs/specs/link-previews.md).
 
-test('link previews: an index entry for every compiled page but the landing page, with only what the page shows', { skip }, async () => {
+test('link previews: an index entry for every listed page but the landing page, with only what the page shows', { skip }, async () => {
 	const index = JSON.parse(await readFile(path.join(dist, 'link-previews.json'), 'utf8'));
 	const docs = path.join(root, 'src', 'content', 'docs');
 	const slugs = (await walk(docs))
 		.filter((f) => f.endsWith('.md'))
 		.map((f) => path.relative(docs, f).split(path.sep).join('/').slice(0, -3))
-		.filter((slug) => slug !== 'index');
+		.filter((slug) => slug !== 'index' && !slug.startsWith('hidden/'));
 	assert.deepEqual(Object.keys(index).sort(), slugs.sort());
 	for (const entry of Object.values(index)) assert.ok(Object.keys(entry).every((k) => ['t', 'c', 'tone', 'd', 'p'].includes(k)));
 	// Orla has a portrait, so a thumbnail; Kestrel has none.
@@ -454,4 +456,117 @@ test('skill trees: the tooltip script loads as a bundled module only on a page w
 	const css = (await walk(path.join(dist, '_astro'))).filter((f) => f.endsWith('.css')).map((f) => readFileSync(f, 'utf8')).join('\n');
 	assert.match(css, /\.portal-tree__frame\{[^}]*overflow-x:auto/);
 	assert.match(css, /svg\.portal-tree__svg\{[^}]*min-width:var\(--portal-tree-min\)/);
+});
+
+// Hidden records (docs/specs/hidden-records.md). The words are the fixture
+// Policy's.
+const CELLAR = 'hidden/k3v9q2m7x8p4t6wa';
+const LETTER = 'hidden/x8f2c5n1r7d3h9qe';
+const CELLAR_WORD = 'below the brass lantern';
+const LETTER_WORD = 'the tide keeps its own ledger';
+const json = async (...p) => JSON.parse(await readFile(path.join(dist, ...p), 'utf8'));
+/** The Markdown content area of a page, up to what follows it. */
+const contentOf = (page) => main(page).split('sl-markdown-content">')[1].split('portal-backlinks"')[0];
+
+test('hidden pages: built at their addresses, and named only by their doors', { skip }, async () => {
+	assert.match(await html(CELLAR), /<h1[^>]*>The Tide Cellar<\/h1>/);
+	// Every mention of a hidden address, or of a hidden page's title, in any file but the page itself.
+	const mentions = [];
+	for (const file of await walk(dist)) {
+		const rel = path.relative(dist, file).split(path.sep).join('/');
+		if (rel.startsWith('hidden/')) continue;
+		let content = await readFile(file);
+		if (/\.pf_(?:fragment|index|meta|filter)$/.test(file)) content = gunzipSync(content);
+		const found = content.toString('utf8').match(/k3v9q2m7x8p4t6wa|x8f2c5n1r7d3h9qe|Tide Cellar|Last Letter/gi) ?? [];
+		for (const f of found) mentions.push(`${rel}: ${f}`);
+	}
+	assert.deepEqual(mentions.sort(), ['items/the-harbor-ledger/index.html: x8f2c5n1r7d3h9qe', 'places/saltglass-coast/harrowgate/the-brass-lantern/index.html: k3v9q2m7x8p4t6wa']);
+	for (const slug of [CELLAR, LETTER]) {
+		const page = await html(slug);
+		assert.doesNotMatch(page, /data-pagefind-body/, 'not searched');
+		assert.doesNotMatch(page, /portal-mentioned-in/, 'its doors are not listed');
+		const before = page.slice(0, page.indexOf('<main'));
+		assert.doesNotMatch(before.slice(before.indexOf('<body')), new RegExp(slug), 'not in its own sidebar');
+	}
+	assert.doesNotMatch(await html(LETTER), /Tide Cellar/);
+});
+
+test('"Mentioned in" and the counts leave hidden pages out', { skip }, async () => {
+	// The Tide Cellar links to the tavern, to Wren, and to Tamsin. None of them says so.
+	for (const slug of ['places/saltglass-coast/harrowgate/the-brass-lantern', 'party/main/wren-ashdown', 'party/main/tamsin-reed']) assert.doesNotMatch(text(await html(slug)), /Tide Cellar|Last Letter/, slug);
+	// The landing page counts a group's pages as its browse page lists them.
+	const landing = text(main(await html('')));
+	const listed = [...main(await html('browse/places')).matchAll(/<li>/g)].length;
+	assert.match(landing, new RegExp(`Places ${listed} pages`));
+});
+
+test('secret doors: ordinary links in the page text, styled as the text around them by CSS alone', { skip }, async () => {
+	assert.ok(contentOf(await html('places/saltglass-coast/harrowgate/the-brass-lantern')).includes(`<a href="${BASE}/${CELLAR}/">the cellar stairs</a>`));
+	// One inside a blank is a blank, so it glitches like the others.
+	assert.ok(contentOf(await html('items/the-harbor-ledger')).includes(`<a href="${BASE}/${LETTER}/"><span class="portal-redacted">██████</span></a>`));
+	const css = (await walk(path.join(dist, '_astro'))).filter((f) => f.endsWith('.css')).map((f) => readFileSync(f, 'utf8')).join('\n');
+	const door = /\.sl-markdown-content a\[href\^=["']?\/iridian-portal\/hidden\/["']?\]\{([^}]*)\}/g;
+	const [rule, highContrast] = [...css.matchAll(door)].map((m) => m[1]);
+	assert.match(rule, /color:inherit/);
+	assert.match(rule, /text-decoration:none/);
+	assert.match(highContrast, /color:canvastext/i);
+});
+
+test("a sealed record's other names are nowhere on the site", { skip }, async () => {
+	// The page has one, so this can fail.
+	assert.match(await readFile(path.join(root, 'src', 'content', 'docs', `${LETTER}.md`), 'utf8'), /The Thirteenth Bell/);
+	for (const file of await walk(dist)) {
+		let content = await readFile(file);
+		if (/\.pf_(?:fragment|index|meta|filter)$/.test(file)) content = gunzipSync(content);
+		assert.ok(!/thirteenth bell/i.test(content.toString('utf8')), `${path.relative(dist, file)} holds a sealed record's other name`);
+	}
+});
+
+test('words of power: each word leads to its page, and a wrong one nowhere', { skip }, async () => {
+	const index = await json('words.json');
+	assert.ok(isWordIndex(index));
+	assert.equal(index.entries.length, 2);
+	const lead = async (word) => findPage(index, await deriveKey(word, index));
+	assert.equal(await lead(CELLAR_WORD), CELLAR.split('/')[1]);
+	assert.equal(await lead('The Tide—keeps its own ledger!'), LETTER.split('/')[1]);
+	assert.equal(await lead('the tide keeps its own secrets'), null);
+	// No key, and no word, is in anything that's served.
+	const keys = JSON.parse(await readFile(path.join(root, 'src', 'content', 'hidden.json'), 'utf8')).pages.flatMap((p) => p.keys);
+	assert.equal(keys.length, 2);
+	for (const file of await walk(dist)) {
+		const content = readFileSync(file).toString('utf8');
+		for (const needle of [...keys, CELLAR_WORD, LETTER_WORD]) assert.ok(!content.includes(needle), `${path.relative(dist, file)} holds a key or a word`);
+	}
+});
+
+test('a sealed record: the seal, no "On this page", nothing of its text, and a file its word opens', { skip }, async () => {
+	const page = await html(LETTER);
+	assert.match(page, /<h1[^>]*>Orla(?:'|&#39;)s Last Letter<\/h1>/);
+	assert.match(text(main(page)), /Handout A letter in a captain's hand, never sent\. This record is sealed\./);
+	assert.equal([...page.matchAll(/data-seal="x8f2c5n1r7d3h9qe"/g)].length, 1);
+	assert.doesNotMatch(page, /starlight-toc|On this page/);
+	assert.match(page, /<div class="sl-markdown-content"><\/div>/, 'sealed: run `node scripts/seal.mjs dist` first');
+	assert.doesNotMatch(page, /<form|<input[^>]*type="text"/, 'the prompt is built by its script');
+	for (const words of ['harbor books', 'Lamp Goes Out', 'cellar stair', 'if-the-lamp']) assert.ok(!page.includes(words), 'the record is in its page');
+	const index = await json('words.json');
+	const record = await json('sealed', 'x8f2c5n1r7d3h9qe.json');
+	const opened = await openRecord(record, await deriveKey(LETTER_WORD, index));
+	assert.match(opened, /The harbor books balance to the penny/);
+	assert.match(opened, /<h2 id="if-the-lamp-goes-out">/);
+	assert.equal(await openRecord(record, await deriveKey(CELLAR_WORD, index)), null);
+	assert.deepEqual(await readdir(path.join(dist, 'sealed')), ['x8f2c5n1r7d3h9qe.json']);
+});
+
+test('the search script is a bundled module on every page, and the seal script only on a sealed record', { skip }, async () => {
+	const seals = [];
+	for (const file of (await walk(dist)).filter((f) => f.endsWith('.html'))) {
+		const page = await readFile(file, 'utf8');
+		const sources = [...page.matchAll(/<script type="module" src="([^"]+)"><\/script>/g)].map((m) => readFileSync(path.join(dist, m[1].slice(BASE.length)), 'utf8'));
+		// Each names what it looks for: the results it goes above, and the seal.
+		assert.equal(sources.filter((s) => s.includes('pagefind-ui__drawer')).length, 1, path.relative(dist, file));
+		if (sources.some((s) => s.includes('portal-seal__prompt'))) seals.push(path.relative(dist, file).split(path.sep).join('/'));
+	}
+	assert.deepEqual(seals, [`${LETTER}/index.html`]);
+	// An unlisted page is a page like any other: it has its previews.
+	assert.match(await html(CELLAR), /MarkdownContent\.astro_astro_type_script/);
 });

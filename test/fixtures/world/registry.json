@@ -18,7 +18,10 @@
     { "name": "The Tide Mother", "note": "The Tide Mother" },
     { "name": "Mother of Tides", "note": "The Tide Mother" },
     { "name": "The Saltglass Compact", "note": "The Saltglass Compact" },
-    { "name": "The Lantern Path", "note": "The Lantern Path" }
+    { "name": "The Lantern Path", "note": "The Lantern Path" },
+    { "name": "The Tide Cellar", "note": "The Tide Cellar" },
+    { "name": "Orla's Last Letter", "note": "Orla's Last Letter" },
+    { "name": "The Thirteenth Bell", "note": "Orla's Last Letter" }
   ],
   "structural": [
     "Home",

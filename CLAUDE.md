@@ -77,9 +77,11 @@ red-team branch (SPEC §6).
 npm ci
 npm test                                     # unit tests (test/unit/)
 npm run build:fixture                        # compile the fixture world, stage it, build
-npm run check:site && npm run test:site      # privacy check and site tests on dist/
+npm run check:site && npm run seal           # privacy check on dist/, then seal the sealed records
+npm run check:site -- --sealed               # the same check on what's deployed: nothing sealed is readable
+npm run test:site                            # site tests, on the sealed build
 npm run stage -- ../iridian-portal-content   # copy content docs/ and assets/ into src/content/
-npm run build && npm run check:site          # build, then the privacy check on dist/
+npm run build && npm run check:site          # build, then the privacy check on dist/ (then seal, as above)
 npm run dev                                  # http://localhost:4321/iridian-portal/
 ```
 
@@ -95,8 +97,8 @@ settings are `.claude/sync-settings.json` (not `.claude/settings.json`, so
 they don't lock down development sessions in this repo). Tests run the
 generator against a fake CLI (`test/fake-claude.mjs`), never real Claude.
 Running the sync with `--preflight` stages real pages into the git-ignored
-`src/content/docs/` and `dist/`; run `npm run build:fixture` again before
-the site tests. The build
+`src/content/docs/` and `dist/`; run `npm run build:fixture` and
+`npm run seal` again before the site tests. The build
 runs the content guard first (`src/integrations/content-guard.mjs`); set
 `PORTAL_GUARD_VERBOSE=1` to list failing files locally.
 
@@ -293,6 +295,24 @@ text.
   stays plain Markdown (struck text, `█` blanks, a warning callout), and
   the effect is styling, not evidence. Never on a session page or the
   landing page.
+- **Hidden pages** (SPEC §5.2). The DM may rule a page `unlisted` (published
+  at an unguessable address, and listed nowhere) or `sealed` (that, and its
+  text stays encrypted on the site until a reader finds its word).
+  - **Hidden isn't unpublished.** A hidden page needs the same evidence as
+    any page: page sources can be read, and words guessed.
+  - `access` comes from the DM's ruling, and the tooling sets it. Never
+    write it yourself.
+  - A **secret door** is a link, in a page's text, to a hidden page. Any
+    link to one is a door. Add one only where a ruling on the page's own note
+    asks for it, or, in an interactive session, the DM does (record it).
+  - **Never write a word of power anywhere:** not in a page, a source, a
+    held item, a report, a commit message, or a log. Words live only in the
+    Policy and in note frontmatter.
+  - A sealed record's title, badges, and description show on its seal. Its
+    title should be a description that gives nothing away ("A Sealed
+    Letter"), unless the DM says otherwise.
+  - A sealed record holds no images, downloads, or skill trees: each is a
+    public file of its own, which the seal wouldn't cover.
 - **When in doubt, leave it out.** Don't paraphrase around a secret ("her
   past is complicated" still says there's a secret). A shorter page is always
   fine, and a stub with an Overview and the cited events is a good page.

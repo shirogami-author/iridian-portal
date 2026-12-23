@@ -47,6 +47,10 @@
 //   its line, and a directive written by hand hold the page (`trees:*`).
 //   Without an index, the embed is dropped. A session page's tree embeds are
 //   dropped, and a landing page can't show one.
+// - A link to a hidden page (docs/specs/hidden-records.md) resolves to its
+//   address like any other: that's a secret door. A link into a sealed record
+//   loses its `#heading`, which would show the record's heading, and the
+//   landing page never has a door: its link stays plain text.
 // - `lastUpdated` changes only when the compiled page changes.
 //
 // Prints counts only, unless run with --verbose (for private debugging).
@@ -237,10 +241,15 @@ export function collectHeadings(lines) {
  * @param {Map<string, Set<string>>} [options.noteEmbeds]  note → the images
  *   its sanitized text embeds (`embedsIn`). When given, a page may embed only
  *   its own note's images (`images:not-in-note`).
+ * @param {Record<string, 'unlisted' | 'sealed'> | null} [options.access]  the
+ *   rulings that hide pages, by note (`run.hidden.access`). When given, a held
+ *   page doesn't revert to a compiled copy made under another ruling: an
+ *   unlisted page that's now sealed keeps its address, so its old copy, in
+ *   plain text, sits at the same slug.
  * @returns {{ pages: object[], failures: object[], stats: object }} `pages`
  *   includes held pages kept at their previous version (`reverted: true`).
  */
-export function compileSources({ sources, manifest, registry, previous = new Map(), today, exclude = new Set(), noteTitles = [], datesFrom = new Map(), images = null, noteEmbeds = null }) {
+export function compileSources({ sources, manifest, registry, previous = new Map(), today, exclude = new Set(), noteTitles = [], datesFrom = new Map(), images = null, noteEmbeds = null, access = null }) {
 	const index = manifestIndex(manifest);
 	// Which note a bare link's target is the title of, case-insensitively.
 	const titleOf = new Map();
@@ -462,6 +471,7 @@ export function compileSources({ sources, manifest, registry, previous = new Map
 		...[...exclude].filter(publishable).map((note) => [note, manifest[note].slug]),
 	];
 	const linkTargets = new Map(good);
+	const ruledAccess = (note) => (Object.hasOwn(access, note) ? access[note] : undefined);
 	for (const [note, slug] of heldNotes) {
 		const before = typeof slug === 'string' && !goodSlugs.has(slug) && (slugOwners.get(slug)?.length ?? 0) <= 1 ? previous.get(slug) : undefined;
 		if (before === undefined || linkTargets.has(note)) continue;
@@ -472,8 +482,9 @@ export function compileSources({ sources, manifest, registry, previous = new Map
 			if (!(err instanceof FrontmatterError)) throw err;
 			continue;
 		}
+		if (access && parsed.data.access !== ruledAccess(note)) continue;
 		goodSlugs.add(slug);
-		linkTargets.set(note, { slug, headings: collectHeadings(parsed.body.split('\n')) });
+		linkTargets.set(note, { slug, data: parsed.data, headings: collectHeadings(parsed.body.split('\n')) });
 		pages.push({ note, slug, path: `docs/${slug}.md`, text: before, data: parsed.data, body: parsed.body, changed: false, reverted: true });
 		stats.reverted += 1;
 	}
@@ -488,8 +499,10 @@ export function compileSources({ sources, manifest, registry, previous = new Map
 			}
 			const text = display(link);
 			if (!targetDraft) return text;
-			const anchorId = link.heading ? targetDraft.headings.get(githubSlug(headingText(link.heading, display))) : undefined;
-			if (targetDraft === draft) {
+			const other = targetDraft !== draft;
+			if (other && draft.slug === INDEX_SLUG && targetDraft.data.access !== undefined) return text;
+			const anchorId = link.heading && !(other && targetDraft.data.access === 'sealed') ? targetDraft.headings.get(githubSlug(headingText(link.heading, display))) : undefined;
+			if (!other) {
 				return anchorId ? `[${escapeLabel(text)}](#${anchorId})` : text;
 			}
 			return `[${escapeLabel(text)}](${slugToHref(targetDraft.slug)}${anchorId ? `#${anchorId}` : ''})`;

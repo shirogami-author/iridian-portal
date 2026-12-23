@@ -4,8 +4,9 @@
 //
 // - Only links inside the compiled Markdown (`.sl-markdown-content`) that
 //   point at another page in the preview index. Citation marks, the
-//   References list, heading anchors, same-page anchors, downloads, and
-//   links to the current page are left alone.
+//   References list, heading anchors, same-page anchors, downloads, links
+//   to the current page, and doors (links to hidden pages,
+//   docs/specs/hidden-records.md) are left alone.
 // - The index (/link-previews.json) is fetched on the first pointer, focus,
 //   or touch on such a link. Until it arrives, or if it fails, links behave
 //   as they always have.
@@ -18,6 +19,7 @@
 
 import { BASE, slugToHref } from '../lib/model.mjs';
 import { el, hideCard, makeCard, place as placeCard, showCard, topBound } from './card.js';
+import { previewSlug } from './preview-slug.js';
 
 const INDEX_URL = `${BASE}/link-previews.json`;
 const TONES = new Set(['accent', 'green', 'red', 'gold', 'blue', 'purple', 'neutral']);
@@ -70,26 +72,7 @@ function candidateSlug(link) {
 	if (!(link instanceof HTMLAnchorElement) || !content?.contains(link)) return null;
 	if (link.closest('sup.portal-cite, .portal-references, .sl-anchor-link')) return null;
 	if (link.hasAttribute('download')) return null;
-	const href = link.getAttribute('href') ?? '';
-	if (!href.startsWith(`${BASE}/`)) return null;
-	let url;
-	try {
-		url = new URL(link.href);
-	} catch {
-		return null;
-	}
-	if (url.origin !== location.origin) return null;
-	const page = (pathname) => pathname.replace(/\/+$/, '');
-	if (page(url.pathname) === page(location.pathname)) return null;
-	const rest = url.pathname.slice(BASE.length + 1);
-	if (rest === 'downloads' || rest.startsWith('downloads/')) return null;
-	let slug;
-	try {
-		slug = decodeURIComponent(page(rest));
-	} catch {
-		return null;
-	}
-	return slug || null;
+	return previewSlug(link.getAttribute('href') ?? '', location.href);
 }
 
 /** The index entry for a link, if the index has loaded and knows it. */

@@ -727,6 +727,14 @@ test('held items from the checks ask a usable question, with a ruling that would
 	const real = checkQuestion('Wren Ashdown', [{ code: 'names:real', detail: '' }, { code: 'links:broken', detail: '/x/' }], 'was left out');
 	assert.match(real.question, /real-world name.*Other check failures: links:broken\./);
 	assert.equal(real.proposed_ruling, null);
+	// Hidden pages: what to do, and never the word.
+	const ask = (code, detail = '') => checkQuestion('Harbor Letter', [{ code, detail }], 'was left out');
+	assert.match(ask('access:sealed-word', '0').question, /needs one word of power, and it has none that works\. Add a ruling for \[\[Harbor Letter\]\]/);
+	assert.match(ask('access:sealed-word', '3').question, /it has 3\. Remove all but one/);
+	assert.match(checkQuestion('Harbor Letter', [{ code: 'sealed:media', detail: 'image' }, { code: 'sealed:media', detail: 'skill tree' }], 'was left out').question, /it shows an image and a skill tree\./);
+	assert.match(ask('links:sealed-heading').question, /a heading inside a record that is now sealed/);
+	assert.match(ask('access:mismatch').question, /a fault in the sync/);
+	for (const code of ['access:sealed-word', 'sealed:media', 'links:sealed-heading', 'access:mismatch']) assert.doesNotMatch(ask(code, '0').question, /Other check failures/);
 });
 
 test('images: an embedded image is published hash-named, and an image ruling takes it down with its page', async () => {
@@ -824,4 +832,673 @@ test('skill trees: a ruled tree is published by hash; a point spent in the vault
 	assert.deepEqual(held.content.removed, ['items/a-curious-trinket']);
 	assert.ok(held.checkFailures.some((f) => f.note === 'Sunstone Amulet' && f.issues.some((i) => i.code === 'trees:held' || i.code === 'trees:missing')));
 	assert.equal(w.remoteFile('content', `assets/trees/${next}/tree.json`), null);
+});
+
+// ---------------------------------------------------------------------------
+// Hidden pages (docs/specs/hidden-records.md). The words here are invented.
+
+const LANTERN = 'The Brass Lantern';
+const AMULET = 'Sunstone Amulet';
+const lanternFile = (w) => path.join(w.vault, 'Locations', 'Saltglass Coast', 'Harrowgate', 'The Brass Lantern.md');
+const amuletFile = (w) => path.join(w.vault, 'Items', 'Sunstone Amulet.md');
+const LANTERN_PAGE = '---\ntitle: "The Tavern on the Quay"\ndescription: "A tavern."\ncategory: "place"\n---\n\nCasks and lamplight ([[Session 02]]).\n\n## The Back Stair\n\nA stair goes down.\n';
+const AMULET_PAGE = '---\ntitle: "A Curious Trinket"\ndescription: "A warm amulet."\ncategory: "item"\n---\n\nSold at [[The Brass Lantern|the quay]], by [[The Brass Lantern#The Back Stair|the stair]].\n';
+const LISTED = 'places/the-tavern-on-the-quay';
+
+/** Put page sources in the state repo by hand, as the vault's /portal-page helper does. */
+async function publishSources(w, pages) {
+	const file = path.join(w.state, 'manifest.json');
+	const manifest = JSON.parse(await readFile(file, 'utf8'));
+	for (const [note, [slug, text]] of Object.entries(pages)) {
+		if (slug) manifest[note] = { status: 'published', slug };
+		await writeFile(path.join(w.state, 'sources', 'published', `${note}.md`), text);
+	}
+	await writeFile(file, JSON.stringify(manifest));
+	git(w.state, 'add', '--all');
+	git(w.state, 'commit', '--quiet', '-m', 'portal-page: publish');
+	git(w.state, 'push', '--quiet', 'origin', 'HEAD:main');
+}
+async function twoPages() {
+	const w = await world();
+	await publishSources(w, { [LANTERN]: [LISTED, LANTERN_PAGE], [AMULET]: ['items/a-curious-trinket', AMULET_PAGE] });
+	return w;
+}
+const quiet = { budget: '0' };
+const manifestOf = (w) => JSON.parse(w.remoteFile('state', 'manifest.json'));
+const keysAt = (w, ref = 'main') => {
+	try {
+		return git(w.remotes.content, 'show', `${ref}:assets/hidden.json`);
+	} catch {
+		return null;
+	}
+};
+const contentFiles = (w, ref = 'main') => git(w.remotes.content, 'ls-tree', '-r', '--name-only', ref).split('\n');
+
+test('hidden pages: one address, from the first run until the page is listed again, and nothing is re-queued', async () => {
+	const w = await twoPages();
+	const listed = await w.run(quiet);
+	assert.ok(listed.content.added.includes(LISTED));
+	assert.equal(keysAt(w), null, 'no keys file until something is hidden');
+	const queued = JSON.parse(w.remoteFile('state', 'state.json')).queue;
+
+	/** Run, and check that every place the address is written agrees. */
+	const step = async (note, message, options = {}) => {
+		if (message) w.vaultCommit(message);
+		const run = await w.run({ ...quiet, ...options });
+		assert.ok(run.gate.proceed);
+		assert.equal(run.usage.generator, 0);
+		assert.equal(run.sessions.written, 0, 'no session looks rewritten');
+		assert.deepEqual(run.generated, []);
+		for (const [n, { reasons }] of Object.entries(run.queue)) assert.deepEqual(reasons, queued[n]?.reasons ?? reasons.filter((r) => r !== 'policy'), n);
+		const { slug } = manifestOf(w)[note];
+		if (!slug.startsWith('hidden/')) return slug;
+		assert.match(slug, /^hidden\/[a-z0-9]{16}$/);
+		assert.deepEqual(contentFiles(w).filter((f) => f.startsWith('docs/hidden/')), [`docs/${slug}.md`]);
+		assert.deepEqual(JSON.parse(keysAt(w)).pages.map((p) => p.page), [slug]);
+		const doors = [w.remoteFile('content', 'docs/items/a-curious-trinket.md'), w.remoteFile('content', 'docs/sessions/act-1/session-02.md')].join('\n');
+		assert.deepEqual([...new Set(doors.match(/hidden\/[a-z0-9]+/g))], [slug]);
+		return slug;
+	};
+
+	await edit(policyFile(w), '## Handouts', `- [[${LANTERN}]]: unlisted\n\n## Handouts`);
+	const token = await step(LANTERN, 'hide it');
+	assert.match(token, /^hidden\//);
+	assert.equal(w.remoteFile('content', `docs/${LISTED}.md`), null);
+	assert.match(w.remoteFile('content', `docs/${token}.md`), /^access: "unlisted"$/m);
+	const keys = keysAt(w);
+	assert.equal((await w.run(quiet)).gate.proceed, false, 'a quiet night stays quiet');
+
+	// The same address on a forced run, after a retitle, with a word, and sealed.
+	assert.equal(await step(LANTERN, null, { tooling: 'b'.repeat(40) }), token);
+	assert.equal(keysAt(w), keys, 'the keys file is the same, byte for byte');
+	await publishSources(w, { [LANTERN]: [null, w.remoteFile('state', `sources/published/${LANTERN}.md`).replace('The Tavern on the Quay', 'A Tavern') + '\n'] });
+	assert.equal(await step(LANTERN, null), token);
+	await edit(policyFile(w), '## Handouts', `- [[${LANTERN}]]: word grey sails at midnight\n\n## Handouts`);
+	assert.equal(await step(LANTERN, 'a word'), token);
+	await edit(policyFile(w), `- [[${LANTERN}]]: unlisted`, `- [[${LANTERN}]]: sealed`);
+	assert.equal(await step(LANTERN, 'seal it'), token);
+	assert.match(w.remoteFile('content', `docs/${token}.md`), /^access: "sealed"$/m);
+	assert.equal(JSON.parse(keysAt(w)).pages[0].sealed, true);
+	// A link into a sealed record doesn't say what's in it.
+	assert.doesNotMatch(w.remoteFile('content', 'docs/items/a-curious-trinket.md'), /back-stair/);
+
+	// Held, then back.
+	await edit(policyFile(w), `- [[${LANTERN}]]: word grey sails at midnight\n`, '');
+	w.vaultCommit('no word');
+	const held = await w.run(quiet);
+	assert.deepEqual(held.content.removed, [token]);
+	assert.deepEqual(JSON.parse(keysAt(w)).pages, []);
+	assert.equal(JSON.parse(keysAt(w)).salt, JSON.parse(keys).salt);
+	assert.doesNotMatch(w.remoteFile('content', 'docs/items/a-curious-trinket.md'), /hidden\//);
+	await edit(policyFile(w), '## Handouts', `- [[${LANTERN}]]: word grey sails at midnight\n\n## Handouts`);
+	assert.equal(await step(LANTERN, 'the word again'), token);
+
+	// Renamed, with the Policy still naming the old title: still sealed, still there.
+	await rename(lanternFile(w), path.join(path.dirname(lanternFile(w)), 'The Old Lantern.md'));
+	assert.equal(await step('The Old Lantern', 'rename'), token);
+	assert.match(w.remoteFile('content', `docs/${token}.md`), /^access: "sealed"$/m);
+
+	// Listed again, then hidden again: a new address.
+	await edit(policyFile(w), `- [[${LANTERN}]]: sealed\n`, '');
+	assert.equal(await step('The Old Lantern', 'list it'), 'places/a-tavern');
+	assert.doesNotMatch(w.remoteFile('content', 'docs/places/a-tavern.md'), /access/);
+	assert.ok(!contentFiles(w).some((f) => f.startsWith('docs/hidden/')));
+	await edit(path.join(path.dirname(lanternFile(w)), 'The Old Lantern.md'), 'tags:\n', 'portal:\n  - "unlisted"\ntags:\n');
+	const again = await step('The Old Lantern', 'hide it again, in frontmatter');
+	assert.match(again, /^hidden\//);
+	assert.notEqual(again, token);
+});
+
+test('hidden pages, PR mode: the address and the salt hold while the PR is open, and a changed word alone changes the keys', async () => {
+	const w = await twoPages();
+	await edit(lanternFile(w), 'tags:\n', 'portal:\n  - "sealed"\n  - "word grey sails at midnight"\ntags:\n');
+	w.vaultCommit('seal it');
+	const pr = 'sync/pending';
+	const night = async (options = {}) => {
+		git(w.content, 'fetch', '--quiet', '--prune', 'origin');
+		return w.run({ mode: 'pr', ...quiet, ...options });
+	};
+	assert.equal((await night()).pushed.pr, 'updated');
+	const slug = manifestOf(w)[LANTERN].slug;
+	const keys = keysAt(w, pr);
+	assert.equal(JSON.parse(keys).pages[0].page, slug);
+	assert.ok(contentFiles(w, pr).includes(`docs/${slug}.md`));
+	assert.equal(keysAt(w), null, 'content main has no keys file yet');
+
+	const same = await night({ tooling: 'b'.repeat(40), today: '2026-12-05' });
+	assert.equal(same.pushed.pr, 'unchanged');
+	assert.equal(keysAt(w, pr), keys);
+
+	await edit(lanternFile(w), 'grey sails at midnight', 'grey sails at noon');
+	w.vaultCommit('another word');
+	const reworded = await night({ tooling: 'b'.repeat(40) });
+	assert.deepEqual(reworded.gate.reasons, ['policy'], 'only the word changed');
+	assert.ok(!reworded.queue[LANTERN]?.reasons.includes('policy'));
+	assert.equal(reworded.hiddenPages.keysChanged, true);
+	const [before, after] = [JSON.parse(keys), JSON.parse(keysAt(w, pr))];
+	assert.deepEqual([after.salt, after.pages[0].page], [before.salt, slug]);
+	assert.notDeepEqual(after.pages[0].keys, before.pages[0].keys);
+
+	// Listed again before the PR was merged: main never had a keys file, so it needs none.
+	await edit(lanternFile(w), 'portal:\n  - "sealed"\n  - "word grey sails at noon"\n', '');
+	w.vaultCommit('list it');
+	await night();
+	assert.equal(keysAt(w, pr), null);
+	assert.ok(contentFiles(w, pr).includes(`docs/${LISTED}.md`));
+});
+
+test('hidden pages: a word reaches no file the sync writes, no input of the generator, and no line it prints', async () => {
+	const { normalizeWord } = await import('../../src/lib/hidden.mjs');
+	const w = await twoPages();
+	const phrases = ['Grey sails at midnight', 'under the harbor stair', 'nine bells and a lamp', 'the salt remembers us', 'quartz', 'a lantern for the drowned', 'when the gulls fall silent', 'seven ropes unwound'];
+	const short = 'zqxw';
+	// In the Policy and in frontmatter, in the right form, dropped, and in the wrong form.
+	await edit(policyFile(w), '## Handouts', [
+		`- [[${LANTERN}]]: sealed`,
+		`- [[${LANTERN}]]: word ${phrases[0]}`,
+		`- [[Harbor Letter]]: unlisted`,
+		`- [[Harbor Letter]]: word ${phrases[1]}`,
+		`- [[Harbor Letter]]: word: ${phrases[2]}`,
+		`- [[Harbor Letter]]: the word is ${phrases[3]}`,
+		`- [[Harbor Letter]]: word ${phrases[4]}`,
+		`- [[Harbor Letter]]: word ${short}`,
+		`- [[Wren Ashdown]]: word ${phrases[5]}`,
+		'',
+		'## Handouts',
+	].join('\n'));
+	await edit(amuletFile(w), 'tags:\n', `portal:\n  - "sealed"\n  - "word ${phrases[6]}"\n  - "word ${phrases[7]}"\n  - "word ${phrases[0].toUpperCase()}!"\ntags:\n`);
+	w.vaultCommit('hide things');
+
+	const files = async (dir) => (await readdir(dir, { recursive: true, withFileTypes: true })).filter((e) => e.isFile() && !path.relative(dir, e.parentPath).split(path.sep).includes('.git')).map((e) => path.join(e.parentPath, e.name));
+	const search = async (label, texts) => {
+		for (const [where, text] of texts) {
+			const [raw, normal] = [text.toLowerCase(), normalizeWord(text)];
+			for (const phrase of phrases) assert.ok(!raw.includes(phrase.toLowerCase()) && !normal.includes(normalizeWord(phrase)), `${label}: a word is in ${where}`);
+			assert.ok(!raw.includes(short), `${label}: a word is in ${where}`);
+		}
+	};
+	const searchAll = async (label, work) => {
+		const all = [...(await files(work)), ...(await files(w.content)), ...(await files(w.state))];
+		await search(label, await Promise.all(all.map(async (f) => [f, `${f}\n${await readFile(f, 'latin1')}\n${await readFile(f, 'utf8')}`])));
+		// Every commit, message and all.
+		for (const name of ['content', 'state']) await search(label, [[`${name} history`, git(w.remotes[name], 'log', '-p', '--all')]]);
+		return all.map((f) => path.basename(f));
+	};
+
+	// As CI runs it, with everything it prints.
+	const work = path.join(w.dir, 'work-words');
+	const script = path.resolve('scripts', 'sync.mjs');
+	const cli = (...args) => execFileSync(process.execPath, [script, ...args, '--work', work, '--mode', 'direct'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+	const printed = [
+		cli('prepare', '--raw', w.vault, '--state', w.state, '--content', w.content, '--portal-ref', SHA, '--generator', 'stub'),
+		cli('generate', '--state', w.state, '--raw', path.join(w.dir, 'gone')),
+		cli('finish', '--raw', w.vault, '--state', w.state, '--content', w.content),
+	].join('\n');
+	await search('direct', [['the output', printed]]);
+	assert.match(printed, /^hidden: 2 hidden pages \(1 sealed\), 3 words; 4 ruling warning\(s\) \(/m);
+	for (const code of ['access:form: 1', 'words:short: 1', 'words:listed: 1', 'words:duplicate: 1']) assert.ok(printed.includes(code), code);
+	assert.doesNotMatch(printed, /Lantern|Harbor|Amulet|Wren|hidden\//);
+	const names = await searchAll('direct', work);
+	for (const name of ['run.json', 'report.md', 'corpus.json', 'hidden.json', 'held.json', 'state.json']) assert.ok(names.includes(name), name);
+
+	const run = JSON.parse(await readFile(path.join(work, 'run.json'), 'utf8'));
+	assert.deepEqual(run.hidden.access, { [LANTERN]: 'sealed', 'Harbor Letter': 'unlisted', [AMULET]: 'sealed' });
+	assert.deepEqual(run.hidden.unsealable, { [AMULET]: 2 });
+	assert.deepEqual(run.hidden.words, { [LANTERN]: 1, 'Harbor Letter': 2, [AMULET]: 2 });
+	assert.deepEqual(Object.keys(run.hidden).sort(), ['access', 'unsealable', 'warnings', 'words']);
+	const report = await readFile(path.join(work, 'report.md'), 'utf8');
+	assert.match(report, /- Hidden pages: 2 hidden pages \(1 sealed\), 3 words\. Their keys file changed\./);
+	assert.match(report, /- \*\*Harbor Letter\*\* \(access:form\): /);
+	const [item] = JSON.parse(w.remoteFile('state', 'held.json')).items.filter((h) => h.note === AMULET);
+	assert.deepEqual(item.codes, ['access:sealed-word']);
+	assert.match(item.question, /exactly one word of power, and it has 2\. Remove all but one/);
+
+	// With the Claude generator, for what it's given to read.
+	const claude = await w.run({ mode: 'pr', tooling: 'c'.repeat(40), claude: { fake: { default: { decision: 'exclude', reason: 'not met' } } } });
+	assert.ok(claude.batchUsage.length > 0);
+	const inputs = await searchAll('claude', path.join(w.dir, 'work-1'));
+	assert.ok(inputs.includes('batch.md') && inputs.includes('access.json'));
+	const access = JSON.parse(await readFile(path.join(w.dir, 'work-1', 'scratch-gen-1', 'check', 'access.json'), 'utf8'));
+	assert.deepEqual(access, run.hidden.access);
+});
+
+test('hidden pages: only the hidden corpus may hold a word, from a DM note kept whole', async () => {
+	const w = await twoPages();
+	await writeFile(path.join(w.vault, 'DM Notes', 'Handouts', 'Unsent Note.md'), '---\nportal:\n  - "sealed"\n  - "word grey sails at midnight"\n---\n\nNever handed out.\n');
+	w.vaultCommit('plan a handout');
+	const run = await w.run(quiet);
+	assert.deepEqual(run.hidden, { access: {}, unsealable: {}, words: {}, warnings: [{ code: 'access:unknown-note', note: 'Unsent Note' }] });
+	const holding = [];
+	for (const e of await readdir(path.join(w.dir, 'work-1'), { recursive: true, withFileTypes: true })) {
+		if (e.isFile() && /grey sails/.test(await readFile(path.join(e.parentPath, e.name), 'utf8'))) holding.push(e.name);
+	}
+	assert.deepEqual(holding, ['corpus.json']);
+	assert.doesNotMatch(git(w.remotes.content, 'log', '-p') + git(w.remotes.state, 'log', '-p'), /grey sails/);
+});
+
+test('hidden pages: a plain copy never comes back when an unlisted page is sealed, however the page fails', async () => {
+	const { compileAndCheck } = await import('../../scripts/sync.mjs');
+	const { loadRegistry } = await import('../../scripts/lib/names.mjs');
+	const { accessSource } = await import('../../scripts/lib/generator.mjs');
+	const slug = 'hidden/k3v9q2m7x8p4t6wa';
+	const good = accessSource(LANTERN_PAGE.replace(' ([[Session 02]])', ''), 'sealed');
+	const base = { registry: loadRegistry({ names: [], structural: [] }), today: '2026-12-02', vaultNames: [], vaultFolders: [], hidden: [], realNames: [] };
+	const compile = (text, { previous = new Map(), access = { [LANTERN]: 'sealed' }, unsealable = {}, more = {}, manifest = {} } = {}) =>
+		compileAndCheck({ ...base, published: { [LANTERN]: text, ...more }, manifest: { [LANTERN]: { status: 'published', slug }, ...manifest }, previous, access, unsealable });
+	const copyOf = (text, access) => new Map([[slug, compile(accessSource(text, access), { access: { [LANTERN]: access } }).pages[0].text]]);
+	const plain = copyOf(good, 'unlisted');
+	assert.match(plain.get(slug), /access: "unlisted"[\s\S]*A stair goes down/);
+
+	const failures = {
+		'an unreadable source': good.replace('category: "place"', 'category: "place'),
+		'no frontmatter': 'A stair goes down.\n',
+		'an unknown field': good.replace('category:', 'mood: "grim"\ncategory:'),
+		'a bad category': good.replace('"place"', '"tavern"'),
+		'a callout the site has no style for': `${good}\n> [!riddle] A riddle\n> x\n`,
+		'an external link': `${good}\nSee https://example.com/.\n`,
+		'an image': `${good}\n![x](../../assets/images/${'a'.repeat(32)}.webp)\n`,
+		'a category that cannot be hidden': good.replace('category: "place"', 'category: "hero"\ncampaign: "main"'),
+	};
+	for (const [why, text] of Object.entries(failures)) {
+		const result = compile(text, { previous: plain });
+		assert.deepEqual(result.pages, [], why);
+		assert.equal(result.failures[0]?.outcome, 'left out', why);
+		assert.deepEqual(compile(accessSource(text, undefined), { previous: plain, access: {} }).pages.filter((p) => p.data.access), [], `${why}, listed again`);
+	}
+	for (const [count, unsealable] of [[0, { [LANTERN]: 0 }], [2, { [LANTERN]: 2 }]]) {
+		const result = compile(good, { previous: plain, unsealable });
+		assert.deepEqual([result.pages, result.failures[0].issues], [[], [{ code: 'access:sealed-word', detail: String(count) }]]);
+	}
+	// A record sealed last time too may keep that version, unless it has lost its word.
+	const sealed = copyOf(good, 'sealed');
+	const bad = failures['a bad category'];
+	assert.equal(compile(bad, { previous: sealed }).pages[0].text, sealed.get(slug));
+	assert.deepEqual(compile(bad, { previous: sealed, unsealable: { [LANTERN]: 0 } }).pages, []);
+	assert.deepEqual(compile(bad, { previous: sealed, access: { [LANTERN]: 'unlisted' } }).pages, []);
+
+	// Another page's old copy, from when the record was unlisted, names its heading: it goes too.
+	const door = AMULET_PAGE;
+	const both = { more: { [AMULET]: door }, manifest: { [AMULET]: { status: 'published', slug: 'items/a-curious-trinket' } } };
+	const old = compile(accessSource(good, 'unlisted'), { ...both, access: { [LANTERN]: 'unlisted' } });
+	const previous = new Map(old.pages.map((p) => [p.slug, p.text]));
+	assert.match(previous.get('items/a-curious-trinket'), /#the-back-stair/);
+	const now = compile(good, { ...both, more: { [AMULET]: door.replace('"item"', '"trinket"') }, previous });
+	assert.deepEqual(now.pages.map((p) => p.note), [LANTERN]);
+	assert.ok(now.failures.find((f) => f.note === AMULET).issues.some((i) => i.code === 'links:sealed-heading'));
+});
+
+test('hidden pages: sealing takes the plain copy down even when the source cannot be read, or its new version is held', async () => {
+	const w = await twoPages();
+	await edit(lanternFile(w), 'tags:\n', 'portal:\n  - "unlisted"\ntags:\n');
+	w.vaultCommit('hide it');
+	await w.run(quiet);
+	const { slug } = manifestOf(w)[LANTERN];
+	assert.match(w.remoteFile('content', `docs/${slug}.md`), /A stair goes down/);
+
+	// Sealed the same day its note changes, and the generator's new version is held.
+	await edit(lanternFile(w), '"unlisted"', '"sealed"\n  - "word grey sails at midnight"');
+	await edit(lanternFile(w), '# Overview', '# Overview\n\nA new line.');
+	w.vaultCommit('seal it');
+	const held = await w.run({ generator: pagesGenerator({ [LANTERN]: `${LANTERN_PAGE}\nOwned by Silas Grimmond.\n` }) });
+	assert.ok(held.held.some((h) => h.note === LANTERN && h.codes?.includes('names:hidden')));
+	assert.equal(manifestOf(w)[LANTERN].slug, slug);
+	assert.match(w.remoteFile('content', `docs/${slug}.md`), /^access: "sealed"$/m);
+	assert.doesNotMatch(w.remoteFile('content', `docs/${slug}.md`), /Silas/);
+
+	// Unlisted again, then sealed with a source nothing can read.
+	await edit(lanternFile(w), '"sealed"\n', '"unlisted"\n');
+	w.vaultCommit('unseal it');
+	await w.run(quiet);
+	assert.match(w.remoteFile('content', `docs/${slug}.md`), /^access: "unlisted"$/m);
+	await publishSources(w, { [LANTERN]: [null, LANTERN_PAGE.replace('title: "', 'title: ["')] });
+	await edit(lanternFile(w), '"unlisted"\n', '"sealed"\n');
+	w.vaultCommit('seal it again');
+	const broken = await w.run(quiet);
+	assert.deepEqual(broken.content.removed, [slug]);
+	assert.deepEqual(JSON.parse(keysAt(w)).pages, []);
+});
+
+test('hidden pages: a new record with no word, or with an image, waits for its ruling and then goes out without Claude', async () => {
+	const w = await world();
+	await edit(lanternFile(w), 'tags:\n', 'portal:\n  - "sealed"\ntags:\n');
+	w.vaultCommit('seal it');
+	const generator = pagesGenerator({ [LANTERN]: LANTERN_PAGE.replace('---\ntitle', '---\naccess: "unlisted"\ntitle') });
+	const first = await w.run({ generator });
+	assert.deepEqual(first.generated, [LANTERN]);
+	assert.ok(!contentFiles(w).some((f) => f.startsWith('docs/hidden/') || f.includes('tavern')));
+	assert.equal(keysAt(w), null);
+	const items = JSON.parse(w.remoteFile('state', 'held.json')).items.filter((h) => h.note === LANTERN);
+	assert.deepEqual(items.map((h) => [h.source, h.codes]), [['check', ['access:sealed-word']]]);
+	assert.match(items[0].question, /needs one word of power, and it has none that works/);
+	const { slug } = manifestOf(w)[LANTERN];
+	assert.match(slug, /^hidden\//);
+
+	await edit(lanternFile(w), '"sealed"', '"sealed"\n  - "word grey sails at midnight"');
+	w.vaultCommit('the word');
+	const second = await w.run({ ...quiet, generator: { accepts: () => false } });
+	assert.deepEqual(second.content.added, [slug]);
+	assert.deepEqual(second.generated, []);
+	assert.match(w.remoteFile('content', `docs/${slug}.md`), /^access: "sealed"$/m, 'the ruling wins over what the writer wrote');
+	assert.deepEqual(JSON.parse(keysAt(w)).pages.map((p) => p.page), [slug]);
+	assert.ok(!JSON.parse(w.remoteFile('state', 'held.json')).items.some((h) => h.note === LANTERN));
+});
+
+test('hidden pages: a sealed record with an image is held, and unlisting it publishes the page', async () => {
+	const w = await world();
+	await cp(path.join(fixtures, 'world', 'images', 'Art', 'Portraits', 'wren-sketch-0417.png'), path.join(w.vault, 'Attachments', 'quay-sketch.png'));
+	await edit(lanternFile(w), '# Overview\n', '# Overview\n\n![[quay-sketch.png]]\n');
+	await edit(lanternFile(w), 'tags:\n', 'portal:\n  - "sealed"\n  - "word grey sails at midnight"\ntags:\n');
+	w.vaultCommit('seal it');
+	const run = await w.run({ generator: pagesGenerator({ [LANTERN]: LANTERN_PAGE.replace('Casks', '![[quay-sketch.png]]\n\nCasks') }) });
+	assert.ok(!contentFiles(w).some((f) => f.startsWith('docs/hidden/') || f.startsWith('assets/images/')));
+	const item = run.held.find((h) => h.note === LANTERN);
+	assert.deepEqual(item.codes, ['sealed:media']);
+	assert.match(item.question, /it shows an image\. .*change its “sealed” ruling to “unlisted”/);
+	await edit(lanternFile(w), '"sealed"', '"unlisted"');
+	w.vaultCommit('unlist it');
+	const after = await w.run({ ...quiet, generator: { accepts: () => false } });
+	assert.deepEqual(after.content.added, [manifestOf(w)[LANTERN].slug]);
+	assert.equal(after.images.used, 1);
+});
+
+test('hidden pages: a ruling on a session, the party, the landing page, or an index note is ignored, with a warning', async () => {
+	const w = await world();
+	await publishSources(w, { 'Wren Ashdown': ['party/main/wren-ashdown', '---\ntitle: "Wren Ashdown"\ndescription: "A sailor."\ncategory: "hero"\ncampaign: "main"\n---\n\nA sailor.\n'] });
+	const before = await w.run(quiet);
+	for (const note of ['Home', 'Session 02', 'Session 05', 'Wren Ashdown', 'Session Index']) await addRuling(w, `- [[${note}]]: sealed`);
+	await addRuling(w, '- [[Harbour Letter]]: unlisted');
+	await addRuling(w, `- [[${AMULET}]]: unlistd`);
+	const run = await w.run(quiet);
+	assert.deepEqual(run.hidden.access, {});
+	assert.deepEqual(run.hidden.warnings.map((x) => `${x.code} ${x.note}`).sort(), ['access:ineligible Home', 'access:ineligible Session 02', 'access:ineligible Session 05', 'access:ineligible Session Index', 'access:ineligible Wren Ashdown', 'access:unknown-note Harbour Letter']);
+	assert.deepEqual(run.content, { added: [], updated: [], removed: [] });
+	assert.equal(run.compiledPages, before.compiledPages);
+	assert.ok(!(run.queue['Session 05']?.reasons ?? []).includes('policy'));
+	const report = await readFile(path.join(w.dir, 'work-2', 'report.md'), 'utf8');
+	assert.match(report, /### Hidden-page rulings/);
+	assert.match(report, /- \*\*Wren Ashdown\*\* \(access:ineligible\): this page can't be hidden/);
+	assert.match(report, /- Hidden pages: 0 hidden pages \(0 sealed\), 0 words\./);
+	assert.equal(keysAt(w), null);
+});
+
+test('hidden pages: a word taken out of the vault while the run is under way takes its record down', async () => {
+	const w = await twoPages();
+	await edit(lanternFile(w), 'tags:\n', 'portal:\n  - "sealed"\n  - "word grey sails at midnight"\ntags:\n');
+	w.vaultCommit('seal it');
+	const work = path.join(w.dir, 'work-mid');
+	const run = await prepare({ raw: w.vault, state: w.state, content: w.content, work, toolingSha: 'local', mode: 'local', budget: '0', today: '2026-12-01', force: true });
+	await edit(lanternFile(w), '  - "word grey sails at midnight"\n', '');
+	await finish(run, { raw: w.vault, state: w.state, content: w.content, work });
+	assert.deepEqual(run.hidden.unsealable, { [LANTERN]: 0 });
+	assert.deepEqual(run.hidden.words, { [LANTERN]: 0 });
+	assert.ok(![...(await readCompiled(w.content)).keys()].some((s) => s.startsWith('hidden/') || s === LISTED));
+});
+
+test('the preflight seals the build and checks it again, as the deploy does', async () => {
+	const { preflightSteps } = await import('../../scripts/sync.mjs');
+	const steps = preflightSteps({ portal: '/portal', content: '/content' });
+	assert.deepEqual(steps.map(([name]) => name), ['stage', 'build', 'check-site', 'seal', 'check-site --sealed']);
+	assert.deepEqual(steps.slice(3).map(([, , args]) => args), [['/portal/scripts/seal.mjs', 'dist'], ['/portal/scripts/check-site.mjs', 'dist', '--sealed']]);
+});
+
+test('hidden pages: an ordinary ruling that turns private when its page is hidden re-queues nothing', async () => {
+	const w = await world();
+	// On a hidden page's note this may hold a word, so it goes private with the page.
+	await addRuling(w, `- [[${LANTERN}]]: the phrase over its door is party-known`);
+	const first = await w.run({ generator: pagesGenerator({ [LANTERN]: LANTERN_PAGE }) });
+	assert.ok(first.policyLines.some((l) => /over its door/.test(l)));
+	assert.equal(first.queue[LANTERN], undefined);
+	await addRuling(w, `- [[${LANTERN}]]: unlisted`);
+	const hidden = await w.run(quiet);
+	assert.ok(!hidden.policyLines.some((l) => /over its door/.test(l)));
+	assert.equal(hidden.queue[LANTERN], undefined);
+	assert.ok(hidden.content.added.includes(manifestOf(w)[LANTERN].slug));
+});
+
+test('hidden pages: applyAccess moves a page whose source already has the field but whose address does not match', async () => {
+	const { applyAccess } = await import('../../scripts/sync.mjs');
+	const { accessSource } = await import('../../scripts/lib/generator.mjs');
+	const hidden = 'hidden/k3v9q2m7x8p4t6wa';
+	const run = (text, slug, access) => {
+		const r = { published: { [LANTERN]: text }, pending: {}, manifest: { [LANTERN]: { status: 'published', slug } }, hidden: { access, unsealable: {}, warnings: [] } };
+		applyAccess(r);
+		return r.manifest[LANTERN].slug;
+	};
+	const sealed = accessSource(LANTERN_PAGE, 'sealed');
+	assert.match(run(sealed, LISTED, { [LANTERN]: 'sealed' }), /^hidden\/[a-z0-9]{16}$/);
+	assert.equal(run(sealed, hidden, { [LANTERN]: 'sealed' }), hidden);
+	assert.equal(run(LANTERN_PAGE, hidden, {}), LISTED);
+	// A source nothing can read keeps its address: the compiler holds it.
+	assert.equal(run('unreadable', hidden, {}), hidden);
+});
+
+/** Local-mode phases, with a change to the vault between prepare and finish. */
+async function midRun(w, change) {
+	const work = path.join(w.dir, 'work-mid');
+	const run = await prepare({ raw: w.vault, state: w.state, content: w.content, work, toolingSha: 'local', mode: 'local', budget: '0', today: '2026-12-01', force: true });
+	await change(run);
+	await finish(run, { raw: w.vault, state: w.state, content: w.content, work });
+	return run;
+}
+const sealLantern = (w) => edit(lanternFile(w), 'tags:\n', 'portal:\n  - "sealed"\n  - "word grey sails at midnight"\ntags:\n');
+
+test('hidden pages: a ruling changed while the run is under way never leaves a page less hidden than was planned', async () => {
+	for (const [from, to, codes] of [
+		// Unsealed, and its word gone with it: the record is held.
+		['portal:\n  - "sealed"\n  - "word grey sails at midnight"\n', '', null],
+		// Unlisted instead: still sealed, under its word.
+		['"sealed"', '"unlisted"', 'sealed'],
+	]) {
+		const w = await twoPages();
+		await sealLantern(w);
+		w.vaultCommit('seal it');
+		const run = await midRun(w, () => edit(lanternFile(w), from, to));
+		assert.deepEqual(run.hidden.access, { [LANTERN]: 'sealed' });
+		assert.ok(run.hidden.warnings.some((x) => x.code === 'access:changed' && x.note === LANTERN));
+		const pages = [...(await readCompiled(w.content))].filter(([, text]) => /A stair goes down/.test(text));
+		assert.deepEqual(pages.map(([, text]) => /^access: "(.*)"$/m.exec(text)[1]), codes ? [codes] : []);
+	}
+	// One added, or made stricter, while the run is under way is applied.
+	for (const unlisted of [false, true]) {
+		const w = await twoPages();
+		if (unlisted) await addRuling(w, `- [[${LANTERN}]]: unlisted`);
+		const run = await midRun(w, () => sealLantern(w));
+		assert.deepEqual([run.hidden.access, run.hidden.warnings], [{ [LANTERN]: 'sealed' }, []]);
+		const pages = [...(await readCompiled(w.content))].filter(([, text]) => /A stair goes down/.test(text));
+		assert.deepEqual(pages.map(([slug, text]) => [slug, /^access: "(.*)"$/m.exec(text)[1]]), [[run.manifest[LANTERN].slug, 'sealed']]);
+	}
+});
+
+test('hidden pages: finish stops, and writes nothing, when the same Policy comes to other rulings than prepare planned', async () => {
+	const w = await twoPages();
+	const before = await readCompiled(w.content);
+	await assert.rejects(midRun(w, (run) => { run.hidden.access[LANTERN] = 'sealed'; }), (err) => err.code === 'hidden-rulings-differ');
+	assert.deepEqual(await readCompiled(w.content), before);
+});
+
+test('hidden pages: a sealed page renamed, excluded, and brought back under a ruling with its old name is still sealed', async () => {
+	for (const sameNight of [true, false]) {
+		const w = await twoPages();
+		await addRuling(w, `- [[${LANTERN}]]: sealed`);
+		await addRuling(w, `- [[${LANTERN}]]: word grey sails at midnight`);
+		await w.run(quiet);
+		const renamed = 'The Old Lantern';
+		await rename(lanternFile(w), path.join(path.dirname(lanternFile(w)), `${renamed}.md`));
+		w.vaultCommit('rename');
+		await w.run(quiet);
+		await addRuling(w, `- [[${renamed}]]: exclude`);
+		await w.run(quiet);
+		assert.equal(manifestOf(w)[renamed].status, 'excluded');
+		await edit(policyFile(w), `- [[${renamed}]]: exclude\n`, '');
+		w.vaultCommit('bring it back');
+		if (!sameNight) await w.run(quiet);
+		const run = await w.run({ generator: pagesGenerator({ [renamed]: LANTERN_PAGE }) });
+		assert.deepEqual(run.generated, [renamed]);
+		assert.deepEqual(run.hidden, { access: { [renamed]: 'sealed' }, unsealable: {}, words: { [renamed]: 1 }, warnings: [] });
+		const { slug } = manifestOf(w)[renamed];
+		assert.match(slug, /^hidden\//);
+		assert.match(w.remoteFile('content', `docs/${slug}.md`), /^access: "sealed"$/m);
+		assert.equal(w.remoteFile('content', `docs/${LISTED}.md`), null);
+	}
+});
+
+test('hidden pages: a new version with an image does not take down a good sealed record', async () => {
+	const w = await world();
+	await sealLantern(w);
+	w.vaultCommit('seal it');
+	await w.run({ generator: pagesGenerator({ [LANTERN]: LANTERN_PAGE }) });
+	const { slug } = manifestOf(w)[LANTERN];
+	const good = w.remoteFile('content', `docs/${slug}.md`);
+	assert.match(good, /A stair goes down/);
+
+	await cp(path.join(fixtures, 'world', 'images', 'Art', 'Portraits', 'wren-sketch-0417.png'), path.join(w.vault, 'Attachments', 'quay-sketch.png'));
+	await edit(lanternFile(w), '# Overview\n', '# Overview\n\n![[quay-sketch.png]]\n');
+	w.vaultCommit('an image');
+	const run = await w.run({ generator: pagesGenerator({ [LANTERN]: LANTERN_PAGE.replace('Casks', '![[quay-sketch.png]]\n\nCasks') }) });
+	assert.deepEqual(run.generated, [LANTERN]);
+	assert.equal(w.remoteFile('content', `docs/${slug}.md`), good);
+	const items = run.held.filter((h) => h.note === LANTERN);
+	assert.deepEqual(items.map((h) => [h.source, h.codes]), [['generator', ['sealed:media']]]);
+	assert.match(items[0].question, /Its last good version stays up until then\. Changing the ruling won't bring this update in by itself/);
+
+	// As the question says: the ruling alone changes the old version, and another ruling queues the note.
+	await edit(lanternFile(w), '"sealed"', '"unlisted"');
+	w.vaultCommit('unlist it');
+	const unlisted = await w.run(quiet);
+	assert.equal(unlisted.queue[LANTERN], undefined);
+	assert.equal(unlisted.images.used, 0);
+	await addRuling(w, `- [[${LANTERN}]]: the sketch over the bar is known`);
+	assert.ok((await w.run(quiet)).queue[LANTERN].reasons.includes('policy'));
+});
+
+test('hidden pages: off mode leaves the content checkout alone, keys file and all', async () => {
+	const w = await twoPages();
+	await sealLantern(w);
+	w.vaultCommit('seal it');
+	const run = await w.run({ ...quiet, mode: 'off' });
+	assert.equal(run.hiddenPages.sealed, 1);
+	assert.equal(git(w.content, 'status', '--porcelain'), '');
+	assert.equal(git(w.state, 'status', '--porcelain'), '');
+	const preview = JSON.parse(await readFile(path.join(w.dir, 'work-1', 'preview', 'assets', 'hidden.json'), 'utf8'));
+	assert.equal(preview.pages.length, 1);
+});
+
+test('hidden pages: content main’s salt wins over the open PR’s', async () => {
+	const w = await twoPages();
+	await sealLantern(w);
+	w.vaultCommit('seal it');
+	await w.run(quiet);
+	const main = keysAt(w);
+	// An open PR whose keys were made with another salt.
+	git(w.content, 'switch', '--quiet', '-c', 'sync/pending');
+	await writeFile(path.join(w.content, 'assets', 'hidden.json'), main.replace(/"salt": "[^"]+"/, '"salt": "Zml4dHVyZS1zYWx0LTAwMQ"'));
+	git(w.content, 'commit', '--quiet', '-am', 'another salt');
+	git(w.content, 'push', '--quiet', 'origin', 'sync/pending');
+	git(w.content, 'switch', '--quiet', 'main');
+	git(w.content, 'fetch', '--quiet', 'origin');
+	const run = await w.run({ mode: 'pr', ...quiet, tooling: 'b'.repeat(40) });
+	assert.equal(run.hiddenPages.keysChanged, false);
+	assert.equal(run.pushed.pr, 'closed (nothing left to merge)');
+});
+
+test('hidden pages: an excluded note does not keep a word another record needs', async () => {
+	const w = await twoPages();
+	for (const line of [`[[${LANTERN}]]: unlisted`, `[[${LANTERN}]]: word grey sails at midnight`, `[[${LANTERN}]]: exclude`, `[[${AMULET}]]: sealed`, `[[${AMULET}]]: word grey sails at midnight`]) await addRuling(w, `- ${line}`);
+	const run = await w.run(quiet);
+	assert.deepEqual(run.hidden, { access: { [AMULET]: 'sealed' }, unsealable: {}, words: { [AMULET]: 1 }, warnings: [] });
+	assert.deepEqual(JSON.parse(keysAt(w)).pages.map((p) => p.page), [manifestOf(w)[AMULET].slug]);
+});
+
+/** Rename a note in the vault: its file only, not the links to it. */
+async function renameNote(w, from, to) {
+	const dir = path.dirname(lanternFile(w));
+	await rename(path.join(dir, `${from}.md`), path.join(dir, `${to}.md`));
+	w.vaultCommit('rename');
+}
+
+test('a pending page whose note was renamed before its audit is dropped, whatever the new title’s ruling', async () => {
+	const renamed = 'The Old Lantern';
+	for (const ruling of ['sealed', 'exclude']) {
+		const w = await world();
+		const generator = {
+			accepts: (item) => item.note === LANTERN,
+			generate: async (batch) => ({ results: batch.map(({ note }) => ({ note, decision: 'publish', text: LANTERN_PAGE, reason: 'test', questions: [{ question: 'Is the stair known?' }] })), usage: { tokens: 0 } }),
+		};
+		const stopped = await w.run({ generator, simulate: 'usage-limit-auditor' });
+		assert.deepEqual(Object.keys(stopped.pending), [LANTERN]);
+		assert.ok(w.remoteFile('state', `sources/pending/${LANTERN}.md`));
+
+		await renameNote(w, LANTERN, renamed);
+		await addRuling(w, `- [[${renamed}]]: ${ruling}`);
+		await addRuling(w, `- [[${renamed}]]: word grey sails at midnight`);
+		const run = await w.run(quiet);
+		assert.deepEqual([run.pending, run.generated, run.audited], [{}, [], []]);
+		assert.doesNotMatch(git(w.remotes.content, 'log', '-p', '--all'), /A stair goes down/);
+		assert.equal(w.remoteFile('state', `sources/pending/${LANTERN}.md`), null);
+		assert.equal(w.remoteFile('state', `sources/published/${LANTERN}.md`), null);
+		for (const file of ['pending.json', 'held.json', 'manifest.json']) assert.doesNotMatch(w.remoteFile('state', file), /The Brass Lantern/, file);
+		assert.equal(run.queue[LANTERN], undefined);
+		assert.deepEqual(run.queue[renamed]?.reasons.includes('new'), ruling === 'sealed' ? true : undefined);
+	}
+});
+
+test('hidden pages: a page renamed twice stays sealed under its first title, even when a new note takes the second', async () => {
+	const w = await twoPages();
+	await addRuling(w, `- [[${LANTERN}]]: sealed`);
+	await addRuling(w, `- [[${LANTERN}]]: word grey sails at midnight`);
+	await w.run(quiet);
+	const { slug } = manifestOf(w)[LANTERN];
+	const isSealed = (run) => {
+		assert.deepEqual([run.hidden.access, run.hidden.warnings], [{ 'The Third Lantern': 'sealed' }, []]);
+		assert.equal(manifestOf(w)['The Third Lantern'].slug, slug);
+		assert.match(w.remoteFile('content', `docs/${slug}.md`), /^access: "sealed"$/m);
+	};
+	await renameNote(w, LANTERN, 'The Second Lantern');
+	await w.run(quiet);
+	await renameNote(w, 'The Second Lantern', 'The Third Lantern');
+	isSealed(await w.run(quiet));
+	await writeFile(path.join(path.dirname(lanternFile(w)), 'The Second Lantern.md'), '# Overview\n\nAnother inn.\n');
+	w.vaultCommit('a new note');
+	isSealed(await w.run(quiet));
+});
+
+test('hidden pages: the DM is told, once, when a page is listed again', async () => {
+	const w = await twoPages();
+	await addRuling(w, `- [[${LANTERN}]]: unlisted`);
+	const hidden = await w.run(quiet);
+	assert.deepEqual(hidden.hidden.warnings, []);
+	// A new note takes the hidden note's first title, so the ruling is now about that one.
+	await renameNote(w, LANTERN, 'The Old Lantern');
+	assert.deepEqual((await w.run(quiet)).hidden.warnings, []);
+	await writeFile(lanternFile(w), '# Overview\n\nAnother inn.\n');
+	w.vaultCommit('a new note');
+	const listed = await w.run(quiet);
+	assert.deepEqual(listed.hidden.access, { [LANTERN]: 'unlisted' });
+	assert.deepEqual(listed.hidden.warnings, [{ code: 'access:listed-again', note: 'The Old Lantern' }]);
+	assert.ok(listed.content.added.includes(LISTED));
+	assert.match(await readFile(path.join(w.dir, 'work-3', 'report.md'), 'utf8'), /- \*\*The Old Lantern\*\* \(access:listed-again\): .*expected if you removed its ruling/);
+	assert.deepEqual((await w.run({ ...quiet, tooling: 'b'.repeat(40) })).hidden.warnings, []);
+});
+
+test('hidden pages: a new version is kept, not held, when the published one is down', async () => {
+	const w = await world();
+	await cp(path.join(fixtures, 'world', 'images', 'Art', 'Portraits', 'wren-sketch-0417.png'), path.join(w.vault, 'Attachments', 'quay-sketch.png'));
+	await edit(lanternFile(w), '# Overview\n', '# Overview\n\n![[quay-sketch.png]]\n');
+	await sealLantern(w);
+	w.vaultCommit('seal it');
+	const page = LANTERN_PAGE.replace('Casks', '![[quay-sketch.png]]\n\nCasks');
+	await w.run({ generator: pagesGenerator({ [LANTERN]: page }) });
+	const { status, slug } = manifestOf(w)[LANTERN];
+	// Published, in the manifest, but the checks keep it off the site.
+	assert.equal(status, 'published');
+	assert.equal(w.remoteFile('content', `docs/${slug}.md`), null);
+
+	await edit(lanternFile(w), 'A tavern on the harbor', 'An old tavern on the harbor');
+	w.vaultCommit('edit');
+	const second = await w.run({ generator: pagesGenerator({ [LANTERN]: page.replace('lamplight', 'candlelight') }) });
+	assert.deepEqual(second.held.filter((h) => h.note === LANTERN).map((h) => h.source), ['check']);
+	await edit(lanternFile(w), '"sealed"', '"unlisted"');
+	w.vaultCommit('unlist it');
+	await w.run(quiet);
+	assert.match(w.remoteFile('content', `docs/${slug}.md`), /candlelight/, 'the newest version goes out');
 });

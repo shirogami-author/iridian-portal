@@ -86,8 +86,35 @@ export const PAGE_FIELDS = [
 	'act',
 	'summary',
 	'effect',
+	'access',
 	'lastUpdated',
 ];
+
+/**
+ * How a hidden page is reached (docs/specs/hidden-records.md). An `unlisted`
+ * page is published at an unguessable address and listed nowhere; a `sealed`
+ * one is also encrypted in what's deployed, until its word opens it. The
+ * tooling sets the field from the DM's rulings (`accessSource`); a writer
+ * never does. Session, hero, and party pages and the landing page can't be
+ * hidden.
+ */
+export const ACCESS = ['unlisted', 'sealed'];
+
+/** The folder of every hidden page: `hidden/<token>`. */
+export const HIDDEN_FOLDER = 'hidden';
+
+/** A hidden page's token: 16 random characters, about 80 bits. */
+export const TOKEN_LENGTH = 16;
+export const TOKEN = /^[a-z0-9]{16}$/;
+
+/** The token of a hidden page's slug, or null for any other slug. */
+export function tokenOf(slug) {
+	const [folder, token, ...rest] = String(slug ?? '').split('/');
+	return folder === HIDDEN_FOLDER && rest.length === 0 && TOKEN.test(token ?? '') ? token : null;
+}
+
+/** True for a hidden page's slug: `hidden/` and a well-formed token. */
+export const isHiddenSlug = (slug) => tokenOf(slug) !== null;
 
 /**
  * Page effects (SPEC §5.2): a page may opt in to one visual effect, which
@@ -129,6 +156,7 @@ export function portalFields(z) {
 		act: z.enum(ACTS.map((a) => a.label)).optional(),
 		summary: z.string().min(1).optional(),
 		effect: z.enum(EFFECTS).optional(),
+		access: z.enum(ACCESS).optional(),
 	};
 }
 
@@ -158,13 +186,14 @@ export function pageSchema(z, { index = false } = {}) {
 		.superRefine((data, ctx) => {
 			const issue = (message) => ctx.addIssue({ code: 'custom', message });
 			if (index) {
-				for (const key of ['category', 'aliases', 'region', 'session', 'campaign', 'act', 'summary', 'effect']) {
+				for (const key of ['category', 'aliases', 'region', 'session', 'campaign', 'act', 'summary', 'effect', 'access']) {
 					if (data[key] !== undefined) issue(`the landing page can't have ${key}`);
 				}
 				return;
 			}
 			if (data.category === undefined) issue('category is required');
 			const isSession = data.category === 'session';
+			if (data.access !== undefined && (isSession || PARTY_CATEGORIES.has(data.category))) issue("session, hero, and party pages can't be hidden");
 			if (isSession) {
 				// Recaps are published verbatim, so they never carry an effect.
 				if (data.effect !== undefined) issue("session pages can't have an effect");
@@ -193,6 +222,7 @@ export function pageSchema(z, { index = false } = {}) {
  */
 export function expectedFolder(data) {
 	const { category } = data;
+	if (data.access !== undefined) return HIDDEN_FOLDER;
 	if (category === 'session') {
 		if (data.campaign === 'main') return ACTS.find((a) => a.label === data.act)?.folder ?? null;
 		return CAMPAIGNS.find((c) => c.id === data.campaign)?.folder ?? null;
@@ -217,9 +247,15 @@ export function slugify(title) {
 		.replace(/^-+|-+$/g, '');
 }
 
-/** The expected slug for a page: its folder plus its slugified title. */
+/**
+ * The expected slug for a page: its folder plus its slugified title. A hidden
+ * page's frontmatter doesn't determine its slug, which ends in a random token
+ * (kept in the manifest), so it has none here: see `slugFor` in
+ * scripts/lib/generator.mjs, and the `schema:slug` rule in page-rules.mjs.
+ */
 export function expectedSlug(data, { index = false } = {}) {
 	if (index) return INDEX_SLUG;
+	if (data.access !== undefined) return null;
 	const folder = expectedFolder(data);
 	const leaf = slugify(data.title ?? '');
 	return folder && leaf ? `${folder}/${leaf}` : null;

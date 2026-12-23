@@ -9,7 +9,8 @@ region: "saltglass-coast/harrowgate"
 
 The Brass Lantern is a low-ceilinged tavern on [[Harrowgate]]'s harbor front.
 Its namesake lantern hangs over the door and has been stolen, by the landlord's
-count, eleven times.
+count, eleven times. Regulars say the draught by
+[[The Tide Cellar|the cellar stairs]] smells of the sea.
 
 ## Important Past Events
 

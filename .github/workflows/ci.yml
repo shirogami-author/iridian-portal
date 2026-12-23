@@ -63,5 +63,11 @@ jobs:
       - name: Check privacy guards
         run: npm run check:site
 
+      - name: Seal records
+        run: npm run seal
+
+      - name: Check sealed records
+        run: npm run check:site -- --sealed
+
       - name: Site tests
         run: npm run test:site

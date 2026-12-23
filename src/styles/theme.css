@@ -33,6 +33,7 @@
 	--portal-card-hover: #1e2f36;
 	--portal-rule: #2f4249;
 	--portal-shadow: 0 1px 2px #0006, 0 4px 14px #0004;
+	--portal-wax: #8c2f3e;
 
 	/* Badge tones: text on a tinted fill. */
 	--portal-tone-accent-bg: #123f3d;
@@ -80,6 +81,7 @@
 	--portal-card-hover: #f4efe2;
 	--portal-rule: #ddd3bd;
 	--portal-shadow: 0 1px 2px #3a2f1a14, 0 4px 14px #3a2f1a12;
+	--portal-wax: #9a3344;
 
 	--portal-tone-accent-bg: #d3ede6;
 	--portal-tone-accent-fg: #0f4a40;

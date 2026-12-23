@@ -39,7 +39,7 @@ pitches.
 | Effects that spread: links, preview cards, search results, and tab titles of a corrupted page catch its corruption (recorded 2026-12-19) | [`effects-that-spread.md`](docs/specs/effects-that-spread.md) | Nothing | **Done** 2026-12-21 (M7, Update 2026-12-21) |
 | More page effects: `shifting`, `scorched`, and `waterlogged` (recorded 2026-12-19) | [`more-page-effects.md`](docs/specs/more-page-effects.md) | Nothing | Not started |
 | The archive's voice: the site's interface text in an anonymous archivist's voice, and a console note (recorded 2026-12-19) | [`archive-voice.md`](docs/specs/archive-voice.md) | Nothing | Not started |
-| Hidden records: unlisted pages, secret doors, words of power in the search box, and sealed records (recorded 2026-12-19) | [`hidden-records.md`](docs/specs/hidden-records.md) | Nothing | Not started |
+| Hidden records: unlisted pages, secret doors, words of power in the search box, and sealed records (recorded 2026-12-19) | [`hidden-records.md`](docs/specs/hidden-records.md) | Nothing | **Built** 2026-12-22 (M7, Update 2026-12-22); the first real hidden pages wait on the DM (Carried forward, General) |
 
 ## M1: Live skeleton, hardened
 
@@ -2346,9 +2346,161 @@ isn't displayed. Links are unchanged.
   on hover, on opening the card again, and on a tap on an emulated phone,
   with the next glitch 7.9 seconds later; none with reduced motion.
 
+### Update (2026-12-22): hidden records
+
+The DM asked for secrets on the portal for the players to find
+([`docs/specs/hidden-records.md`](docs/specs/hidden-records.md), decisions
+of 2026-12-19): unlisted pages, sealed records, secret doors, and words of
+power. All of it is built. No real page is hidden yet: that's the DM's to
+rule.
+
+- **The shared core.** `src/lib/hidden.mjs` (words, keys, and encryption, in
+  Web Crypto, so the sync, the build, and the browser share it),
+  `scripts/lib/hidden-pages.mjs` (the rulings and the keys file),
+  `scripts/seal.mjs` (the seal step), and `scripts/lib/content-area.mjs`.
+- **The sync** applies the rulings to every source, as it does the `party`
+  rules; makes and keeps each hidden address in the manifest; writes
+  `assets/hidden.json`; and never lets a newly sealed page come back as its
+  readable copy. The generator hears about `access:unruled`, and nothing
+  about words.
+- **The site** leaves hidden pages out in one place (`src/site/catalog.mjs`),
+  so a view added later leaves them out too. All the interface text is in
+  `src/site/hidden-text.mjs`, ready for the archive's voice.
+- **check-site** reads the staged keys file as well as `dist/`, so a sealed
+  record that lost its seal can't pass as an unlisted page. A comment there
+  gives the whole argument that no sealed record is deployed in plain text:
+  the guard, the seal step, and the final run each close a gap.
+- **Fixtures:** *The Tide Cellar* (unlisted, corrupted, one word, a door on
+  *The Brass Lantern*) and *Orla's Last Letter* (sealed, one word, a door in
+  a blank on *The Harbor Ledger*).
+- **Checked:**
+  - **Tests:** 351 unit tests (249 before), and 34 site tests on the
+    sealed fixture build. A test run from start to finish searches everything
+    a sync writes and prints for the words.
+  - **The build:** `npm run build:fixture`, `check:site`, `seal`,
+    `check:site -- --sealed`, and `test:site` all pass, and so does the real
+    content with nothing hidden, before any page is ruled.
+  - **In Chromium and WebKit through Playwright** (in a scratch folder), on
+    the fixture site: 186 checks, all passing, on a desktop and a 360 px
+    phone, dark and light, with reduced motion on and off. Doors by mouse,
+    keyboard, and tap, with no card; words in the search box, near misses,
+    and following the answer; the seal with a wrong word, the right one oddly
+    typed, a reload, and a new tab; no JavaScript; no sideways scroll; and
+    axe, which found nothing new.
+  - **Lighthouse** (accessibility only): 100 on the sealed record, closed
+    and open, and on the unlisted page, on desktop and mobile.
+  - **On clones of the real repos,** with pushing turned off, counts only:
+    the helper's `refresh`, `context`, `check`, and `apply`, and
+    `refresh --preflight` (which runs `sync-local --generator stub --budget 0
+    --no-git --preflight`), with one page unlisted and one sealed; a mistyped
+    word, then fixed, at the same address; and both listed again, which gave
+    back the original pages exactly. Then with 147 pages sealed at once, and
+    with 12 among the rest open: no page held, and no false alarm from
+    check-site.
+  - **By hand, since no test in the repo covers them:** focus moves to the
+    start of an opened record; "The seal holds." is given again for a second
+    wrong word; the seal breaks once per tab; a heading in the address is
+    followed on a reload, not when the word is typed; the answer keeps its
+    place while Pagefind redraws; and doors look like their text hovered,
+    visited, in high contrast, and in print.
+  - **Not checked:** a real phone, VoiceOver, and how long a word takes on a
+    slow phone (a derivation took 16 ms on the DM's Mac).
+- **Found while building:**
+  - WebKit logs "Importing a module script failed" whenever a page is left
+    before its scripts load. It did before this change too.
+  - `sync.test.mjs` is the slow part of `npm test`. Its tests don't share
+    state, so splitting the file would let them run side by side.
+- **Where it differs from the spec:**
+  - **A word is compared by its letters and digits alone.** The spec kept
+    spaces and accents. "harbor-master" and "harbor master" didn't match,
+    and nor did "the tide—keeps" and "the tide keeps".
+  - **Taking a page down still works by deleting its file.** The spec had a
+    key with no page fail the guard and the seal step, which would have
+    blocked every deploy after a takedown. It's only counted now, and its
+    word leads nowhere. A hidden page with no key still fails.
+  - **Rulings that nearly fit fail closed.** `word: …`, `sealed, word …`, a
+    citation after the phrase, or "the word is …" on a hidden page's note do
+    nothing, stay private, and are warned about (`access:form`). Read as
+    ordinary rulings, they'd have given the generator the word, and
+    published a page the DM meant to seal.
+  - **The landing page never has a door.** A link there to a hidden page
+    becomes plain text. The spec only had check-site refuse one, so hiding a
+    note the landing page mentions would have failed every deploy.
+  - **There's no keys file until something is hidden.** `/words.json` is
+    always written.
+  - **More codes:** `words:long` (over 80 letters and digits),
+    `words:repeated` (another ruling has the word in its text; it's kept
+    from the generator), `access:ineligible` (a page that can't be hidden),
+    `access:unknown-note`, `access:listed-again` and `access:changed`
+    (warnings about a page that came out of hiding, or whose ruling changed
+    during a run), `access:mismatch` and `links:sealed-heading`
+    (backstops in the final check).
+  - **A sealed record's page** shows its description under the title, and
+    not its aliases, which could name what's sealed.
+  - **A link into a sealed record loses its `#heading`,** since the address
+    would show it.
+  - **Hidden pages stay out of `effects.css`,** corrupted ones too.
+  - **One more line of interface text:** "The record can't be reached. Try
+    again.", when a file doesn't load.
+- **Accepted:**
+  - If a hidden note is renamed and a new note takes its old title between
+    the same two runs, a Policy line under the old title follows the new
+    note. A ruling in the note's own frontmatter, the recommended place,
+    travels with the note.
+  - An unlisted page's download is named after its token.
+  - A code block's copy button is hidden in an opened record: scripts don't
+    run there.
+  - `policy_hash`, in the private state repo, covers the words, or a changed
+    word alone wouldn't open the gate.
+  - `work/corpus.json`, in the private work folder, can hold a word if a
+    DM-only note quotes it.
+  - Starlight fetches a page ahead when a link to it is hovered, doors too.
+    Nothing shows, and a sealed page's holds only its seal.
+
+#### Review
+
+The core was built first and reviewed before anything was built on it. Then
+three agents (Opus) built the sync, the site, and the checks in parallel,
+each in its own worktree, and each with its own reviewer (Opus).
+
+- **The core** (three rounds). Round 1 found that a key with no page would
+  have blocked every deploy after a takedown, that a natural one-line ruling
+  (`publish verbatim (…), sealed, word …`) gave the generator the word, and
+  that a citation after a phrase became part of it. Round 2, which also read
+  the vault's helper and these docs, found ordinary rulings being swallowed
+  ("word for word"), a word repeated in another ruling getting through, and
+  the helper checking only a note's own words. Round 3 approved
+  it, but for `publish verbatim, sealed (given in …)`, which would have
+  published a handout in the open. Fixed, with the forms it listed as tests.
+- **The sync** (three rounds). Round 1 found the one blocker: a
+  sealed page whose note was renamed, excluded, and then un-excluded was
+  published in the open. The finish now stops, or keeps the page as hidden as
+  planned, if it reads the rulings differently from the start of the run.
+  Also fixed: an update with an image took a good sealed record down. Round 2
+  found two more ways into the open, both through renames: a page generated
+  but not yet published when its note was renamed (true of `exclude` rulings
+  before this too), and a chain of renames broken by a new note with a
+  middle title. Both fixed, and the report now says when a hidden page is
+  listed again. Approved in round 3. After it, three broken preflight
+  builds were checked for the word: none printed or stored it.
+- **The site** (two rounds). Approved in round 1, with two contract rules no
+  test proved. Fixed, and confirmed in round 2.
+- **The checks** (three rounds). The search for a record's text outside its
+  content area failed a record that linked to a page with a long title, and
+  missed short lines and inline markup. Its replacement let text copied onto
+  every page excuse itself. Both fixed; approved in round 3.
+- **After the reviews,** running the tests under load found one that guessed
+  how long a derivation takes. It waits for the answer now.
+
 ## Proposed spec changes
 
 None pending.
+
+### Folded in after M7 (2026-12-22)
+
+Hidden records (M7, Update 2026-12-22) went into §1, §3.5, §4.5, §5.1,
+§5.2, §5.6, §5.7, §5.9, §5.11, §5.12, and §5.14 as they were built, with a
+dated note in §2.
 
 ### Folded in after M7 (2026-12-21)
 
@@ -2661,6 +2813,24 @@ Findings that affect later milestones, grouped by the milestone they affect.
   <file>: publish` ruling, and a link from the hero's page. Then: compare it
   with the tool side by side, check the tooltips on a phone, spend a point
   and refresh, and run Lighthouse on the page (accessibility 95 or more).
+
+- **The first real hidden pages** (docs/specs/hidden-records.md, Done when)
+  wait on the DM: a ruling for an unlisted page with a door, and one for a
+  sealed record with a word (through `/portal-page`). Then, on the live
+  site: the door finds its page, each word leads to its page from the search
+  box, the seal opens with its word and nothing else, neither page is listed
+  anywhere, and the sealed record's HTML and `sealed/` file hold none of its
+  text. Try it on a real phone, and with VoiceOver, too.
+- **Bump the vault's sync pin before any CI sync that follows a hidden
+  page.** The pin (`portal-sync.yml`) was `1e2cf04` when hidden records
+  landed. That version reads `unlisted`, `sealed`, and `word` as ordinary
+  rulings. It would show the generator the words, take the hidden pages down
+  (it doesn't know the `access` field), and list them openly once Claude
+  rewrites them. The interactive path uses this checkout, so it isn't
+  affected.
+- **The interface text of hidden records** ("Something answers.", "The seal
+  holds.", and the rest, in `src/site/hidden-text.mjs`) is a draft for the
+  DM to settle, here or with the archive's voice.
 
 - **Credentials need the DM.** Claude can't generate keys or set secrets in
   auto mode. When a milestone needs a credential, give the DM exact,

@@ -1,6 +1,7 @@
 # Hidden records
 
-**Status:** Not started. Recorded 2026-12-19.
+**Status:** Built 2026-12-22. Recorded 2026-12-19. Where the build differs is in
+[`STATUS.md`](../../STATUS.md) (M7, Update 2026-12-22).
 **Depends on:** nothing. [Effects that spread](effects-that-spread.md) and
 [the archive's voice](archive-voice.md) each meet this spec at one point
 (below).

@@ -13,6 +13,7 @@
     "build": "astro build",
     "preview": "astro preview",
     "check:site": "node scripts/check-site.mjs",
+    "seal": "node scripts/seal.mjs",
     "compile": "node scripts/compile.mjs",
     "check": "node scripts/check.mjs",
     "sanitize": "node scripts/sanitize.mjs",

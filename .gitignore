@@ -9,6 +9,7 @@ src/content/docs/
 src/content/assets/
 public/downloads/
 src/content/trees/
+src/content/hidden.json
 public/trees/
 _content/
 

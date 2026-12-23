@@ -11,8 +11,10 @@
 //     previous/         the generator's own last source for each item
 //     check/            inputs for scripts/generator-check.mjs: every
 //                       published source, a reduced manifest, the
-//                       sanitized view's names, and the party rules
-//                       (`party.json`, note → campaign)
+//                       sanitized view's names, the party rules
+//                       (`party.json`, note → campaign), and the rulings
+//                       that hide pages (`access.json`, note → access;
+//                       never a word)
 //     out/              the only folder Claude may write: one `<Note>.md`
 //                       source per published item, and decisions.json
 //
@@ -32,7 +34,8 @@ import { mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promi
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatPage, parsePage } from '../../src/lib/frontmatter.mjs';
-import { INDEX_SLUG, PARTY_CATEGORIES, SOURCE_FIELDS, expectedSlug } from '../../src/lib/model.mjs';
+import { newToken } from '../../src/lib/hidden.mjs';
+import { HIDDEN_FOLDER, INDEX_SLUG, PARTY_CATEGORIES, SOURCE_FIELDS, expectedSlug, isHiddenSlug } from '../../src/lib/model.mjs';
 import { ClaudeError, runClaude, tokensUsed } from './claude.mjs';
 import { HOME } from './vault.mjs';
 
@@ -52,13 +55,58 @@ const DECISIONS = new Set(['publish', 'exclude', 'hold']);
 const MAX_SOURCE = 200_000;
 const MAX_TEXT = 2_000;
 
-/** The slug a source should publish at, or null if its frontmatter can't say. */
+/**
+ * The slug a source should publish at, or null if its frontmatter can't say.
+ *
+ * A hidden page's is `hidden/<token>` (docs/specs/hidden-records.md): the one
+ * its manifest entry has, so a retitle doesn't move it, or else a new random
+ * one. So the caller must record what this returns: asked again without that
+ * entry, it makes another.
+ */
 export function slugFor(note, text, entry) {
 	if (note === HOME || entry?.slug === INDEX_SLUG) return INDEX_SLUG;
 	try {
-		return expectedSlug(parsePage(text).data);
+		const { access, ...data } = parsePage(text).data;
+		const listed = expectedSlug(data);
+		if (access === undefined || listed === null) return listed;
+		return isHiddenSlug(entry?.slug) ? entry.slug : `${HIDDEN_FOLDER}/${newToken()}`;
 	} catch {
 		return null;
+	}
+}
+
+/**
+ * A page source with the DM's `unlisted` or `sealed` ruling applied
+ * (docs/specs/hidden-records.md). The ruling is the field's only source: a
+ * page no ruling names loses `access`, whoever wrote it. A source whose
+ * frontmatter doesn't parse comes back unchanged.
+ *
+ * @param {string} text
+ * @param {string | undefined} access  `unlisted`, `sealed`, or none
+ */
+export function accessSource(text, access) {
+	let page;
+	try {
+		page = parsePage(text);
+	} catch {
+		return text;
+	}
+	const { data, body } = page;
+	if (!data || data.access === access) return text;
+	const { access: _, ...next } = data;
+	return formatPage(access === undefined ? next : { ...next, access }, body, SOURCE_FIELDS);
+}
+
+/**
+ * True when a source sets an `access` the rulings don't, which `accessSource`
+ * will change: the checks a writer sees warn about it (`access:unruled`).
+ */
+export function accessUnruled(text, access) {
+	try {
+		const { data } = parsePage(text);
+		return data.access !== undefined && data.access !== access;
+	} catch {
+		return false;
 	}
 }
 
@@ -226,7 +274,7 @@ function batchMarkdown({ batch, scratch, sanitizedDir, rulings, previous, links 
  * @param {string} o.work  the private work folder (scratch folders go inside it)
  * @param {string} o.sanitizedDir  the sanitized view (granted to Claude)
  * @param {() => object} o.context  current run data: `{ published, pending,
- *   manifest, registry, sanitizedNames, rulings: Map, links: Map }`
+ *   manifest, registry, sanitizedNames, rulings: Map, links: Map, party, access }`
  * @param {string} [o.model]
  * @param {string[]} [o.deny]  extra paths Claude may not read (the raw vault in local mode)
  * @param {string} [o.bin]  the CLI (tests pass a fake)
@@ -247,14 +295,17 @@ export function claudeGenerator({ work, sanitizedDir, context, model = 'sonnet',
 			for (const { note } of batch) {
 				const text = ctx.pending[note]?.text ?? ctx.published[note];
 				if (typeof text === 'string') {
-					previous.set(note, text);
-					await writeFile(path.join(scratch, 'previous', fileName(note)), text);
+					// Without `access`: the tooling sets it, and a writer never does.
+					const own = accessSource(text, undefined);
+					previous.set(note, own);
+					await writeFile(path.join(scratch, 'previous', fileName(note)), own);
 				}
 			}
 			for (const [note, text] of Object.entries(ctx.published)) await writeFile(path.join(scratch, 'check', 'published', fileName(note)), text);
 			await writeFile(path.join(scratch, 'check', 'manifest.json'), `${JSON.stringify(reducedManifest(ctx.manifest), null, 2)}\n`);
 			await writeFile(path.join(scratch, 'check', 'vault-names.json'), `${JSON.stringify({ names: ctx.sanitizedNames }, null, 2)}\n`);
 			await writeFile(path.join(scratch, 'check', 'party.json'), `${JSON.stringify(ctx.party ?? {}, null, 2)}\n`);
+			await writeFile(path.join(scratch, 'check', 'access.json'), `${JSON.stringify(ctx.access ?? {}, null, 2)}\n`);
 			await writeFile(path.join(scratch, 'registry.json'), `${JSON.stringify(ctx.registry, null, 2)}\n`);
 			await writeFile(path.join(scratch, 'batch.md'), batchMarkdown({ batch, scratch, sanitizedDir: sanitized, rulings: ctx.rulings, previous, links: ctx.links }));
 

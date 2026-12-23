@@ -1,7 +1,10 @@
 // The link preview index (docs/specs/link-previews.md), built once at build
-// time: one entry per compiled page except the landing page, keyed by its
+// time: one entry per listed page except the landing page, keyed by its
 // slug, with the fields `previewOf` gives (title, first badge, one-line
 // description) and, for a page with a portrait, a small thumbnail.
+//
+// The catalog has no hidden page (docs/specs/hidden-records.md), so none is
+// here: the file would give its address away, and a door would get a card.
 //
 // Nothing else goes in: every field is something the target page already
 // shows, so the cards show on one page only what another page publishes.

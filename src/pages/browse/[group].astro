@@ -4,12 +4,11 @@
 // places by top-level region. Served at /browse/<group>/; groups with no
 // pages have no page. The landing page links here.
 import StarlightPage from '@astrojs/starlight/components/StarlightPage.astro';
-import { getCollection } from 'astro:content';
-import { GROUPS, groupSections, hrefOf, regionLabels } from '../../site/catalog.mjs';
+import { GROUPS, catalog, groupSections, hrefOf, regionLabels } from '../../site/catalog.mjs';
 import { slugify } from '../../lib/model.mjs';
 
 export async function getStaticPaths() {
-	const entries = await getCollection('docs');
+	const { entries } = await catalog();
 	return GROUPS.map((group) => ({ params: { group: group.id }, props: { group, sections: groupSections(group, entries) } })).filter(
 		(p) => p.props.sections.length > 0,
 	);
