@@ -2403,6 +2403,11 @@ rule.
     followed on a reload, not when the word is typed; the answer keeps its
     place while Pagefind redraws; and doors look like their text hovered,
     visited, in high contrast, and in print.
+  - **On the live site**, after the deploy (CI and the deploy both passed,
+    with the two new steps): nothing is hidden, so `/words.json` has no
+    entries and `/hidden/` isn't there. In Chromium and WebKit, search works
+    as before with no answer shown, link previews still open, and the
+    console has no errors.
   - **Not checked:** a real phone, VoiceOver, and how long a word takes on a
     slow phone (a derivation took 16 ms on the DM's Mac).
 - **Found while building:**
