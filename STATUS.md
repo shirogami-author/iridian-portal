@@ -2832,7 +2832,8 @@ Findings that affect later milestones, grouped by the milestone they affect.
   rulings. It would show the generator the words, take the hidden pages down
   (it doesn't know the `access` field), and list them openly once Claude
   rewrites them. The interactive path uses this checkout, so it isn't
-  affected.
+  affected. *Update (2026-12-22): done. The DM had the pin bumped to
+  `2048093`. No CI sync has run on it yet.*
 - **The interface text of hidden records** ("Something answers.", "The seal
   holds.", and the rest, in `src/site/hidden-text.mjs`) is a draft for the
   DM to settle, here or with the archive's voice.
