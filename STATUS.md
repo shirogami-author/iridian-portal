@@ -2969,11 +2969,14 @@ Findings that affect later milestones, grouped by the milestone they affect.
 - **The vault's `/portal-page` skill still says `corrupted` is the only
   effect** (its rule for `effect`). It should list all four, from a ruling
   only, as this repo's `CLAUDE.md` does. The helper itself needs no change:
-  it reads the list from `src/lib/model.mjs`.
+  it reads the list from `src/lib/model.mjs`. *Update (2026-12-23): done, at
+  the DM's request.*
 - **Bump the vault's sync pin before any CI sync that follows a page with a
   new effect.** The pin is at `2048093`, whose schema knows only `corrupted`,
   so that run would hold the page (`schema:effect`). The interactive path
-  uses this checkout, so it isn't affected.
+  uses this checkout, so it isn't affected. *Update (2026-12-23): done. The DM
+  had the pin bumped to `e77a5cf`. A local run at that commit, without Claude,
+  changed and held nothing. No CI sync has run on it yet.*
 - **The CSS budget is nearly spent:** 138 KB of 150 KB on the real site after
   the new effects, which added 18 KB. The next feature with a look of its own
   may need a higher limit (SPEC §5.2), or a stylesheet that only pages with
