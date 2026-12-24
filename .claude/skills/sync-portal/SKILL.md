@@ -117,10 +117,15 @@ category: "ally"
   `acquaintance`), with one entry per person who has evidence. Leave the
   others out silently.
 - `effect`: only when a ruling on the note asks for it, by name
-  (`page style: effect "corrupted"`). The one value is `"corrupted"`, for a
-  record that's decaying. The page itself stays plain Markdown (struck
-  text, `█` blanks, a warning callout). Never on session pages or the
-  landing page.
+  (`page style: effect "scorched"`). Never on session pages or the landing
+  page. The values are `"corrupted"` (a record that's decaying),
+  `"shifting"` (a name that won't hold still), `"scorched"` (a record that
+  came through a fire), and `"waterlogged"` (a record that's been soaked).
+  The page itself stays plain Markdown (struck text, `█` blanks, a warning
+  callout). `"shifting"` finds the page's title and aliases in its text by
+  itself, so write them as usual. The effect isn't evidence: don't say that
+  a name won't hold still, or that a page was burned, unless the evidence
+  does.
 - Never write `access`. A note with an `unlisted` or `sealed` ruling gets a
   hidden page, and the sync sets the field from the ruling. Write the page as
   you would any other, on the same evidence: hidden isn't unpublished. Two

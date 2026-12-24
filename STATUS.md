@@ -37,7 +37,7 @@ pitches. Seal words, also from the DM, followed on 2026-12-23.
 | Tag board: a page per tag, and a `/tags/` board filtering every page by tags and category | [`tag-board.md`](docs/specs/tag-board.md) | Page tags | Not started |
 | Skill trees: a hero's skill tree, drawn read-only in a page with its progress and tooltips (recorded 2026-12-14) | [`skill-trees.md`](docs/specs/skill-trees.md) | Nothing | **Built** 2026-12-14 (M7, Update 2026-12-14); the real tree's page waits on the DM (Carried forward, General) |
 | Effects that spread: links, preview cards, search results, and tab titles of a corrupted page catch its corruption (recorded 2026-12-19) | [`effects-that-spread.md`](docs/specs/effects-that-spread.md) | Nothing | **Done** 2026-12-21 (M7, Update 2026-12-21) |
-| More page effects: `shifting`, `scorched`, and `waterlogged` (recorded 2026-12-19) | [`more-page-effects.md`](docs/specs/more-page-effects.md) | Nothing | Not started |
+| More page effects: `shifting`, `scorched`, and `waterlogged` (recorded 2026-12-19) | [`more-page-effects.md`](docs/specs/more-page-effects.md) | Nothing | **Built** 2026-12-23 (M7, Update 2026-12-23); the first real page with one waits on the DM (Carried forward, General) |
 | The archive's voice: the site's interface text in an anonymous archivist's voice, and a console note (recorded 2026-12-19) | [`archive-voice.md`](docs/specs/archive-voice.md) | Nothing | Not started |
 | Hidden records: unlisted pages, secret doors, words of power in the search box, and sealed records (recorded 2026-12-19) | [`hidden-records.md`](docs/specs/hidden-records.md) | Nothing | **Built** 2026-12-22 (M7, Update 2026-12-22); the first real hidden pages wait on the DM (Carried forward, General) |
 | Seal words: a phrase that opens a sealed record, apart from the one that finds it in the search box (recorded 2026-12-23) | [`seal-words.md`](docs/specs/seal-words.md) | Hidden records | Not started |
@@ -2498,9 +2498,129 @@ each in its own worktree, and each with its own reviewer (Opus).
 - **After the reviews,** running the tests under load found one that guessed
   how long a derivation takes. It waits for the answer now.
 
+### Update (2026-12-23): more page effects
+
+The DM asked for effects that each have a cause in the world
+([`docs/specs/more-page-effects.md`](docs/specs/more-page-effects.md),
+decisions of 2026-12-19): `shifting`, `scorched`, and `waterlogged` join
+`corrupted`. All three are built. No real page has one yet: that's the DM's to
+rule.
+
+- **The marks.** `melt.mjs` now splits struck text on `scorched` and
+  `waterlogged` pages too. The new `src/integrations/shift.mjs` marks the
+  page's own name on `shifting` pages, and `PageTitle.astro` puts the same
+  marks in the `<h1>`.
+- **The looks** are in `portal.css`, with their colours in `theme.css`: CSS
+  gradients and shadows, with no images. Everything that moves is inside
+  `prefers-reduced-motion: no-preference`.
+- **`shifting` spreads**, since effects that spread had landed: a block in
+  `effect-links.css`, and `slip` in `tab-decay.js`. The glyphs are seven
+  letters of modern Greek. iOS, macOS, Android, and Windows each have an
+  interface in Greek, so their own fonts have every one. A unit test keeps
+  the set the same in the CSS and the script.
+- **Fixtures:** *Ysmeine* (shifting), *The Burned Letter* (scorched), and *The
+  Gull's Logbook* (waterlogged). The sealed letter is scorched too, to cover a
+  sealed page with an effect. *The Burned Letter* gives the fixture site a Handouts
+  group, so no group is empty there now. The sidebar's tidying moved, as it
+  was, to `src/site/sidebar.mjs`, so that dropping an empty group is still
+  tested (`test/unit/sidebar.test.mjs`).
+- **Checked:**
+  - `npm test`: 373 tests. `npm run build:fixture`, `check:site`, `seal`,
+    `check:site -- --sealed`, and `test:site` (36 tests) all pass.
+  - **The real content** builds and passes the same checks. `sync-local
+    --generator stub --budget 0 --preflight --no-git`, on throwaway clones of
+    the content and state repos: 222 pages compiled, none added, updated,
+    removed, or held, and the preflight build passed.
+  - **In Chromium and WebKit through Playwright** (in a scratch folder), on
+    the fixture site: 82 checks. Letters swap now and then, and the
+    title first slips about four seconds after the page opens, for half a
+    second; nothing moves with reduced motion, and the name holds still in
+    high contrast; copying gives the real name, and both browsers'
+    accessibility trees have it whole, with no glyph; a name wraps only at its
+    spaces; links to the page change in page text, "Mentioned in", the browse
+    page, the sidebar, search results, and the card, and keep their colour and
+    size; the tab's title slips and comes back; no page scrolls sideways at
+    360 px; struck text is sharp and still under the pointer.
+  - **Contrast,** measured from the rendered pixels: every text colour against
+    every pixel of the text column, on a tall page, at three widths and in
+    both themes. The lowest is 4.52:1.
+  - **axe** finds nothing on the three pages, in both themes, still or moving.
+    **Lighthouse** (accessibility only), on desktop and mobile: 100 on the
+    shifting and waterlogged pages, and 96 on the scorched one, for a small
+    link in its references, as on the corrupted page.
+  - **Cost:** sitting still, the shifting page keeps the main thread less busy
+    than the corrupted one does (10% against 14%, on the DM's Mac).
+  - **Not checked:** Firefox, a real phone, VoiceOver, and the glyphs on iOS,
+    Android, and Windows. There's no simulator on the DM's Mac. The DM hasn't seen the
+    looks yet, either.
+- **Found while building:**
+  - **check-site read every tag as a space,** so the marked title came out as
+    "Y s m e i n e" and failed the link preview check. It now joins the
+    title's marked letters, and nothing else.
+  - **Chromium breaks a line beside any generated glyph,** in the middle of a
+    word. A word joiner before each letter stops it.
+  - **An animation for every letter was too much:** the shifting page kept
+    the main thread 32% busy, and 53% with 60 names on it.
+- **Where it differs from the spec:**
+  - **The clocks are the name's, not each letter's,** for that reason. Three
+    overlapping cycles on each name say which of its letters swap, and when it
+    slips.
+  - **The wrapper has two groups of embers,** not one, so that they don't all
+    rise together. With the aside's, there are seven.
+  - **Stained pages reach 0.75rem into the margins,** so the burned edges and
+    the text don't meet, and the text keeps its width.
+  - **The names under the title ("Also known as") hold still.** The spec has
+    the name shift in the page's text and its `<h1>`.
+  - **In a callout's title or a link, the text around a name gets a plain
+    `<span>`.** Both can be flex containers, where each piece of the text
+    would be a column of its own.
+  - **The name also holds still in high contrast,** where a letter can't go
+    clear, and in a browser that can't give a glyph empty alternative text.
+  - **A sealed record shows no effect until its word opens it.** There's
+    nothing on the page to stain.
+
+#### Review
+
+An independent reviewer (a high-effort Opus subagent) worked in a copy of the
+repo, with its own browser scripts and mutations.
+
+- **Round 1:** changes needed. It found no privacy hole, no contrast failure,
+  and no regression to `corrupted`. All seven findings were fixed:
+  - a sealed `scorched` or `waterlogged` record drew an empty stained bar under
+    its seal, with embers over the form;
+  - a name in a callout's title split the title into columns (the same held for
+    a download's link, found while fixing it);
+  - on a short page the embers rose over the title: they're now clipped to the
+    page's text;
+  - names with double quotes, an ellipsis, or dashes weren't found, nor names
+    whose accents were written another way;
+  - 11 of its 17 mutations survived the tests, one of them harmless.
+    `effect-styles.test.mjs` now checks what a build can't tell is broken:
+    motion guards, keyframes, colours in both themes, and the rules that keep
+    an effect from doing harm. The survivors that still apply were tried
+    again with others, 19 in all, and the tests catch every one;
+  - check-site joined text across more marks than it needed to;
+  - this section had gaps.
+
+  Its one suspicion, that an older browser would drop a glyph with alternative
+  text and leave a hole in the name, wasn't tested. The moving name is now
+  inside `@supports`, so such a browser keeps the still version.
+- **Round 2:** approved. It confirmed every fix, and found nothing that they
+  broke: clipping the embers cuts off no text, focus ring, or card. Two
+  trivial points: tests were added for the embers staying behind the text and
+  for struck letters stopping under the pointer, and Firefox was added to
+  what's not checked. It also measured the idle cost of the other two pages:
+  13% for the scorched one and 15% for the waterlogged one, no more than the
+  corrupted one.
+
 ## Proposed spec changes
 
 None pending.
+
+### Folded in after M7 (2026-12-23)
+
+More page effects (M7, Update 2026-12-23) went into §3.5, §5.1, and §5.2 as
+they were built, with a dated note in §2.
 
 ### Folded in after M7 (2026-12-22)
 
@@ -2835,6 +2955,24 @@ Findings that affect later milestones, grouped by the milestone they affect.
   rewrites them. The interactive path uses this checkout, so it isn't
   affected. *Update (2026-12-22): done. The DM had the pin bumped to
   `2048093`. No CI sync has run on it yet.*
+- **The first real page with a new effect** (docs/specs/more-page-effects.md,
+  Done when) waits on the DM: a `page style: effect "…"` ruling for
+  `shifting`, `scorched`, or `waterlogged`. Then look at it on the live site,
+  in both themes and on a real phone. For `shifting`, also check with
+  VoiceOver on iOS that the name is read as one word, and look at its glyphs
+  on Android and Windows.
+- **The vault's `/portal-page` skill still says `corrupted` is the only
+  effect** (its rule for `effect`). It should list all four, from a ruling
+  only, as this repo's `CLAUDE.md` does. The helper itself needs no change:
+  it reads the list from `src/lib/model.mjs`.
+- **Bump the vault's sync pin before any CI sync that follows a page with a
+  new effect.** The pin is at `2048093`, whose schema knows only `corrupted`,
+  so that run would hold the page (`schema:effect`). The interactive path
+  uses this checkout, so it isn't affected.
+- **The CSS budget is nearly spent:** 138 KB of 150 KB on the real site after
+  the new effects, which added 18 KB. The next feature with a look of its own
+  may need a higher limit (SPEC §5.2), or a stylesheet that only pages with
+  an effect load.
 - **The interface text of hidden records** ("Something answers.", "The seal
   holds.", and the rest, in `src/site/hidden-text.mjs`) is a draft for the
   DM to settle, here or with the archive's voice.

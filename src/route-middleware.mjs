@@ -1,6 +1,7 @@
 import { defineRouteMiddleware } from '@astrojs/starlight/route-data';
 import { getCollection } from 'astro:content';
 import { CAMPAIGNS, slugToHref } from './lib/model.mjs';
+import { tidy } from './site/sidebar.mjs';
 
 /**
  * Route middleware for every Starlight page.
@@ -22,39 +23,6 @@ import { CAMPAIGNS, slugToHref } from './lib/model.mjs';
  * - gives session pages previous and next links within their own campaign.
  *   Pagination is off everywhere else (astro.config.mjs).
  */
-
-const SMALL_WORDS = new Set(['a', 'an', 'and', 'at', 'by', 'for', 'in', 'of', 'on', 'or', 'the', 'to']);
-const collator = new Intl.Collator('en', { sensitivity: 'base', numeric: true });
-const sortKey = (label) => label.replace(/^the\s+/i, '');
-
-function labelFromDir(dir) {
-	return dir
-		.split('-')
-		.map((word, i) => (i > 0 && SMALL_WORDS.has(word) ? word : word.charAt(0).toUpperCase() + word.slice(1)))
-		.join(' ');
-}
-
-/** Tidy sidebar entries; returns the entries to keep. */
-function tidy(entries) {
-	const kept = [];
-	for (const entry of entries) {
-		if (entry.type !== 'group') {
-			kept.push(entry);
-			continue;
-		}
-		entry.entries = tidy(entry.entries);
-		if (entry.entries.length === 0) continue;
-		if (entry.autogenerate) {
-			if (/^[a-z0-9-]+$/.test(entry.label)) entry.label = labelFromDir(entry.label);
-		}
-		const isSessions = entry.entries.some((e) => e.type === 'link' && e.autogenerate?.directory?.startsWith('sessions'));
-		if (!isSessions && entry.entries.every((e) => e.autogenerate)) {
-			entry.entries.sort((a, b) => collator.compare(sortKey(a.label), sortKey(b.label)));
-		}
-		kept.push(entry);
-	}
-	return kept;
-}
 
 const trimSlash = (href) => href.replace(/\/+$/, '');
 

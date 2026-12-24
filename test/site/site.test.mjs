@@ -147,13 +147,14 @@ test('each campaign has a session index, in order', { skip }, async () => {
 	assert.match(text(main(await html('sessions/main'))), /A letter burned unread\./);
 });
 
-test('the sidebar lists sessions in order and drops empty groups', { skip }, async () => {
+test('the sidebar lists sessions in order, and hidden pages nowhere', { skip }, async () => {
 	const page = await html('people/captain-orla-venn');
 	const sidebar = page.slice(page.indexOf('id="starlight__sidebar"'), page.indexOf('</nav>', page.indexOf('id="starlight__sidebar"')));
 	const labels = text(sidebar);
 	assert.match(labels, /Act 1 Session 1: Salt and Smoke Session 2: A Courier's Coat Act 1\.5 Session 3/);
 	assert.match(labels, /Saltglass Coast/);
-	assert.doesNotMatch(labels, /Handouts/);
+	// The hidden handout isn't in its group (an empty group: test/unit/sidebar.test.mjs).
+	assert.match(labels, /Handouts The Burned Letter The Dueling Fates/);
 });
 
 test('search is indexed', { skip }, async () => {
@@ -166,6 +167,15 @@ test('search is indexed', { skip }, async () => {
 	assert.match(all, /"url":"\/people\/captain-orla-venn\/"/);
 	// Struck text split into letters (page effects) is indexed as words.
 	assert.match(all, /The harbor master signed every page/);
+	assert.match(all, /Bring the chart to the customs house/);
+	assert.match(all, /The pilot swears it was charted/);
+	// So is a name whose letters shift: in the page's title, its text, and a heading.
+	const saint = fragments.map((f) => gunzipSync(readFileSync(path.join(dist, 'pagefind', 'fragment', f))).toString()).find((f) => f.includes('"url":"/people/ysmeine/"'));
+	assert.match(saint, /"title":"Ysmeine"/);
+	assert.match(saint, /Ysmeine is a goddess of the salt marshes/);
+	assert.match(saint, /call her the Low Saint, and leave her/);
+	assert.match(saint, /Ysmeine[’']s Shrines/);
+	assert.doesNotMatch(all, /[ξψλφζθδ]/, 'the glyphs are not text');
 });
 
 test('each campaign lists its party page, then its own heroes, before its sessions', { skip }, async () => {
@@ -253,8 +263,8 @@ test('the landing page: latest sessions, the story, the parties with portraits, 
 	// Heroes with a portrait show it; Kestrel has none, so gets a monogram.
 	assert.equal([...page.matchAll(/class="portal-hero-portrait"/g)].length, 2);
 	assert.match(page, /portal-monogram" aria-hidden="true">\s*K\s*</);
-	for (const group of ['people', 'places', 'organizations', 'items', 'history', 'lore']) assert.match(page, new RegExp(`href="${BASE}/browse/${group}/"`));
-	assert.doesNotMatch(page, /browse\/handouts/, 'no link to an empty group');
+	for (const group of ['people', 'places', 'organizations', 'items', 'history', 'lore', 'handouts']) assert.match(page, new RegExp(`href="${BASE}/browse/${group}/"`));
+	assert.match(t, /Handouts 1 page/, 'the hidden handout is not counted');
 	assert.match(t, /Recently updated/);
 });
 
@@ -264,7 +274,8 @@ test('browse pages list every page in the group, people by category and places b
 	assert.match(t, /Foes .*The Hooded Stranger/);
 	assert.match(t, /Deities .*The Tide Mother/);
 	assert.match(text(main(await html('browse/places'))), /Saltglass Coast .*The Brass Lantern \(Harrowgate\)/);
-	assert.ok(!existsSync(path.join(dist, 'browse', 'handouts', 'index.html')));
+	const handouts = main(await html('browse/handouts'));
+	assert.deepEqual([...handouts.matchAll(/<li>\s*<a href="([^"]+)"/g)].map((m) => m[1]), [`${BASE}/handouts/the-burned-letter/`]);
 });
 
 test('session citations render as numbered marks, with a References list', { skip }, async () => {
@@ -314,18 +325,74 @@ test('a page with an effect: the wrapper outside the content, blanks marked, tex
 	assert.doesNotMatch(main(await html('')), /portal-effect/);
 });
 
+test('scorched and waterlogged pages: their wrapper, and struck text in letters, with blanks and asides', { skip }, async () => {
+	for (const [slug, effect, struck] of [
+		['handouts/the-burned-letter', 'scorched', ['Bring the chart to the customs house', 'whatever the lamplighter told you']],
+		['items/the-gulls-logbook', 'waterlogged', ['All hands accounted for', 'The pilot swears it was charted']],
+	]) {
+		const page = main(await html(slug));
+		assert.ok(page.includes(`<div class="portal-effect portal-effect--${effect}"><div class="sl-markdown-content">`), slug);
+		const phrases = [...page.matchAll(/<del>([\s\S]*?)<\/del>/g)].map((m) => m[1]);
+		assert.ok(phrases.every((p) => /^(?:<span class="portal-melt-char">[^<]+<\/span>|\s)+$/.test(p)), 'every letter is marked');
+		assert.deepEqual(phrases.map((p) => p.replace(/<[^>]+>/g, '')), struck);
+		assert.equal([...page.matchAll(/<span class="portal-redacted">█+<\/span>/g)].length, 2);
+		assert.match(page, /class="starlight-aside starlight-aside--caution"/);
+		assert.doesNotMatch(page, /portal-name|portal-shift-char/);
+		// Its title is Starlight's own.
+		assert.match(await html(slug), /<h1 id="_top"[^>]*>The /);
+	}
+});
+
+test('a shifting page: its names marked in its text and its title, and nowhere else; its text unchanged', { skip }, async () => {
+	const full = await html('people/ysmeine');
+	const page = main(full);
+	assert.ok(page.includes('<div class="portal-effect portal-effect--shifting"><div class="sl-markdown-content">'));
+	const mark = (name) => `<span class="portal-name">${[...name].map((c) => (/\s/.test(c) ? c : `<span class="portal-shift-char">${c}</span>`)).join('')}</span>`;
+	const plain = (fragment) => fragment.replace(/<[^>]+>/g, '');
+	const names = [...contentOf(page).matchAll(/<span class="portal-name">((?:<span class="portal-shift-char">[^<]+<\/span>|\s)+)<\/span>/g)].map((m) => plain(m[1]).replace(/\s+/g, ' '));
+	assert.deepEqual(names, ['Ysmeine', 'Ysmeine', 'Ysmeine', 'the Low Saint', 'the Low Saint', 'Ysmeine', 'Ysmeine', 'YSMEINE', 'the Low Saint']);
+	// A callout's title is a flex container: the words around the name share one box with it, folded or not.
+	assert.ok(page.includes(`</svg><span>How to spell ${mark('Ysmeine')}, if you must</span></p>`));
+	assert.ok(page.includes(`<summary class="starlight-aside__title"><span>What ${mark('the Low Saint')} is owed</span></summary>`));
+	assert.match(page, /<aside aria-label="How to spell Ysmeine, if you must"/);
+	assert.match(page, /<code dir="auto">Ysmeine<\/code>/);
+	// Struck text is as on any page, and so are its blanks.
+	assert.match(page, /<del>Her feast falls at midwinter<\/del>/);
+	assert.doesNotMatch(page, /portal-melt-char/);
+	// The title: the same marks, and it still reads as the preview's title does.
+	assert.ok(full.includes(`<h1 id="_top" class="portal-shifting-title">${mark('Ysmeine')}</h1>`));
+	assert.equal([...full.matchAll(/<h1\b/g)].length, 1);
+	const index = JSON.parse(await readFile(path.join(dist, 'link-previews.json'), 'utf8'));
+	assert.equal(index['people/ysmeine'].t, 'Ysmeine');
+	assert.match(full, /<title>Ysmeine \| The Iridian Portal<\/title>/);
+	// A heading that says the name keeps its address, and its line in "On this page".
+	assert.ok(page.includes(`<h2 id="ysmeines-shrines">${mark('Ysmeine')}’s Shrines</h2>`));
+	assert.match(full, /<a href="#ysmeines-shrines"[^>]*>\s*<span[^>]*>Ysmeine’s Shrines<\/span>/);
+	// No other page has a mark, though one links to it by name.
+	const mother = await html('people/the-tide-mother');
+	assert.match(main(mother), new RegExp(`<a href="${BASE}/people/ysmeine/">Ysmeine</a>`));
+	for (const file of (await walk(dist)).filter((f) => f.endsWith('.html') && !f.includes(path.join('people', 'ysmeine')))) assert.doesNotMatch(await readFile(file, 'utf8'), /portal-name|portal-shift/, path.relative(dist, file));
+});
+
 // Effects that spread (docs/specs/effects-that-spread.md).
 
-test('the effect stylesheet lists the corrupted page in every link form, and nothing else; every page loads it', { skip }, async () => {
+test('the effect stylesheet lists the corrupted page and the shifting one in every link form, and nothing else; every page loads it', { skip }, async () => {
 	const css = await readFile(path.join(dist, 'effects.css'), 'utf8');
 	const href = `${BASE}/items/the-harbor-ledger`;
-	assert.deepEqual(new Set([...css.matchAll(/[^\s(,]*\[[^\]]*\]/g)].map((m) => m[0])), new Set([`a[href="${href}/"]`, `a[href="${href}"]`, `a[href^="${href}/#"]`, `a[href^="${href}#"]`, `.portal-preview[data-href="${href}/"]`]));
-	assert.match(css, /animation: portal-link-glitch/);
+	const forms = (page) => [`a[href="${page}/"]`, `a[href="${page}"]`, `a[href^="${page}/#"]`, `a[href^="${page}#"]`, `.portal-preview[data-href="${page}/"]`];
+	const listed = (block) => new Set([...block.matchAll(/[^\s(,]*\[[^\]]*\]/g)].map((m) => m[0]));
+	const [corrupted, shifting, ...rest] = css.split('/*! effect: ').slice(1);
+	assert.deepEqual(rest, []);
+	assert.deepEqual(listed(corrupted), new Set(forms(href)));
+	assert.deepEqual(listed(shifting), new Set(forms(`${BASE}/people/ysmeine`)));
+	assert.match(corrupted, /animation: portal-link-glitch/);
+	assert.match(shifting, /animation: portal-link-shiver/);
 	// A search result can be clicked anywhere only while its link isn't positioned.
 	assert.match(css, /#starlight__search \.pagefind-ui__result-link \{\s*position: static;/);
 	// The keyframes and the colours it uses are in the site's own stylesheet.
 	const own = (await walk(path.join(dist, '_astro'))).filter((f) => f.endsWith('.css')).map((f) => readFileSync(f, 'utf8')).join('\n');
 	assert.match(own, /@keyframes portal-link-glitch/);
+	assert.match(own, /@keyframes portal-link-shiver/);
 	for (const [, name] of css.matchAll(/var\((--[\w-]+)\)/g)) assert.match(own, new RegExp(`:root[^{}]*\\{[^}]*${name}:`), name);
 	const pages = (await walk(dist)).filter((f) => f.endsWith('.html'));
 	for (const file of pages) {
@@ -343,7 +410,7 @@ test('the effect stylesheet lists the corrupted page in every link form, and not
 	assert.ok(main(await html('browse/items')).includes(link), 'browse page');
 });
 
-test('the tab script is a bundled module, only on a page with the corrupted effect; every module script is a file', { skip }, async () => {
+test('the tab script is a bundled module, only on a page whose effect spreads; every module script is a file', { skip }, async () => {
 	const decays = [];
 	for (const file of (await walk(dist)).filter((f) => f.endsWith('.html'))) {
 		const page = await readFile(file, 'utf8');
@@ -355,7 +422,7 @@ test('the tab script is a bundled module, only on a page with the corrupted effe
 			if (readFileSync(path.join(dist, src.slice(BASE.length)), 'utf8').includes('visibilitychange')) decays.push(path.relative(dist, file).split(path.sep).join('/'));
 		}
 	}
-	assert.deepEqual(decays, ['hidden/k3v9q2m7x8p4t6wa/index.html', 'items/the-harbor-ledger/index.html']);
+	assert.deepEqual(decays.sort(), ['hidden/k3v9q2m7x8p4t6wa/index.html', 'items/the-harbor-ledger/index.html', 'people/ysmeine/index.html']);
 });
 
 // Link previews (docs/specs/link-previews.md).
@@ -545,7 +612,8 @@ test('a sealed record: the seal, no "On this page", nothing of its text, and a f
 	assert.match(text(main(page)), /Handout A letter in a captain's hand, never sent\. This record is sealed\./);
 	assert.equal([...page.matchAll(/data-seal="x8f2c5n1r7d3h9qe"/g)].length, 1);
 	assert.doesNotMatch(page, /starlight-toc|On this page/);
-	assert.match(page, /<div class="sl-markdown-content"><\/div>/, 'sealed: run `node scripts/seal.mjs dist` first');
+	// Its effect's wrapper is there, and empty, so it isn't shown (src/styles/portal.css).
+	assert.ok(page.includes('<div class="portal-effect portal-effect--scorched"><div class="sl-markdown-content"></div></div>'), 'sealed: run `node scripts/seal.mjs dist` first');
 	assert.doesNotMatch(page, /<form|<input[^>]*type="text"/, 'the prompt is built by its script');
 	for (const words of ['harbor books', 'Lamp Goes Out', 'cellar stair', 'if-the-lamp']) assert.ok(!page.includes(words), 'the record is in its page');
 	const index = await json('words.json');

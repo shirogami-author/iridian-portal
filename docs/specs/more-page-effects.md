@@ -1,6 +1,7 @@
 # More page effects
 
-**Status:** Not started. Recorded 2026-12-19.
+**Status:** Built 2026-12-23. Recorded 2026-12-19. Where the build differs is
+in [`STATUS.md`](../../STATUS.md) (M7, Update 2026-12-23).
 **Depends on:** nothing. When [effects that spread](effects-that-spread.md)
 has landed, `shifting` also gets a link look and a tab title there (below).
 **SPEC sections:** §3.5 (page effects are styling, opted in by a ruling),

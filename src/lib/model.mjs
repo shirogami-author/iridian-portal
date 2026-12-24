@@ -118,17 +118,25 @@ export const isHiddenSlug = (slug) => tokenOf(slug) !== null;
 
 /**
  * Page effects (SPEC §5.2): a page may opt in to one visual effect, which
- * the site applies by CSS alone. `corrupted` makes a page look as if its
- * record is decaying. Session pages and the landing page never carry one.
+ * the site applies by CSS alone. Each has a cause in the world:
+ *
+ * - `corrupted`: the record is decaying;
+ * - `shifting`: the page's own name won't hold still;
+ * - `scorched`: the record came through a fire;
+ * - `waterlogged`: the record has been soaked.
+ *
+ * Session pages and the landing page never carry one.
  */
-export const EFFECTS = ['corrupted'];
+export const EFFECTS = ['corrupted', 'shifting', 'scorched', 'waterlogged'];
 
 /**
  * The effects that spread to links (docs/specs/effects-that-spread.md): every
  * link to a page that carries one takes on a trace of it, anywhere on the
- * site. Each has a block in src/styles/effect-links.css.
+ * site, and so does the page's browser tab (src/scripts/tab-decay.js). Each
+ * has a block in src/styles/effect-links.css. `scorched` and `waterlogged`
+ * don't spread: their damage is to the record, not to the name.
  */
-export const LINK_EFFECTS = ['corrupted'];
+export const LINK_EFFECTS = ['corrupted', 'shifting'];
 
 /** Fields a page source may carry: the page fields minus `lastUpdated`. */
 export const SOURCE_FIELDS = PAGE_FIELDS.filter((f) => f !== 'lastUpdated');

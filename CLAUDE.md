@@ -290,11 +290,19 @@ text.
 - Write from the shared knowledge of the table, not one character's point
   of view.
 - **Page effects.** Set `effect` in a page's frontmatter only when a ruling
-  on its note asks for it, by name (`page style: effect "corrupted"`). The
-  only effect is `corrupted`, for a record that's decaying. The page itself
-  stays plain Markdown (struck text, `█` blanks, a warning callout), and
-  the effect is styling, not evidence. Never on a session page or the
-  landing page.
+  on its note asks for it, by name (`page style: effect "scorched"`), and
+  never on a session page or the landing page. A page has at most one:
+  - `corrupted`: a record that's decaying;
+  - `shifting`: a name that won't hold still;
+  - `scorched`: a record that came through a fire;
+  - `waterlogged`: a record that's been soaked.
+
+  The page itself stays plain Markdown: struck text, `█` blanks, and a
+  warning callout, which each effect but `shifting` draws in its own way.
+  `shifting` acts on the page's own title and aliases by itself, so the
+  source needs nothing special. An effect is styling, not evidence: a page
+  doesn't say that a name won't hold still, or that a letter was burned,
+  unless the evidence does.
 - **Hidden pages** (SPEC §5.2). The DM may rule a page `unlisted` (published
   at an unguessable address, and listed nowhere) or `sealed` (that, and its
   text stays encrypted on the site until a reader finds its word).

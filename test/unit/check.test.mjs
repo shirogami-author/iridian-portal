@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkPages, checkSources } from '../../scripts/check.mjs';
-import { slugify } from '../../src/lib/model.mjs';
+import { EFFECTS, slugify } from '../../src/lib/model.mjs';
 import { loadBad, loadWorld, registryOf } from '../helpers.mjs';
 
 const today = '2026-11-28';
@@ -91,6 +91,16 @@ test('schema: an effect is one of the known values, and never on a session or th
 	assert.deepEqual(codesOf(results, 'people/listed-effect'), ['schema:effect']);
 	assert.deepEqual(codesOf(results, 'sessions/act-1/session-1-x'), ['schema:rule']);
 	assert.deepEqual(codesOf(results, 'Home'), ['schema:rule']);
+	// Every effect there is follows the same rules.
+	assert.deepEqual(EFFECTS, ['corrupted', 'shifting', 'scorched', 'waterlogged']);
+	for (const effect of EFFECTS) {
+		const each = check([
+			ally(`people/${effect}`, effect[0].toUpperCase() + effect.slice(1), 'Text.', { effect }),
+			compiled('sessions/act-1/session-1-x', { title: 'Session 1: X', category: 'session', session: 1, campaign: 'main', act: 'Act 1', effect }),
+			compiled('index', { title: 'Landing', effect }, 'Text.', 'Home'),
+		]);
+		assert.deepEqual([`people/${effect}`, 'sessions/act-1/session-1-x', 'Home'].map((page) => codesOf(each, page)), [[], ['schema:rule'], ['schema:rule']], effect);
+	}
 });
 
 test('sources: an effect is carried through, and an unknown one is held', async () => {
@@ -105,6 +115,7 @@ test('sources: an effect is carried through, and an unknown one is held', async 
 	const good = withEffect('corrupted');
 	assert.deepEqual(codesOf(good.results, note), []);
 	assert.match(good.pages.find((p) => p.note === note).text, /^effect: "corrupted"$/m);
+	for (const effect of EFFECTS) assert.match(withEffect(effect).pages.find((p) => p.note === note).text, new RegExp(`^effect: "${effect}"$`, 'm'));
 	assert.deepEqual(codesOf(withEffect('melting').results, note), ['schema:effect']);
 });
 

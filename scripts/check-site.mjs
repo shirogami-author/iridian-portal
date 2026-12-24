@@ -11,9 +11,9 @@
 //   `[!secret` in its text;
 // - inside the Markdown content area, only the tags, attributes, and inline
 //   styles that Markdown, Starlight, Expressive Code, and the portal's
-//   citation, redaction, and melting-letter marks
-//   (src/integrations/citations.mjs, redactions.mjs, melt.mjs) and collapsed
-//   asides (collapsible.mjs) produce;
+//   citation, redaction, struck-letter, and name marks
+//   (src/integrations/citations.mjs, redactions.mjs, melt.mjs, shift.mjs) and
+//   collapsed asides (collapsible.mjs) produce;
 // - every image in <main> has alt text, and loads only from the site's
 //   `_astro/` folder under a hash-named file (`<32 hex>.<astro hash>.webp`),
 //   so no original image file name reaches the site (SPEC §5.6);
@@ -194,7 +194,7 @@ const contentClasses = new Set([
 	'sl-anchor-link', 'sl-anchor-icon', 'starlight-aside', 'starlight-aside--note', 'starlight-aside--tip',
 	'starlight-aside--caution', 'starlight-aside--danger', 'starlight-aside__title', 'starlight-aside__icon',
  'starlight-aside__content', 'portal-aside--collapsed', 'contains-task-list', 'task-list-item', 'session-index', 'portal-entries', 'portal-entry-where',
-	'portal-cite', 'portal-references', 'portal-ref-back', 'portal-redacted', 'portal-melt-char',
+	'portal-cite', 'portal-references', 'portal-ref-back', 'portal-redacted', 'portal-melt-char', 'portal-name', 'portal-shift-char',
 	'expressive-code', 'frame', 'not-content', 'is-terminal', 'has-title', 'header', 'title', 'copy', 'feedback',
 	'code', 'ec-line', 'gutter', 'ln', 'indent', 'highlight', 'mark', 'ins', 'del', 'tm',
 ]);
@@ -443,8 +443,11 @@ const parsedKeys = keysText === null ? NO_KEYS : parseKeys(keysText);
 const keys = parsedKeys ?? NO_KEYS;
 const keyed = new Map(keys.pages.map((p) => [tokenOf(p.page), p]));
 
-/** The visible text of an HTML fragment, decoded, with whitespace collapsed. */
-const visibleText = (fragment) => decodeEntities(fragment.replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
+// A shifting page's title is marked letter by letter, inside its words
+// (src/components/PageTitle.astro).
+const LETTER_MARK = /<span class="portal-shift-char">([^<]*)<\/span>/g;
+/** The visible text of an HTML fragment, decoded, with whitespace collapsed. A tag is a space, unless it marks a letter. */
+const visibleText = (fragment) => decodeEntities(fragment.replace(LETTER_MARK, '$1').replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
 
 /** The kinds of problem a page has with hidden pages. Collects what the checks after the loop need. */
 function hiddenProblems(html, slug, rel) {

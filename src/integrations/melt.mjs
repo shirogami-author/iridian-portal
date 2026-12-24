@@ -1,17 +1,19 @@
-// Melting letters (SPEC §5.2, page effects).
+// Letter marks for struck text (SPEC §5.2, page effects).
 //
-// On a page whose frontmatter sets `effect: "corrupted"`, struck text melts
-// letter by letter. CSS can't select letters, so this HTML plugin wraps each
-// one inside `del` and `s` in
+// Some effects animate struck text letter by letter: on a `corrupted` page
+// the letters melt, on a `scorched` one they blacken as if catching, and on a
+// `waterlogged` one they run. CSS can't select letters, so on those pages
+// this HTML plugin wraps each one inside `del` and `s` in
 //
 //   <span class="portal-melt-char">a</span>
 //
-// and the effect's CSS (src/styles/portal.css) gives the letters different
-// speeds and delays from overlapping `nth-child` cycles. Spaces stay plain
-// text, and the letters stay inline, so the words, line breaks, search, and
-// screen readers are unchanged. Blanks (`span.portal-redacted`, from
-// redactions.mjs, which runs first) and code are left whole. Pages without
-// the effect are untouched.
+// (the class is named for the first of them) and each effect's CSS
+// (src/styles/portal.css) gives the letters different speeds and delays from
+// overlapping `nth-child` cycles. Spaces stay plain text, and the letters
+// stay inline, so the words, line breaks, search, and screen readers are
+// unchanged. Blanks (`span.portal-redacted`, from redactions.mjs, which runs
+// first) and code are left whole. Other pages are untouched: `shifting`
+// leaves struck text as it is on any page.
 //
 // The plugin runs on Astro's Markdown processor, Sätteri, as a hast plugin.
 // `splitLetters` is plain text in, plain hast out, so it's tested without
@@ -20,8 +22,8 @@
 import { REDACTED_CLASS } from './redactions.mjs';
 
 export const MELT_CLASS = 'portal-melt-char';
-/** Effects whose struck text melts. */
-const MELTING = new Set(['corrupted']);
+/** Effects that animate struck text, letter by letter. */
+const MELTING = new Set(['corrupted', 'scorched', 'waterlogged']);
 const segmenter = new Intl.Segmenter('en', { granularity: 'grapheme' });
 /** Elements whose text is never split. */
 const skipped = new Set(['code', 'pre', 'script', 'style']);
@@ -29,9 +31,10 @@ const skipped = new Set(['code', 'pre', 'script', 'style']);
 /**
  * Split a text value into hast nodes: each visible character (a grapheme, so
  * accented letters stay whole) in its own span, and each run of whitespace as
- * plain text. Returns null for text with nothing to wrap.
+ * plain text. Returns null for text with nothing to wrap. The name marks
+ * (shift.mjs) split a name the same way, under their own class.
  */
-export function splitLetters(value) {
+export function splitLetters(value, className = MELT_CLASS) {
 	if (!/\S/u.test(value)) return null;
 	const out = [];
 	let space = '';
@@ -42,7 +45,7 @@ export function splitLetters(value) {
 		}
 		if (space) out.push({ type: 'text', value: space });
 		space = '';
-		out.push({ type: 'element', tagName: 'span', properties: { className: [MELT_CLASS] }, children: [{ type: 'text', value: segment }] });
+		out.push({ type: 'element', tagName: 'span', properties: { className: [className] }, children: [{ type: 'text', value: segment }] });
 	}
 	if (space) out.push({ type: 'text', value: space });
 	return out;
@@ -50,7 +53,7 @@ export function splitLetters(value) {
 
 const hasClass = (node, name) => Array.isArray(node.properties?.className) && node.properties.className.includes(name);
 
-/** Whether a text node is struck text to melt: inside `del` or `s`, not in code, a blank, or a letter already. */
+/** Whether a text node is struck text to split: inside `del` or `s`, not in code, a blank, or a letter already. */
 function isStruck(node, ctx) {
 	let struck = false;
 	for (let parent = ctx.parent(node); parent; parent = ctx.parent(parent)) {

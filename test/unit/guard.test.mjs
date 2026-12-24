@@ -29,6 +29,9 @@ test('a clean tree passes', async () => {
 test('page effects: allowed on a page, refused with an unknown value or on a session', async () => {
 	const dir = await tree({
 		'people/a-god.md': page('title: "A God"\ncategory: "deity"\neffect: "corrupted"', 'A ███ name and ~~a struck phrase~~.'),
+		'people/a-saint.md': page('title: "A Saint"\ncategory: "deity"\neffect: "shifting"', 'A saint.'),
+		'handouts/a-letter.md': page('title: "A Letter"\ncategory: "handout"\neffect: "scorched"', 'A ███ name and ~~a struck phrase~~.'),
+		'items/a-logbook.md': page('title: "A Logbook"\ncategory: "item"\neffect: "waterlogged"', 'A ███ name and ~~a struck phrase~~.'),
 		'people/unknown-effect.md': page('title: "Unknown Effect"\ncategory: "ally"\neffect: "glitch"'),
 		'sessions/act-1/session-1-x.md': page('title: "Session 1: X"\ncategory: "session"\nsession: 1\ncampaign: "main"\nact: "Act 1"\neffect: "corrupted"'),
 	});

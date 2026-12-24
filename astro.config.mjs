@@ -5,6 +5,7 @@ import contentGuard from './src/integrations/content-guard.mjs';
 import citations from './src/integrations/citations.mjs';
 import redactions from './src/integrations/redactions.mjs';
 import melt from './src/integrations/melt.mjs';
+import shift from './src/integrations/shift.mjs';
 import collapsible from './src/integrations/collapsible.mjs';
 import skillTrees from './src/integrations/skill-trees.mjs';
 import { ACTS, BASE, CAMPAIGNS, SITE_TITLE } from './src/lib/model.mjs';
@@ -77,9 +78,13 @@ export default defineConfig({
 		// Runs of █ are wrapped in a span, for the page effects to style
 		// (SPEC §5.2).
 		redactions(),
-		// On a page with the corrupted effect, struck text is wrapped letter
-		// by letter, so each letter can melt on its own clock (SPEC §5.2).
+		// On a page whose effect animates struck text, it's wrapped letter by
+		// letter, so each letter can melt, catch, or run on its own clock
+		// (SPEC §5.2).
 		melt(),
+		// On a page with the shifting effect, the page's own name is wrapped
+		// letter by letter, wherever its text says it (SPEC §5.2).
+		shift(),
 		// A folded callout's aside renders collapsed, as a native disclosure
 		// (SPEC §5.2).
 		collapsible(),

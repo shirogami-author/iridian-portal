@@ -84,12 +84,18 @@ test('page effects: the wrapper sits outside the content area, and only the reda
 	// marks (src/integrations/redactions.mjs), as the site renders them.
 	const content = '<div class="sl-markdown-content"><p>A <span class="portal-redacted">███</span> name and <del>a struck phrase</del>.</p></div>';
 	const effect = (inner) => `<!doctype html><html><head><meta name="robots" content="noindex, nofollow"></head><body><main><div class="portal-effect portal-effect--corrupted">${inner}</div></main></body></html>`;
-	assert.equal(await runSite({ 'index.html': page('<p>x</p>'), 'items/ledger/index.html': effect(content), 'link-previews.json': '{}', 'effects.css': effectLinksCss('/*! effect: corrupted */ :is(EFFECT-LINKS) {}', [{ slug: 'items/ledger', effect: 'corrupted' }]) }), 'pass');
+	assert.equal(await runSite({ 'index.html': page('<p>x</p>'), 'items/ledger/index.html': effect(content), 'link-previews.json': '{}', 'effects.css': effectLinksCss(template, [{ slug: 'items/ledger', effect: 'corrupted' }]) }), 'pass');
 	assert.equal(await run('<p>Plain <span class="portal-redacted">█</span>.</p>'), 'pass');
 	assert.equal(await run('<p><del><span class="portal-melt-char">a</span> <span class="portal-melt-char">b</span></del></p>'), 'pass');
 	// The effect's classes, or an inline style, inside the content area fail.
 	assert.match(await run('<div class="portal-effect portal-effect--corrupted"><p>x</p></div>'), /content class/);
 	assert.match(await run('<p><span class="portal-redacted portal-glitch">█</span></p>'), /content class/);
+	// The name marks (src/integrations/shift.mjs) pass, and nothing like them.
+	const marked = '<span class="portal-name"><span class="portal-shift-char">Y</span><span class="portal-shift-char">s</span></span>';
+	assert.equal(await run(`<h2 id="ys">${marked}’s shrines</h2><p>${marked}</p>`), 'pass');
+	assert.match(await run('<p><span class="portal-name portal-shifting-title">Ys</span></p>'), /content class/);
+	assert.match(await run('<p><span class="portal-shift-glyph">Y</span></p>'), /content class/);
+	assert.match(await run('<p><span class="portal-name" aria-hidden="true" data-name="Ys">Y</span></p>'), /content attribute/);
 	assert.match(await run('<p><del style="filter:blur(1px)">x</del></p>'), /content style/);
 });
 
@@ -165,6 +171,20 @@ test('link previews: a good index passes', async () => {
 	assert.equal(await runSite(site({ 'people/orla-venn': { t: 'Orla Venn' } })), 'pass');
 });
 
+test('link previews: a shifting title, marked letter by letter, is read as its words', async () => {
+	// As src/components/PageTitle.astro writes it.
+	const marked = `<span class="portal-name">${[...'The Low Saint'].map((c) => (c === ' ' ? ' ' : `<span class="portal-shift-char">${c}</span>`)).join('')}</span>`;
+	const shifting = (t, h1 = marked) =>
+		runSite({
+			...site({ 'people/the-low-saint': { t } }),
+			'people/the-low-saint/index.html': titled(h1, 'The site.').replace('<h1 id="_top" data-astro-cid-x>', '<h1 id="_top" class="portal-shifting-title">'),
+		});
+	assert.equal(await shifting('The Low Saint'), 'pass');
+	for (const wrong of ['T h e L o w S a i n t', 'TheLowSaint', 'The Low Sain']) assert.match(await shifting(wrong), /link previews: title: 1/, wrong);
+	// Only the marks join letters: any other tag still parts them.
+	assert.match(await shifting('The Low Saint', marked.replaceAll('portal-shift-char', 'portal-other')), /link previews: title: 1/);
+});
+
 test('link previews: a bad index fails, by kind, with no slugs in the output', async () => {
 	const orla = goodIndex['people/orla-venn'];
 	for (const [index, kind] of [
@@ -208,13 +228,21 @@ test('link previews: an index over its budget fails', async () => {
 // ledger, and a plain amulet that links to it.
 const effectPage = (effect) => page('<p>x</p>').replace('<div class="sl-markdown-content">', `<div class="portal-effect portal-effect--${effect}"><div class="sl-markdown-content">`).replace('</main>', '</div></main>');
 const LEDGER = '/iridian-portal/items/ledger/';
-const template = '/*! effect: corrupted */\n:is(EFFECT-LINKS) { text-shadow: 1px 0 red; }';
+const template = '/*! effect: corrupted */\n:is(EFFECT-LINKS) { text-shadow: 1px 0 red; }\n/*! effect: shifting */\n:is(EFFECT-LINKS) { text-shadow: 2px 0 blue; }';
 const goodCss = effectLinksCss(template, [{ slug: 'items/ledger', effect: 'corrupted' }, { slug: 'items/amulet' }]);
 const effectSite = (css, extra = {}) =>
 	runSite({ 'index.html': page('<p>x</p>'), 'items/ledger/index.html': effectPage('corrupted'), 'items/amulet/index.html': page(`<p><a href="${LEDGER}">x</a></p>`), 'link-previews.json': '{}', 'effects.css': css, ...extra });
 
 test('effect links: a good stylesheet passes', async () => {
 	assert.equal(await effectSite(goodCss), 'pass');
+});
+
+test('effect links: a shifting page is listed in its own block; a scorched or waterlogged one in none', async () => {
+	const pages = { 'people/saint/index.html': effectPage('shifting'), 'handouts/letter/index.html': effectPage('scorched'), 'items/log/index.html': effectPage('waterlogged') };
+	const listed = (saint) => effectLinksCss(template, [{ slug: 'items/ledger', effect: 'corrupted' }, { slug: 'people/saint', effect: saint }, { slug: 'handouts/letter', effect: 'scorched' }, { slug: 'items/log', effect: 'waterlogged' }]);
+	assert.equal(await effectSite(listed('shifting'), pages), 'pass');
+	assert.match(await effectSite(goodCss, pages), /FAIL \(effect links: page not listed: 1\)/);
+	assert.match(await effectSite(listed('corrupted'), pages), /effect links: page without the effect/);
 });
 
 test('effect links: a bad stylesheet fails, by kind, with no slugs in the output', async () => {

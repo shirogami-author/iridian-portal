@@ -3,6 +3,7 @@ title: "Orla's Last Letter"
 description: "A letter in a captain's hand, never sent."
 aliases: ["The Thirteenth Bell"]
 category: "handout"
+effect: "scorched"
 access: "sealed"
 ---
 

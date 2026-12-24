@@ -10,7 +10,7 @@ category: "ally"
 ## Overview
 
 Captain Orla Venn commands the *Gull's Wager*, a fast trading ketch out of
-[[Harrowgate]]. She is blunt, generous, and owed money by half the harbor. See
+[[Harrowgate]], and keeps [[The Gull's Logbook|its logbook]] herself. She is blunt, generous, and owed money by half the harbor. See
 [[#Early Life|her early years]] for what she has told the party of her past.
 
 > [!tip] Friend of the Company
@@ -46,3 +46,4 @@ and from [[Silas Grimmond|a nervous clerk]] at the customs house
 - Carried the party out of Harrowgate during the riot ([[Session 3]]).
 - Met [[Wren Ashdown#Overview|the Company's navigator]] over a disputed chart
   ([[Session 1]]).
+- Fished the last scrap of [[The Burned Letter]] out of a net ([[Session 4]]).

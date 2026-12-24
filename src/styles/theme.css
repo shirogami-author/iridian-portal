@@ -57,6 +57,21 @@
 	--portal-glitch-cyan: #2ff3ff;
 	--portal-glitch-lime: #a8ff3e;
 	--portal-glitch-amber: #ffb21f;
+
+	/* Fire and water, for the page effects (portal.css). The two inks are for
+	   struck text, and meet 4.5:1 like any other text colour; the rest are
+	   never read. The faint brown and the tide lie under text, so both are
+	   weak enough to leave every text colour at 4.5:1. */
+	--portal-char: #060302;
+	--portal-singe: #8a4a1e;
+	--portal-singe-strong: #8a4a1e9e;
+	--portal-singe-faint: #8a4a1e3d;
+	--portal-scorched-ink: #b98a63;
+	--portal-ember: #ff8a33;
+	--portal-ember-deep: #e0440f;
+	--portal-tide: #7fc0d0;
+	--portal-ink-wash: #9bb2be;
+	--portal-ink-lifted: #41555f;
 }
 
 :root[data-theme='light'] {
@@ -102,6 +117,17 @@
 	--portal-glitch-cyan: #0090b0;
 	--portal-glitch-lime: #4a9100;
 	--portal-glitch-amber: #c46500;
+
+	--portal-char: #1f120a;
+	--portal-singe: #8f5a2b;
+	--portal-singe-strong: #8f5a2b9e;
+	--portal-singe-faint: #b8742a1f;
+	--portal-scorched-ink: #6a3d20;
+	--portal-ember: #e2590c;
+	--portal-ember-deep: #a82f06;
+	--portal-tide: #a8842e;
+	--portal-ink-wash: #4c626f;
+	--portal-ink-lifted: #c3ccc9;
 }
 
 /* Starlight's chrome. */

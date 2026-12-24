@@ -49,3 +49,37 @@
 		animation-delay: -6s;
 	}
 }
+
+/*! effect: shifting */
+
+/* At rest, a faint double image, like the name's own when nothing may move. */
+:is(EFFECT-LINKS) {
+	text-shadow: var(--portal-shift-ghost);
+}
+
+/* Every 8 to 9 seconds, a short shiver. The same overlapping cycles as above
+   keep links out of step. */
+@media (prefers-reduced-motion: no-preference) {
+	:is(EFFECT-LINKS) {
+		position: relative;
+		animation: portal-link-shiver 8.3s steps(1, end) infinite;
+	}
+	/* As for a corrupted link: a search result's link isn't positioned, so it
+	   doesn't move, but its double image does. */
+	#starlight__search .pagefind-ui__result-link {
+		position: static;
+	}
+	:is(EFFECT-LINKS):is(:nth-of-type(2n), :is(p, li):nth-of-type(2n) *) {
+		animation-duration: 9.1s;
+		animation-delay: -3.7s;
+	}
+	:is(EFFECT-LINKS):is(:nth-of-type(3n), :is(p, li):nth-of-type(3n) *) {
+		animation-duration: 8.6s;
+		animation-delay: -5.9s;
+	}
+	/* A preview card's title first shivers about 1.5 seconds after the card
+	   opens (94% of 8.3s, less 6.3s). */
+	:is(EFFECT-LINKS):is(.portal-preview-title) {
+		animation-delay: -6.3s;
+	}
+}

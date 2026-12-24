@@ -795,6 +795,593 @@
 	}
 }
 
+/* The shifting effect's double image. On the root, since links to a shifting
+   page carry it on every page (src/styles/effect-links.css). */
+:root {
+	--portal-shift-ghost: 0.1em 0.03em 0 color-mix(in srgb, currentColor 24%, transparent);
+}
+
+/* `shifting`: the page's own name won't hold still. Its title and aliases are
+   wrapped letter by letter, in the text (src/integrations/shift.mjs) and in
+   the page's title (src/components/PageTitle.astro, outside the wrapper, so
+   these rules aren't scoped under it: the marks are on no other page). Now
+   and then a letter goes clear and another glyph shows in its place, for a
+   few frames; once in a while the whole name slips. The real letter never
+   leaves the text: only its fill does. */
+.portal-shifting-title {
+	margin-top: 1rem;
+	color: var(--sl-color-white);
+}
+
+/* When nothing may move, the name has a faint, fixed double image. */
+.portal-name {
+	text-shadow: var(--portal-shift-ghost);
+}
+
+/* High contrast mode sets every colour, so a letter couldn't go clear, and
+   the glyph would print over it. A browser that can't give a glyph empty
+   alternative text would show none, and leave a hole in the name. Both keep
+   the still version. */
+@supports (content: 'x' / '') {
+	@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+		/* The clocks are the name's, not each letter's: a page can say its name
+		   dozens of times, and an animation for every letter kept a phone busy
+		   doing nothing. Three cycles overlap, so the swaps don't look regular.
+		   Two of them name a place, now and then, and the letters in that place
+		   swap: one counts places in sevens, the other in fives. The third swaps
+		   every letter at once. */
+		.portal-name {
+			--portal-name-offset: 0s;
+			text-shadow: none;
+			animation:
+				portal-name-swap-a 37s steps(1, end) infinite,
+				portal-name-swap-b 31s steps(1, end) infinite,
+				portal-name-slip 47s steps(1, end) infinite;
+			animation-delay: calc(var(--portal-name-offset) - 5s), calc(var(--portal-name-offset) - 12s), calc(var(--portal-name-offset) - 17s);
+		}
+		:is(p, li):nth-of-type(2n) .portal-name {
+			--portal-name-offset: -11.3s;
+		}
+		:is(p, li):nth-of-type(3n) .portal-name {
+			--portal-name-offset: -25.1s;
+		}
+		.portal-name:nth-of-type(2n) {
+			--portal-name-offset: -6.7s;
+		}
+		/* The title slips about four seconds after the page opens. */
+		.portal-shifting-title .portal-name {
+			--portal-name-offset: -24s;
+		}
+		/* 1 while the letter is swapped, 0 while it isn't: its name is slipping, or
+		   its place is the one named (1 less the distance to it). */
+		.portal-shift-char {
+			--portal-shifted: max(
+				var(--portal-name-slip, 0),
+				1 - max(var(--portal-name-a, -9) - var(--portal-shift-a), var(--portal-shift-a) - var(--portal-name-a, -9)),
+				1 - max(var(--portal-name-b, -9) - var(--portal-shift-b), var(--portal-shift-b) - var(--portal-name-b, -9))
+			);
+			position: relative;
+			white-space: nowrap;
+			-webkit-text-fill-color: color-mix(in srgb, currentColor calc(100% - 100% * var(--portal-shifted)), transparent);
+		}
+		/* Chromium would break a line beside any glyph, in the middle of a word,
+		   though it takes no room. A word joiner before each letter, with `nowrap`
+		   above, stops it; it needs both. The name's spaces aren't in these spans,
+		   so it still wraps at them. */
+		.portal-shift-char::before {
+			content: '\2060' / '';
+		}
+		/* The glyph is decoration, with empty alternative text, so nothing reads it
+		   out. */
+		.portal-shift-char::after {
+			content: var(--portal-shift-glyph) / '';
+			position: absolute;
+			top: 0;
+			left: 50%;
+			line-height: normal;
+			pointer-events: none;
+			opacity: var(--portal-shifted);
+			-webkit-text-fill-color: currentColor;
+			transform: translateX(calc(-50% + var(--portal-name-jitter-a, 0px) + var(--portal-name-jitter-b, 0px)));
+		}
+		/* Each letter's place, and the glyph that goes with it: never by what the
+		   letter is. The same set is in src/scripts/tab-decay.js, which says why
+		   these. */
+		.portal-shift-char:nth-child(7n + 1) { --portal-shift-a: 1; --portal-shift-glyph: 'ξ'; }
+		.portal-shift-char:nth-child(7n + 2) { --portal-shift-a: 2; --portal-shift-glyph: 'ψ'; }
+		.portal-shift-char:nth-child(7n + 3) { --portal-shift-a: 3; --portal-shift-glyph: 'λ'; }
+		.portal-shift-char:nth-child(7n + 4) { --portal-shift-a: 4; --portal-shift-glyph: 'φ'; }
+		.portal-shift-char:nth-child(7n + 5) { --portal-shift-a: 5; --portal-shift-glyph: 'ζ'; }
+		.portal-shift-char:nth-child(7n + 6) { --portal-shift-a: 6; --portal-shift-glyph: 'θ'; }
+		.portal-shift-char:nth-child(7n + 7) { --portal-shift-a: 7; --portal-shift-glyph: 'δ'; }
+		.portal-shift-char:nth-child(5n + 1) { --portal-shift-b: 1; }
+		.portal-shift-char:nth-child(5n + 2) { --portal-shift-b: 2; }
+		.portal-shift-char:nth-child(5n + 3) { --portal-shift-b: 3; }
+		.portal-shift-char:nth-child(5n + 4) { --portal-shift-b: 4; }
+		.portal-shift-char:nth-child(5n + 5) { --portal-shift-b: 5; }
+	}
+}
+
+/* Each swap is two frames of about a tenth of a second, a pixel apart. No
+   place is 0, so 0 is none of them. */
+@keyframes portal-name-swap-a {
+	0%, 7.7%, 32.7%, 53.7%, 79.7%, 100% { --portal-name-a: 0; --portal-name-jitter-a: 0px; }
+	7% { --portal-name-a: 4; --portal-name-jitter-a: -1px; }
+	7.35% { --portal-name-a: 4; --portal-name-jitter-a: 1px; }
+	32% { --portal-name-a: 1; --portal-name-jitter-a: 1px; }
+	32.35% { --portal-name-a: 1; --portal-name-jitter-a: -1px; }
+	53% { --portal-name-a: 6; --portal-name-jitter-a: -1px; }
+	53.35% { --portal-name-a: 6; --portal-name-jitter-a: 1px; }
+	79% { --portal-name-a: 3; --portal-name-jitter-a: 1px; }
+	79.35% { --portal-name-a: 3; --portal-name-jitter-a: -1px; }
+}
+@keyframes portal-name-swap-b {
+	0%, 18.8%, 46.8%, 90.8%, 100% { --portal-name-b: 0; --portal-name-jitter-b: 0px; }
+	18% { --portal-name-b: 2; --portal-name-jitter-b: -1px; }
+	18.4% { --portal-name-b: 2; --portal-name-jitter-b: 1px; }
+	46% { --portal-name-b: 5; --portal-name-jitter-b: 1px; }
+	46.4% { --portal-name-b: 5; --portal-name-jitter-b: -1px; }
+	90% { --portal-name-b: 4; --portal-name-jitter-b: -1px; }
+	90.4% { --portal-name-b: 4; --portal-name-jitter-b: 1px; }
+}
+/* The whole name, for half a second. */
+@keyframes portal-name-slip {
+	0%, 97%, 100% { --portal-name-slip: 0; }
+	96% { --portal-name-slip: 1; }
+}
+
+/* Links to a shifting page, and its preview card's title, wherever they are
+   (src/styles/effect-links.css): a shiver of half a pixel. The colour never
+   changes, so the link stays readable throughout. */
+@keyframes portal-link-shiver {
+	0%,
+	97.6%,
+	100% {
+		left: 0;
+		text-shadow: var(--portal-shift-ghost);
+	}
+	94%,
+	95.8% {
+		left: 0.6px;
+		text-shadow: -0.14em 0 0 color-mix(in srgb, currentColor 40%, transparent);
+	}
+	94.9%,
+	96.7% {
+		left: -0.6px;
+		text-shadow: 0.16em 0.02em 0 color-mix(in srgb, currentColor 40%, transparent);
+	}
+}
+
+/* A sealed record's text isn't in its page until its word opens it
+   (scripts/seal.mjs), and there's nothing to show an effect on until then. */
+.portal-effect:has(> .sl-markdown-content:empty) {
+	display: none;
+}
+
+/* `scorched` and `waterlogged` stain the page itself, so the wrapper reaches a
+   little way into the margins, and the text keeps its width. What drifts goes
+   behind the text, inside the wrapper's own stack. */
+:is(.portal-effect--scorched, .portal-effect--waterlogged) {
+	position: relative;
+	isolation: isolate;
+	margin-inline: -0.75rem;
+	padding: 1.25rem 0.75rem 2.25rem;
+}
+
+/* Struck text is still struck, and pushed back so the eye passes over it, but
+   it can be read, and it's sharp on hover or focus. The strike is a
+   background, as on a corrupted page, and for the same reason. */
+:is(.portal-effect--scorched, .portal-effect--waterlogged) .sl-markdown-content :is(del, s):not(.expressive-code *) {
+	text-decoration: none;
+	-webkit-box-decoration-break: clone;
+	box-decoration-break: clone;
+}
+
+/* `scorched`: the record came through a fire. Its edges are burned, uneven,
+   and darkest in the corners; a few embers rise from the bottom; struck
+   phrases are charred, and their letters catch one by one; the blanks are
+   holes with a glowing rim; the warning aside is singed. */
+/* Embers stay on the page they rise from, and on the aside. */
+.portal-effect--scorched,
+.portal-effect--scorched .starlight-aside--caution {
+	overflow: clip;
+}
+.portal-effect--scorched {
+	/* The black and the strong brown stay in the padding. Only the faint one
+	   reaches the text. */
+	background:
+		/* The corners. */
+		radial-gradient(4.6rem 2.6rem at 0 0, var(--portal-char) 16%, var(--portal-singe-strong) 36%, var(--portal-singe-faint) 50%, transparent),
+		radial-gradient(5.4rem 2.4rem at 100% 0, var(--portal-char) 14%, var(--portal-singe-strong) 34%, var(--portal-singe-faint) 52%, transparent),
+		radial-gradient(6rem 4.2rem at 0 100%, var(--portal-char) 16%, var(--portal-singe-strong) 38%, var(--portal-singe-faint) 54%, transparent),
+		radial-gradient(5rem 4.6rem at 100% 100%, var(--portal-char) 18%, var(--portal-singe-strong) 36%, var(--portal-singe-faint) 50%, transparent),
+		/* Bites along the edges, on periods that don't line up. */
+		radial-gradient(4.5rem 0.9rem at 50% 0, var(--portal-char) 30%, var(--portal-singe-strong) 62%, transparent) 2rem 0 / 13rem 1rem repeat-x,
+		radial-gradient(2.5rem 0.6rem at 50% 0, var(--portal-char) 30%, var(--portal-singe-strong) 66%, transparent) 6rem 0 / 8.5rem 1rem repeat-x,
+		radial-gradient(5rem 1.3rem at 50% 100%, var(--portal-char) 32%, var(--portal-singe-strong) 64%, transparent) 1rem 100% / 11rem 1.4rem repeat-x,
+		radial-gradient(3rem 0.9rem at 50% 100%, var(--portal-char) 32%, var(--portal-singe-strong) 66%, transparent) 7rem 100% / 7.5rem 1.4rem repeat-x,
+		radial-gradient(0.65rem 5rem at 0 50%, var(--portal-char) 26%, var(--portal-singe-strong) 62%, transparent) 0 3rem / 0.75rem 17rem repeat-y,
+		radial-gradient(0.5rem 2.5rem at 0 50%, var(--portal-char) 24%, var(--portal-singe-strong) 64%, transparent) 0 9rem / 0.75rem 11rem repeat-y,
+		radial-gradient(0.65rem 4rem at 100% 50%, var(--portal-char) 26%, var(--portal-singe-strong) 62%, transparent) 100% 6rem / 0.75rem 14rem repeat-y,
+		radial-gradient(0.5rem 3rem at 100% 50%, var(--portal-char) 24%, var(--portal-singe-strong) 64%, transparent) 100% 1rem / 0.75rem 9rem repeat-y,
+		/* The browning behind them, in patches. */
+		radial-gradient(2.4rem 6rem at 0 50%, var(--portal-singe-strong), var(--portal-singe-faint) 30%, transparent) 0 1rem / 2.4rem 19rem repeat-y,
+		radial-gradient(1.6rem 4rem at 0 50%, var(--portal-singe-strong), var(--portal-singe-faint) 44%, transparent) 0 8rem / 1.6rem 12.5rem repeat-y,
+		radial-gradient(2.6rem 7rem at 100% 50%, var(--portal-singe-strong), var(--portal-singe-faint) 28%, transparent) 100% 5rem / 2.6rem 23rem repeat-y,
+		radial-gradient(1.6rem 5rem at 100% 50%, var(--portal-singe-strong), var(--portal-singe-faint) 44%, transparent) 100% 0 / 1.6rem 14.5rem repeat-y,
+		radial-gradient(9rem 2.4rem at 50% 0, var(--portal-singe-strong), var(--portal-singe-faint) 50%, transparent) 3rem 0 / 21rem 2.4rem repeat-x,
+		radial-gradient(11rem 4rem at 50% 100%, var(--portal-singe-strong), var(--portal-singe-faint) 54%, transparent) 5rem 100% / 23rem 4rem repeat-x,
+		linear-gradient(to top, var(--portal-singe-strong), transparent 1.6rem),
+		linear-gradient(var(--portal-singe-strong), transparent 0.7rem),
+		linear-gradient(to right, var(--portal-singe-strong), transparent 0.45rem),
+		linear-gradient(to left, var(--portal-singe-strong), transparent 0.45rem);
+	background-origin: border-box;
+	background-repeat: no-repeat;
+}
+
+.portal-effect--scorched .sl-markdown-content :is(del, s):not(.expressive-code *) {
+	color: var(--portal-scorched-ink);
+	background: linear-gradient(color-mix(in srgb, currentColor 80%, transparent) 0 0) 0 0.6em / 100% 0.11em no-repeat;
+	text-shadow: 0 0 0.35em color-mix(in srgb, var(--portal-ember) 45%, transparent);
+	filter: blur(0.3px);
+}
+
+/* An aside's box is tinted, so struck text in one is nearer the text colour, or
+   it would be too faint to read. */
+.portal-effect--scorched .starlight-aside :is(del, s):not(.expressive-code *) {
+	color: color-mix(in srgb, var(--portal-scorched-ink) 35%, var(--sl-color-white));
+}
+
+/* A burned hole, with an uneven, glowing rim. */
+.portal-effect--scorched .portal-redacted {
+	color: var(--portal-char);
+	text-shadow:
+		0 0 1px var(--portal-ember),
+		1px -1px 2px var(--portal-ember-deep),
+		-1px 1px 3px var(--portal-ember),
+		0 2px 5px color-mix(in srgb, var(--portal-ember-deep) 70%, transparent);
+}
+
+.portal-effect--scorched .starlight-aside--caution {
+	position: relative;
+	border-image: linear-gradient(
+			to top,
+			var(--portal-char) 0 24%,
+			var(--portal-ember-deep) 27%,
+			var(--portal-singe) 34% 58%,
+			var(--portal-char) 63% 69%,
+			var(--portal-singe) 75%,
+			var(--sl-color-asides-border) 94%
+		)
+		1;
+	background-image:
+		radial-gradient(60% 0.95rem at 22% 100%, var(--portal-char), var(--portal-singe-strong) 60%, transparent),
+		radial-gradient(45% 0.75rem at 78% 100%, var(--portal-char), var(--portal-singe-strong) 60%, transparent),
+		linear-gradient(to top, var(--portal-singe-strong), var(--portal-singe-faint) 0.95rem, transparent 75%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	/* The embers: seven in all, in three groups, each on its own clock. Each
+	   group is one small dot and its shadows. */
+	.portal-effect--scorched {
+		--portal-ember-glow: color-mix(in srgb, var(--portal-ember-deep) 75%, transparent);
+	}
+	.portal-effect--scorched::before,
+	.portal-effect--scorched::after,
+	.portal-effect--scorched .starlight-aside--caution::after {
+		content: '';
+		position: absolute;
+		z-index: -1;
+		bottom: 0;
+		left: 12%;
+		width: 3px;
+		height: 3px;
+		border-radius: 50%;
+		background: var(--portal-ember);
+		box-shadow:
+			0 0 7px 2px var(--portal-ember-glow),
+			min(38vw, 19rem) -1rem 1px 0 var(--portal-ember),
+			min(38vw, 19rem) -1rem 7px 2px var(--portal-ember-glow),
+			min(63vw, 27rem) -3.5rem 0 0 var(--portal-ember),
+			min(63vw, 27rem) -3.5rem 7px 1px var(--portal-ember-glow);
+		opacity: 0;
+		pointer-events: none;
+		animation: portal-ember-rise 17s linear infinite;
+	}
+	.portal-effect--scorched::after {
+		left: 31%;
+		box-shadow:
+			0 0 7px 2px var(--portal-ember-glow),
+			min(44vw, 17rem) -2.5rem 0 0 var(--portal-ember),
+			min(44vw, 17rem) -2.5rem 7px 1px var(--portal-ember-glow);
+		animation-duration: 23s;
+		animation-delay: -9s;
+	}
+	.portal-effect--scorched .starlight-aside--caution::after {
+		z-index: 0;
+		left: 24%;
+		box-shadow:
+			0 0 6px 1px var(--portal-ember-glow),
+			min(40vw, 18rem) -0.5rem 0 0 var(--portal-ember),
+			min(40vw, 18rem) -0.5rem 6px 1px var(--portal-ember-glow);
+		animation-name: portal-ember-rise-low;
+		animation-duration: 13s;
+		animation-delay: -5s;
+	}
+
+	.portal-effect--scorched .portal-redacted {
+		animation: portal-ember-rim 5.7s ease-in-out infinite;
+	}
+	.portal-effect--scorched .portal-redacted:nth-of-type(2n) {
+		animation-duration: 7.3s;
+		animation-delay: -2.6s;
+	}
+	.portal-effect--scorched :is(p, li):nth-of-type(2n) .portal-redacted {
+		animation-delay: -4.1s;
+	}
+	.portal-effect--scorched :is(p, li):nth-of-type(3n) .portal-redacted {
+		animation-duration: 6.4s;
+	}
+}
+
+/* `waterlogged`: the record has been soaked. Tide lines stain the page, which
+   has cockled as it dried; struck phrases have run; the blanks are blots where
+   the water lifted the ink; the warning aside has warped; and now and then a
+   faint ripple passes down the page. */
+.portal-effect--waterlogged {
+	--portal-tide-line: color-mix(in srgb, var(--portal-tide) 15%, transparent);
+	--portal-tide-wash: color-mix(in srgb, var(--portal-tide) 4.5%, transparent);
+	--portal-tide-faint: color-mix(in srgb, var(--portal-tide) 2.5%, transparent);
+}
+/* The stains, behind the text, fading out before the edge of the wrapper, so
+   no straight line shows where they end. */
+.portal-effect--waterlogged::before {
+	content: '';
+	position: absolute;
+	z-index: -1;
+	inset: 0;
+	pointer-events: none;
+	background:
+		/* Three stains. Each dried twice, a little further in the second time,
+		   so its tide lines nearly meet on one side. */
+		radial-gradient(18rem 10rem at calc(100% - 9rem) 8.5rem, var(--portal-tide-faint), var(--portal-tide-wash) 95%, var(--portal-tide-line) 98.4%, transparent 99.4%),
+		radial-gradient(15.5rem 8.2rem at calc(100% - 7.6rem) 9.4rem, transparent 90%, var(--portal-tide-wash) 96%, var(--portal-tide-line) 97.8%, transparent 99%),
+		radial-gradient(12rem 16rem at 5rem 54%, var(--portal-tide-faint), var(--portal-tide-wash) 95%, var(--portal-tide-line) 98.2%, transparent 99.4%),
+		radial-gradient(10.4rem 13.2rem at 4.4rem calc(54% + 1.9rem), transparent 90%, var(--portal-tide-wash) 96%, var(--portal-tide-line) 97.8%, transparent 99%),
+		radial-gradient(26rem 7rem at 66% calc(100% + 1rem), var(--portal-tide-faint), var(--portal-tide-wash) 95%, var(--portal-tide-line) 98%, transparent 99.2%),
+		/* The cockle: the paper has dried in long, shallow waves. */
+		repeating-linear-gradient(97deg, transparent 0 3rem, var(--portal-tide-faint) 5.5rem, transparent 8rem 11rem);
+	-webkit-mask-image: linear-gradient(to right, transparent, #000 2.5rem calc(100% - 2.5rem), transparent), linear-gradient(transparent, #000 2.5rem calc(100% - 2.5rem), transparent);
+	mask-image: linear-gradient(to right, transparent, #000 2.5rem calc(100% - 2.5rem), transparent), linear-gradient(transparent, #000 2.5rem calc(100% - 2.5rem), transparent);
+	-webkit-mask-composite: source-in;
+	mask-composite: intersect;
+}
+
+.portal-effect--waterlogged .sl-markdown-content :is(del, s):not(.expressive-code *) {
+	color: var(--portal-ink-wash);
+	background: linear-gradient(color-mix(in srgb, currentColor 60%, transparent) 0 0) 0 0.62em / 100% 0.09em no-repeat;
+	text-shadow:
+		0 0.12em 0.08em color-mix(in srgb, currentColor 45%, transparent),
+		0 0.32em 0.16em color-mix(in srgb, currentColor 24%, transparent);
+	filter: blur(0.35px);
+}
+
+/* As on a scorched page, struck text in an aside is nearer the text colour. */
+.portal-effect--waterlogged .starlight-aside :is(del, s):not(.expressive-code *) {
+	color: color-mix(in srgb, var(--portal-ink-wash) 35%, var(--sl-color-white));
+}
+
+/* A blot: it doesn't move. */
+.portal-effect--waterlogged .portal-redacted {
+	color: var(--portal-ink-lifted);
+	text-shadow: 0 0 0.5em color-mix(in srgb, var(--portal-tide) 45%, transparent);
+	filter: blur(3px);
+}
+
+.portal-effect--waterlogged .starlight-aside--caution {
+	--portal-tide-line: color-mix(in srgb, var(--portal-tide) 11%, transparent);
+	--portal-tide-wash: color-mix(in srgb, var(--portal-tide) 3.5%, transparent);
+	border-radius: 0.5rem 1.6rem 0.7rem 2.2rem / 1.8rem 0.6rem 2rem 0.7rem;
+	background-image:
+		radial-gradient(75% 130% at 38% 128%, var(--portal-tide-wash), var(--portal-tide-wash) 93%, var(--portal-tide-line) 97.5%, transparent 99%),
+		radial-gradient(55% 90% at 88% 118%, var(--portal-tide-faint), var(--portal-tide-wash) 92%, var(--portal-tide-line) 97%, transparent 99%);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	/* The letters of struck text (span.portal-melt-char, as on a corrupted
+	   page) catch or run one by one, on overlapping cycles. */
+	:is(.portal-effect--scorched, .portal-effect--waterlogged) .sl-markdown-content :is(p, li):nth-of-type(2n) :is(del, s) {
+		--portal-melt-offset: -4.3s;
+	}
+	:is(.portal-effect--scorched, .portal-effect--waterlogged) .sl-markdown-content :is(p, li):nth-of-type(3n) :is(del, s) {
+		--portal-melt-offset: -7.9s;
+	}
+	.portal-effect--scorched .portal-melt-char {
+		animation: portal-char-catch 11s ease-in-out infinite;
+	}
+	.portal-effect--waterlogged .portal-melt-char {
+		position: relative;
+		animation: portal-ink-run 13s ease-in-out infinite;
+	}
+	:is(.portal-effect--scorched, .portal-effect--waterlogged) .portal-melt-char {
+		animation-delay: var(--portal-melt-offset, 0s);
+	}
+	:is(.portal-effect--scorched, .portal-effect--waterlogged) .portal-melt-char:nth-child(2n) {
+		animation-duration: 14.3s;
+	}
+	:is(.portal-effect--scorched, .portal-effect--waterlogged) .portal-melt-char:nth-child(3n) {
+		animation-duration: 12.1s;
+	}
+	:is(.portal-effect--scorched, .portal-effect--waterlogged) .portal-melt-char:nth-child(5n) {
+		animation-duration: 16.7s;
+	}
+	:is(.portal-effect--scorched, .portal-effect--waterlogged) .portal-melt-char:nth-child(3n + 1) {
+		animation-delay: calc(var(--portal-melt-offset, 0s) - 2.3s);
+	}
+	:is(.portal-effect--scorched, .portal-effect--waterlogged) .portal-melt-char:nth-child(4n + 2) {
+		animation-delay: calc(var(--portal-melt-offset, 0s) - 7.7s);
+	}
+	:is(.portal-effect--scorched, .portal-effect--waterlogged) .portal-melt-char:nth-child(5n + 3) {
+		animation-delay: calc(var(--portal-melt-offset, 0s) - 4.9s);
+	}
+	:is(.portal-effect--scorched, .portal-effect--waterlogged) .portal-melt-char:nth-child(7n + 4) {
+		animation-delay: calc(var(--portal-melt-offset, 0s) - 10.1s);
+	}
+
+	/* The ripple: one clock for every block, each starting a little after the
+	   one above it, so it passes down the page. A long page has more than one. */
+	.portal-effect--waterlogged .sl-markdown-content > :is(p:not(:has(img)), ul, ol:not(.portal-references)) {
+		animation: portal-ripple 27s ease-in-out infinite;
+		animation-delay: calc(var(--portal-ripple-turn, 0) * 0.9s - 16s);
+	}
+	.portal-effect--waterlogged .sl-markdown-content > :nth-child(8n + 2) { --portal-ripple-turn: 1; }
+	.portal-effect--waterlogged .sl-markdown-content > :nth-child(8n + 3) { --portal-ripple-turn: 2; }
+	.portal-effect--waterlogged .sl-markdown-content > :nth-child(8n + 4) { --portal-ripple-turn: 3; }
+	.portal-effect--waterlogged .sl-markdown-content > :nth-child(8n + 5) { --portal-ripple-turn: 4; }
+	.portal-effect--waterlogged .sl-markdown-content > :nth-child(8n + 6) { --portal-ripple-turn: 5; }
+	.portal-effect--waterlogged .sl-markdown-content > :nth-child(8n + 7) { --portal-ripple-turn: 6; }
+	.portal-effect--waterlogged .sl-markdown-content > :nth-child(8n + 8) { --portal-ripple-turn: 7; }
+}
+
+/* Hovered or focused, struck text is sharp and still, and so is the block
+   around it. Last, so it wins over what moves. */
+:is(.portal-effect--scorched, .portal-effect--waterlogged) .sl-markdown-content :is(del, s):not(.expressive-code *):is(:hover, :focus-within) {
+	filter: none;
+	text-shadow: none;
+}
+:is(.portal-effect--scorched, .portal-effect--waterlogged) .sl-markdown-content :is(del, s):is(:hover, :focus-within) .portal-melt-char {
+	animation: none;
+}
+.portal-effect--waterlogged .sl-markdown-content > :is(p, ul, ol):has(:is(del, s):not(.expressive-code *):is(:hover, :focus-within)) {
+	animation: none;
+}
+
+/* Up from the bottom edge, swaying, and out. */
+@keyframes portal-ember-rise {
+	0% {
+		transform: none;
+		opacity: 0;
+	}
+	8% {
+		opacity: 0.9;
+	}
+	30% {
+		transform: translate(0.9rem, -5rem);
+		opacity: 0.75;
+	}
+	55% {
+		transform: translate(-0.4rem, -10rem);
+		opacity: 0.5;
+	}
+	78%,
+	100% {
+		transform: translate(0.8rem, -15rem);
+		opacity: 0;
+	}
+}
+@keyframes portal-ember-rise-low {
+	0% {
+		transform: none;
+		opacity: 0;
+	}
+	10% {
+		opacity: 0.9;
+	}
+	45% {
+		transform: translate(0.5rem, -2rem);
+		opacity: 0.6;
+	}
+	80%,
+	100% {
+		transform: translate(-0.2rem, -4rem);
+		opacity: 0;
+	}
+}
+
+@keyframes portal-ember-rim {
+	0%,
+	100% {
+		text-shadow:
+			0 0 1px var(--portal-ember),
+			1px -1px 2px var(--portal-ember-deep),
+			-1px 1px 3px var(--portal-ember),
+			0 2px 5px color-mix(in srgb, var(--portal-ember-deep) 70%, transparent);
+	}
+	31% {
+		text-shadow:
+			0 0 1px var(--portal-ember-deep),
+			-1px -1px 3px var(--portal-ember),
+			1px 1px 2px var(--portal-ember-deep),
+			2px 0 4px color-mix(in srgb, var(--portal-ember-deep) 40%, transparent);
+	}
+	52% {
+		text-shadow:
+			0 0 2px var(--portal-ember),
+			1px 1px 4px var(--portal-ember),
+			-1px 0 2px var(--portal-ember-deep),
+			0 -2px 7px color-mix(in srgb, var(--portal-ember) 60%, transparent);
+	}
+	74% {
+		text-shadow:
+			0 0 1px var(--portal-ember-deep),
+			-1px 1px 2px var(--portal-ember-deep),
+			1px -1px 3px var(--portal-ember),
+			-1px 2px 4px color-mix(in srgb, var(--portal-ember-deep) 50%, transparent);
+	}
+}
+
+/* `currentColor` on `color` is the inherited colour: the phrase's. */
+@keyframes portal-char-catch {
+	0%,
+	58%,
+	100% {
+		color: currentColor;
+		text-shadow: none;
+	}
+	70% {
+		color: var(--portal-ember);
+		text-shadow:
+			0 0 0.12em var(--portal-ember),
+			0 -0.08em 0.3em var(--portal-ember-deep);
+	}
+	82% {
+		color: var(--portal-char);
+		text-shadow:
+			0 0 0.1em var(--portal-ember),
+			0 0 0.35em var(--portal-ember-deep);
+	}
+}
+
+@keyframes portal-ink-run {
+	0%,
+	40%,
+	100% {
+		top: 0;
+		opacity: 1;
+		text-shadow:
+			0 0.12em 0.08em color-mix(in srgb, currentColor 45%, transparent),
+			0 0.32em 0.16em color-mix(in srgb, currentColor 24%, transparent);
+	}
+	76% {
+		top: 0.13em;
+		opacity: 0.7;
+		text-shadow:
+			0 0.26em 0.1em color-mix(in srgb, currentColor 45%, transparent),
+			0 0.62em 0.22em color-mix(in srgb, currentColor 28%, transparent);
+	}
+}
+
+@keyframes portal-ripple {
+	0%,
+	86%,
+	100% {
+		filter: none;
+	}
+	93% {
+		filter: blur(0.4px);
+	}
+}
+
 /*
  * Downloads (SPEC §5.6): a link to a published file, from the compiler's
  * `[[Book.pdf|…]]` links, reads as a brass-edged button. By CSS alone, so the

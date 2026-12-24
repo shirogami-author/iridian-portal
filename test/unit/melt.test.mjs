@@ -1,4 +1,4 @@
-// Melting letters (src/integrations/melt.mjs).
+// Letter marks for struck text (src/integrations/melt.mjs).
 
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
@@ -33,8 +33,14 @@ test('on a corrupted page, struck text is split into letters; blanks, code, and 
 	assert.match(html.replace(/<[^>]+>/g, ''), /Plain text, a h█le and em co de\./);
 });
 
-test('pages without the effect are untouched', async () => {
-	for (const frontmatter of [{}, { effect: 'other' }, undefined]) {
+test('scorched and waterlogged pages split struck text the same way', async () => {
+	const corrupted = await render('Plain, ~~a h█le~~ and `~~co~~`.', { effect: 'corrupted' });
+	for (const effect of ['scorched', 'waterlogged']) assert.equal(await render('Plain, ~~a h█le~~ and `~~co~~`.', { effect }), corrupted, effect);
+	assert.deepEqual(letters(corrupted), ['a', 'h', 'l', 'e']);
+});
+
+test('pages without such an effect are untouched', async () => {
+	for (const frontmatter of [{}, { effect: 'other' }, { effect: 'shifting', title: 'Struck Out' }, undefined]) {
 		assert.doesNotMatch(await render('~~struck~~', frontmatter), new RegExp(MELT_CLASS));
 	}
 });

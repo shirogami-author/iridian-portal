@@ -5,7 +5,7 @@
 // - on the landing page, the sections around The Story So Far (Landing);
 // - on every other page, "Mentioned in": the pages that link here;
 // - on a page with an `effect` (SPEC §5.2), a wrapper around the content
-//   that carries it: `<div class="portal-effect portal-effect--corrupted">`.
+//   that carries it, such as `<div class="portal-effect portal-effect--corrupted">`.
 //   "Mentioned in" stays outside it: it's site chrome, not the page's text.
 //
 // - on every compiled page except the landing page, the link previews
@@ -14,9 +14,10 @@
 //   they don't load it.
 // - on a page that shows a skill tree (docs/specs/skill-trees.md), the
 //   tree's tooltip script, bundled the same way.
-// - on a page with the `corrupted` effect (docs/specs/effects-that-spread.md),
-//   the script that decays its tab's title while the reader is on another
-//   tab, bundled the same way.
+// - on a page whose effect spreads (docs/specs/effects-that-spread.md), the
+//   script that changes its tab's title while the reader is on another tab,
+//   bundled the same way: it decays on a `corrupted` page, and slips on a
+//   `shifting` one.
 //
 // - on a sealed record (docs/specs/hidden-records.md), the seal, before the
 //   content and outside it, and the script that opens it, bundled the same
@@ -30,7 +31,7 @@
 // No scoped styles here: they would put attributes on that element. Styles
 // are in src/styles/portal.css.
 import Default from '@astrojs/starlight/components/MarkdownContent.astro';
-import { EFFECTS, INDEX_SLUG, tokenOf } from '../lib/model.mjs';
+import { EFFECTS, INDEX_SLUG, LINK_EFFECTS, tokenOf } from '../lib/model.mjs';
 import { catalog, isHidden } from '../site/catalog.mjs';
 import { HIDDEN_TEXT } from '../site/hidden-text.mjs';
 import Backlinks from './Backlinks.astro';
@@ -96,7 +97,7 @@ const hasTree = !isLanding && /^::skill-tree\{tree="[0-9a-f]{32}"\}$/m.test(entr
 	)
 }
 {
-	effect === 'corrupted' && (
+	LINK_EFFECTS.includes(effect) && (
 		<script>
 			import { watchTab } from '../scripts/tab-decay.js';
 			watchTab(document, window);
