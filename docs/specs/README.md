@@ -21,6 +21,7 @@ its status line here and in the spec says so.
 | [More page effects](more-page-effects.md) | Three new page effects: `shifting` (a name that won't hold still), `scorched`, and `waterlogged` | Nothing | Not started |
 | [The archive's voice](archive-voice.md) | The site's own text (search, labels, the 404 page) in an anonymous archivist's voice, and a note in the browser console | Nothing | Not started |
 | [Hidden records](hidden-records.md) | Unlisted pages, secret doors, words of power typed into the search box, and sealed records that only a word opens | Nothing | Built 2026-12-22 |
+| [Seal words](seal-words.md) | A phrase that opens a sealed record and is different from the one typed into the search box to find it | Hidden records | Not started |
 
 ## Working on one
 
