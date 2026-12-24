@@ -2550,6 +2550,11 @@ rule.
     link in its references, as on the corrupted page.
   - **Cost:** sitting still, the shifting page keeps the main thread less busy
     than the corrupted one does (10% against 14%, on the DM's Mac).
+  - **On the live site,** after the deploy of `61b2b4c`: CI and the deploy
+    passed, the new styles are served, eight pages open cleanly in both
+    browsers, and the corrupted page looks and moves as before. No page has a
+    new effect there yet, so the looks themselves were seen only on the
+    fixture site.
   - **Not checked:** Firefox, a real phone, VoiceOver, and the glyphs on iOS,
     Android, and Windows. There's no simulator on the DM's Mac. The DM hasn't seen the
     looks yet, either.
